@@ -160,3 +160,15 @@ export class PreviewMonthComparison extends Query.Service<PreviewMonthComparison
       backend.previewMonthComparison(periodStart, excludeBaseIds))
   )
 }
+
+/** Whether the signed-in account has chosen a password (Supabase mode): offers "Crear contraseña". */
+export class HasPassword extends Query.Service<HasPassword>()("auth/HasPassword", {
+  /** Only keys the answer by person: the Backend answers for whoever is signed in. */
+  args: { userId: Schema.String },
+  success: Schema.Boolean,
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.hasPassword))
+}

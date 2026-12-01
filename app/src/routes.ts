@@ -15,6 +15,8 @@ export const AppRoute = Route.union({
   /** The latest month, or the empty state. */
   Home: Route.make("/"),
   SignIn: Route.make("/entrar"),
+  /** The signed-in person's account: choose or change the password. */
+  Account: Route.make("/cuenta"),
   NewMonth: Route.make("/nuevo-mes"),
   /** Every month with its state and "Quedarían". */
   Months: Route.make("/meses"),

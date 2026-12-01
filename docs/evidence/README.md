@@ -223,6 +223,25 @@ Tests: `app/e2e/phase-6.spec.ts` (production build, LocalBackend). Reproduce: `n
 Not proven here: the edge-swipe gesture itself on an iPhone or Android phone (the test drives browser
 history back / forward, which is what the gesture triggers).
 
+## Phase 7: sign-in with a password, session kept
+
+From real use on 1 Dec 2026: the email link was "annoying every time". What the live project showed: the
+sign-in email carried only a link (the default template has no 6-digit code), and a link opened in a
+different browser than the one that asked for it is verified by Supabase but never completes in the app
+(PKCE: `/verify` logged, no `/token` exchange). So email + password is now the everyday way in; the email
+link stays for the first time and for a forgotten password.
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| Email + password on the first screen (`autocomplete` username / current-password, so the phone can fill both); nothing sent until both are filled; a wrong password and an address without access read the same; signed in with no email request; the session survives a reload and a new visit | `e2e/phase-5-supabase.spec.ts` › password sign-in (fake Supabase API): wrong password, right one, session kept on reload, no email needed | `phase-5/18-sign-in-password.png` |
+| Signed in by email with no password yet: "Cree una contraseña" offer → Cuenta (`#/cuenta`): too short is refused before sending, saving sets it (`PUT /auth/v1/user`), the offer goes away, and the new password signs in | `e2e/phase-5-supabase.spec.ts` › signed in by email without a password: the app offers to create one, and it then works for sign-in | `phase-5/19-account-create-password.png` |
+| Backend: `signInWithPassword` (wrong password / unknown address = `auth`, offline = `network`), `setPassword` (weak = `invalid`, refused offline without sending), `hasPassword` | `src/backend/SupabaseBackend.test.ts` › password…, hasPassword and setPassword… | |
+| Sign-in state machine with the password step first | `src/pages/entrar/SignInPage.test.ts` | |
+
+Not proven here: password sign-in against the live project, the phone's password manager / Face ID
+filling the fields, and how long a phone keeps the session in practice (the code asks the browser to keep
+its storage with `navigator.storage.persist()`; Supabase sessions have no time limit by default).
+
 ## Live Supabase project
 
 Run on 1 Dec 2026 against the real project (`vtvidtokmmpvktvzcnvx`, Postgres 17.12, `us-east-1`).

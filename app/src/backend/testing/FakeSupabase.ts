@@ -29,7 +29,7 @@ export interface FakeAuthError {
 
 export interface FakeSession {
   readonly access_token: string
-  readonly user: { readonly id: string; readonly email: string }
+  readonly user: { readonly id: string; readonly email: string; readonly user_metadata?: Record<string, unknown> | undefined }
 }
 
 type AuthCallback = (event: string, session: FakeSession | null) => void
@@ -48,6 +48,10 @@ export interface FakeSupabaseOptions {
   readonly handle: (query: FakeQuery) => FakeResult
   readonly otp?: (email: string) => FakeAuthError | null
   readonly verify?: (email: string, token: string) => { readonly session: FakeSession } | FakeAuthError
+  /** signInWithPassword: a session, or GoTrue's error ("Invalid login credentials"). */
+  readonly password?: (email: string, password: string) => { readonly session: FakeSession } | FakeAuthError
+  /** updateUser: null = accepted. */
+  readonly updateUser?: (attributes: { readonly password?: string; readonly data?: Record<string, unknown> }) => FakeAuthError | null
 }
 
 export const FETCH_FAILED = { message: "TypeError: Failed to fetch", code: "" }
@@ -59,6 +63,7 @@ export const makeFakeSupabase = (options: FakeSupabaseOptions) => {
   const authListeners = new Set<AuthCallback>()
   let session: FakeSession | null = options.session ?? null
   const signOutCalls: Array<unknown> = []
+  const updateUserCalls: Array<{ password?: string; data?: Record<string, unknown> }> = []
 
   const respond = (query: FakeQuery): Promise<FakeResult> => {
     queries.push(query)
@@ -133,6 +138,25 @@ export const makeFakeSupabase = (options: FakeSupabaseOptions) => {
         }
         return { data: { session: null, user: null }, error: result }
       },
+      signInWithPassword: async ({ email, password }: { email: string; password: string }) => {
+        if (network.down) return { data: { session: null, user: null }, error: { name: "AuthRetryableFetchError", message: "Failed to fetch", status: 0 } }
+        const result = options.password?.(email, password) ??
+          { name: "AuthApiError", message: "Invalid login credentials", status: 400, code: "invalid_credentials" }
+        if ("session" in result) {
+          session = result.session
+          emitAuth("SIGNED_IN")
+          return { data: { session: result.session, user: result.session.user }, error: null }
+        }
+        return { data: { session: null, user: null }, error: result }
+      },
+      updateUser: async (attributes: { password?: string; data?: Record<string, unknown> }) => {
+        updateUserCalls.push(attributes)
+        const error = options.updateUser?.(attributes) ?? null
+        if (error !== null || session === null) return { data: { user: null }, error: error ?? { name: "AuthSessionMissingError", message: "no session" } }
+        session = { ...session, user: { ...session.user, user_metadata: { ...session.user.user_metadata, ...attributes.data } } }
+        emitAuth("USER_UPDATED")
+        return { data: { user: session.user }, error: null }
+      },
       signOut: async (opts?: unknown) => {
         signOutCalls.push(opts)
         session = null
@@ -169,6 +193,7 @@ export const makeFakeSupabase = (options: FakeSupabaseOptions) => {
     queries,
     channels,
     signOutCalls,
+    updateUserCalls,
     /** The live (not removed) channels. */
     open: () => channels.filter((c) => !c.removed),
     /** A row inserted into public.changes, as Realtime delivers it to every open channel. */
