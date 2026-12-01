@@ -9,6 +9,8 @@ export const GroceryItem = Schema.Struct({
   name: Schema.String,
   quantity: Schema.NullOr(Schema.String),
   priceCrc: Schema.NullOr(Schema.Number),
+  /** A short note on the product ("la de tapa azul"). */
+  note: Schema.NullOr(Schema.String),
   active: Schema.Boolean,
   sortOrder: Schema.Number
 })
@@ -30,6 +32,7 @@ export const GroceryTripItem = Schema.Struct({
   name: Schema.String,
   quantity: Schema.NullOr(Schema.String),
   priceCrc: Schema.NullOr(Schema.Number),
+  note: Schema.NullOr(Schema.String),
   checkedAt: Schema.NullOr(Schema.String),
   checkedByName: Schema.NullOr(Schema.String),
   sortOrder: Schema.Number
@@ -45,6 +48,8 @@ export const GroceryTrip = Schema.Struct({
   totalEstimated: Schema.Number,
   inCart: Schema.Number,
   leftToBuy: Schema.Number,
+  /** The trip's own note; a new trip starts with none. */
+  note: Schema.NullOr(Schema.String),
   items: Schema.Array(GroceryTripItem),
   /** Ticks made without signal that have not reached the database yet. */
   pendingSync: Schema.Number
@@ -65,7 +70,8 @@ export type GroceryTarget = typeof GroceryTarget.Type
 export const GroceryProductInput = Schema.Struct({
   name: Schema.String,
   quantity: Schema.NullOr(Schema.String),
-  priceCrc: Schema.NullOr(Schema.Number)
+  priceCrc: Schema.NullOr(Schema.Number),
+  note: Schema.NullOr(Schema.String)
 })
 export type GroceryProductInput = typeof GroceryProductInput.Type
 

@@ -12,13 +12,17 @@ import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Alert, CheckIcon, Loading, Page, PageHeader, PillLink, PlusIcon } from "#components/Ui"
+import { Alert, CheckIcon, Loading, Page, PageHeader, PillLink, PlusIcon, Saved } from "#components/Ui"
 import { AppRoute } from "../../routes.ts"
 
 export const GroceriesMessage = UiSchema.TaggedEnum({
   ClickedToggle: { lineId: Schema.String, checked: Schema.Boolean },
   SucceededToggle: {},
-  FailedToggle: { error: BackendError }
+  FailedToggle: { error: BackendError },
+  UpdatedNote: { value: Schema.String },
+  ClickedSaveNote: { tripId: Schema.String },
+  SucceededSaveNote: {},
+  FailedSaveNote: { error: BackendError }
 })
 
 /** Ticks one line. Queued per line so quick double taps apply in order. */
@@ -40,9 +44,36 @@ export class ToggleGrocery extends Command.Service<ToggleGrocery>()("groceries/T
   )
 }
 
+/** Saves the trip's note ("Notas de esta compra"). */
+export class SaveGroceryNote extends Command.Service<SaveGroceryNote>()("groceries/SaveGroceryNote", {
+  args: { tripId: Schema.String, note: Schema.NullOr(Schema.String) },
+  success: GroceriesMessage
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ note, tripId }) =>
+      backend.setGroceryTripNote(tripId, note).pipe(
+        Effect.match({
+          onSuccess: () => GroceriesMessage.SucceededSaveNote(),
+          onFailure: (error) => GroceriesMessage.FailedSaveNote({ error })
+        })
+      )
+    )
+  )
+}
+
+const GroceriesModel = Schema.Struct({
+  error: Schema.NullOr(BackendError),
+  /** What the person typed in "Notas de esta compra"; null = untouched (shows the saved note). */
+  noteDraft: Schema.NullOr(Schema.String),
+  savingNote: Schema.Boolean,
+  noteSaved: Schema.Boolean,
+  noteError: Schema.NullOr(BackendError)
+})
+type GroceriesModel = typeof GroceriesModel.Type
+
 const GroceriesDef = Html.component({
   name: "GroceriesPage",
-  model: Schema.Struct({ error: Schema.NullOr(BackendError) }),
+  model: GroceriesModel,
   message: GroceriesMessage,
   queries: { trip: { query: GetGroceryTrip, args: () => ({}) } }
 })
@@ -67,6 +98,7 @@ const Line = GroceriesDef.fragment((h, item: GroceryTripItem) => {
               item.itemId === null &&
                 h.span.class("row__tags").children(h.span.class("badge badge--blue").attr("data-testid", "grocery-once").children("Solo esta vez"))
             ),
+            item.note !== null && h.span.class("grocery-note").attr("data-testid", "grocery-note").children(item.note),
             (item.quantity !== null || (inCart && item.checkedByName !== null)) &&
               h.span.class("small muted").attr("data-testid", "grocery-detail").children(
                 [item.quantity ?? undefined, inCart && item.checkedByName !== null ? item.checkedByName : undefined]
@@ -76,6 +108,28 @@ const Line = GroceriesDef.fragment((h, item: GroceryTripItem) => {
           item.priceCrc !== null && h.span.class("row__amount").attr("data-testid", "grocery-price").children(crc(item.priceCrc))
         )
     )
+})
+
+/** "Notas de esta compra": free text for the trip, saved with its own button (like the month's notes). */
+const TripNotes = GroceriesDef.fragment((h, model: GroceriesModel, trip: GroceryTrip) => {
+  const saved = trip.note ?? ""
+  const dirty = model.noteDraft !== null && model.noteDraft.trim() !== saved.trim()
+  return h.section.class("split").attr("data-testid", "grocery-notes").children(
+    h.label.class("section-title").attr("for", "nota-compra").children("Notas de esta compra"),
+    h.textarea.class("textarea").id("nota-compra").attr("rows", "2")
+      .attr("placeholder", "Ej. Pasar por la farmacia, hay oferta de café…")
+      .attr("data-testid", "grocery-note-box")
+      .disabled(model.savingNote)
+      .value(model.noteDraft ?? saved)
+      .on("input", ({ value }) => GroceriesMessage.UpdatedNote({ value })),
+    model.noteError !== null && Alert(h, errorText(model.noteError)),
+    h.div.class("inline-actions").children(
+      h.button.class("btn btn--outline").attr("type", "button").disabled(!dirty || model.savingNote)
+        .on("click", GroceriesMessage.ClickedSaveNote({ tripId: trip.id })).children(model.savingNote ? "Guardando…" : "Guardar nota"),
+      model.noteSaved && !dirty && Saved(h, "Nota guardada"),
+      dirty && !model.savingNote && h.span.class("small muted").children("Sin guardar")
+    )
+  )
 })
 
 const Summary = GroceriesDef.fragment((h, trip: GroceryTrip) =>
@@ -109,7 +163,7 @@ const Summary = GroceriesDef.fragment((h, trip: GroceryTrip) =>
       )
   ))
 
-const Content = GroceriesDef.fragment((h, model: { readonly error: BackendError | null }, trip: GroceryTrip) => {
+const Content = GroceriesDef.fragment((h, model: GroceriesModel, trip: GroceryTrip) => {
   const pending = trip.items.filter((i) => i.checkedAt === null)
   const inCart = trip.items.filter((i) => i.checkedAt !== null)
   const addHref = AppRoute.GroceryAdd.href()
@@ -125,6 +179,7 @@ const Content = GroceriesDef.fragment((h, model: { readonly error: BackendError 
   }
   return h.div.class("stack").children(
     Summary(h, trip),
+    TripNotes(h, model, trip),
     model.error !== null && Alert(h, errorText(model.error)),
     h.section.class("split").attr("aria-labelledby", "grocery-pending-title").attr("data-testid", "grocery-to-buy").children(
       h.div.class("split__head").children(
@@ -151,11 +206,21 @@ const Content = GroceriesDef.fragment((h, model: { readonly error: BackendError 
 })
 
 export const GroceriesPageNoDeps = GroceriesDef.make({
-  init: () => ({ error: null }),
+  init: () => ({ error: null, noteDraft: null, savingNote: false, noteSaved: false, noteError: null }),
   update: {
     ClickedToggle: ($, { checked, lineId }) => $.evolve({ error: null }).run(ToggleGrocery.make({ lineId, checked })),
     SucceededToggle: ($) => $.model,
-    FailedToggle: ($, { error }) => $.evolve({ error })
+    FailedToggle: ($, { error }) => $.evolve({ error }),
+    UpdatedNote: ($, { value }) => $.evolve({ noteDraft: value, noteSaved: false, noteError: null }),
+    ClickedSaveNote: ($, { tripId }) => {
+      if ($.model.savingNote || $.model.noteDraft === null) return $.model
+      const note = $.model.noteDraft.trim()
+      return $.evolve({ savingNote: true, noteError: null }).run(SaveGroceryNote.make({ tripId, note: note === "" ? null : note }))
+    },
+    // Back to "untouched": the box shows the saved note again, so a note written on the other phone is not hidden.
+    SucceededSaveNote: ($) => $.evolve({ savingNote: false, noteSaved: true, noteDraft: null }),
+    // The typed text stays in the box with the reason.
+    FailedSaveNote: ($, { error }) => $.evolve({ savingNote: false, noteError: error })
   },
   head: () => [Head.title("Súper")],
   view: (h, model) =>
@@ -177,4 +242,4 @@ export const GroceriesPageNoDeps = GroceriesDef.make({
     )
 })
 
-export const GroceriesPage = GroceriesPageNoDeps.pipe(Component.provide([GetGroceryTrip.layer, ToggleGrocery.layer]))
+export const GroceriesPage = GroceriesPageNoDeps.pipe(Component.provide([GetGroceryTrip.layer, ToggleGrocery.layer, SaveGroceryNote.layer]))

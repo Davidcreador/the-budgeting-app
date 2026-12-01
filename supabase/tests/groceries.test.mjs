@@ -149,3 +149,33 @@ test('only household members: a stranger and a signed-out client see and change 
   await rejects(asAnon(db, (tx) => tx.query('select public.grocery_current_trip()')), /permission denied/);
   await rejects(as(db, DAVID, (tx) => tx.query('delete from public.grocery_trip_items where trip_id = $1', [id])), /permission denied/);
 });
+
+test('notes: a product note travels from the usual list into the trip; a trip note belongs to its trip', async () => {
+  const db = await freshDb();
+  await as(db, DAVID, (tx) => tx.query(
+    `insert into public.grocery_items (name, note, sort_order) values ('Leche', 'sin lactosa', 1), ('Arroz', null, 2)`));
+  const id = await as(db, DAVID, trip);
+  const lines = (tx) => rows(tx, 'select name, note from public.grocery_trip_list where trip_id = $1 order by sort_order, created_at', [id]);
+  assert.deepEqual(await as(db, PAU, lines), [{ name: 'Leche', note: 'sin lactosa' }, { name: 'Arroz', note: null }]);
+
+  // Changing the note in the trip does not touch the usual list; adding with a note, once or always.
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_trip_items set note = 'la de caja azul' where trip_id = $1 and name = 'Leche'`, [id]));
+  await as(db, PAU, (tx) => tx.query(`select public.grocery_add_to_trip('Queque', null, 9000, false, ' de chocolate ')`));
+  await as(db, PAU, (tx) => tx.query(`select public.grocery_add_to_trip('Café', '500 g', null, true, '   ')`));
+  await as(db, PAU, (tx) => tx.query(`select public.grocery_add_to_trip('Sal')`));
+  assert.deepEqual((await as(db, DAVID, lines)).map((l) => [l.name, l.note]),
+    [['Leche', 'la de caja azul'], ['Arroz', null], ['Queque', 'de chocolate'], ['Café', null], ['Sal', null]]);
+  assert.deepEqual(await rows(db, 'select name, note from public.grocery_items order by sort_order'),
+    [{ name: 'Leche', note: 'sin lactosa' }, { name: 'Arroz', note: null }, { name: 'Café', note: null }]);
+
+  // The trip's own note: in the summary, kept by the finished trip, gone from the next one.
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_trips set note = 'pasar por la farmacia' where id = $1`, [id]));
+  assert.equal((await as(db, PAU, (tx) => one(tx, 'select note from public.grocery_trip_summary where trip_id = $1', [id]))).note, 'pasar por la farmacia');
+  await as(db, DAVID, (tx) => tx.query(`select public.grocery_finish_trip($1)`, [id]));
+  await rejects(as(db, DAVID, (tx) => tx.query(`update public.grocery_trips set note = 'otra' where id = $1`, [id])), /shopping trip is finished/);
+  const next = await as(db, DAVID, trip);
+  assert.equal((await one(db, 'select note from public.grocery_trip_summary where trip_id = $1', [next])).note, null);
+  assert.equal((await one(db, 'select note from public.grocery_trips where id = $1', [id])).note, 'pasar por la farmacia');
+  // The next trip takes the notes of the usual list again, not the one changed in the last trip.
+  assert.equal((await one(db, `select note from public.grocery_trip_list where trip_id = $1 and name = 'Leche'`, [next])).note, 'sin lactosa');
+});

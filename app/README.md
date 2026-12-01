@@ -307,6 +307,10 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
 - **Screens** (`pages/super/`): `GroceriesPage` (`#/super`, tab "Súper"), `GroceryProductPage` (one form in
   four places: `trip-new`, `trip-edit`, `list-new`, `list-edit`), `GroceryListPage` (`#/super/lista`),
   `GroceryFinishPage` (`#/super/terminar`). The bottom bar has five tabs; the fourth is labelled "Base".
+- **Notes** (migration `20261205000100_grocery_notes.sql`): `note` on `grocery_items`, `grocery_trip_items` and
+  `grocery_trips`. The product form has "Nota (opcional)"; lines show it (`grocery-note`). `GroceriesPage` has
+  "Notas de esta compra" (`grocery-notes`, `grocery-note-box`, `SaveGroceryNote` → `Backend.setGroceryTripNote`),
+  with the same draft / "Guardar nota" pattern as the month's notes. `grocery_add_to_trip` takes `p_note`.
 - Test ids: `tab-super`, `grocery-line` (+ `data-line-id`), `grocery-toggle`, `grocery-progress`,
   `grocery-total|in-cart|left`, `grocery-pending`, `grocery-once`, `grocery-finish`, `grocery-list-item`,
   `grocery-list-count|total`, `grocery-target`, `finish-progress|in-cart|missing`.

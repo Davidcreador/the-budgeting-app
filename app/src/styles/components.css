@@ -439,3 +439,5 @@ a.btn--outline, a.btn--outline:hover { color: var(--color-ink); }
 .choice--detail { height: auto; min-height: 56px; padding: var(--space-3) var(--space-6); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--space-1); text-align: left; }
 .choice--detail .small { color: var(--color-muted); font-weight: var(--weight-regular); }
 .choice--detail[aria-pressed="true"] .small { color: var(--color-on-accent-muted); }
+.grocery-note { font-size: var(--text-sm); color: var(--color-blue); overflow-wrap: anywhere; }
+.row--paid .grocery-note { color: var(--color-muted); }

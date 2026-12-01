@@ -209,6 +209,8 @@ export interface BackendShape {
   readonly updateGroceryItem: (itemId: string, input: GroceryProductInput) => Effect.Effect<void, BackendError>
   /** Removes a product from the usual list (active false) or brings it back. */
   readonly setGroceryItemActive: (itemId: string, active: boolean) => Effect.Effect<void, BackendError>
+  /** The trip's own note (null or empty clears it). Refused once the trip is finished. */
+  readonly setGroceryTripNote: (tripId: string, note: string | null) => Effect.Effect<void, BackendError>
   /** The unpaid expenses of open months a trip can be noted on, food first. */
   readonly listGroceryTargets: Effect.Effect<ReadonlyArray<GroceryTarget>, BackendError>
   /**

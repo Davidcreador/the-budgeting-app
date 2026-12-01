@@ -12,6 +12,7 @@ export const toGroceryItem = (r: Row): GroceryItem => ({
   name: str(r.name),
   quantity: strOrNull(r.quantity),
   priceCrc: numOrNull(r.price_crc),
+  note: strOrNull(r.note),
   active: r.active === true,
   sortOrder: num(r.sort_order)
 })
@@ -29,6 +30,7 @@ export const toGroceryTripItem = (r: Row): GroceryTripItem => ({
   name: str(r.name),
   quantity: strOrNull(r.quantity),
   priceCrc: numOrNull(r.price_crc),
+  note: strOrNull(r.note),
   checkedAt: strOrNull(r.checked_at),
   checkedByName: strOrNull(r.checked_by_name),
   sortOrder: num(r.sort_order)
@@ -42,6 +44,7 @@ export const toGroceryTrip = (summary: Row, items: ReadonlyArray<Row>): GroceryT
   totalEstimated: num(summary.total_estimated),
   inCart: num(summary.in_cart),
   leftToBuy: num(summary.left_to_buy),
+  note: strOrNull(summary.note),
   items: items.map(toGroceryTripItem),
   pendingSync: 0
 })
@@ -55,8 +58,14 @@ export const toGroceryTarget = (r: Row): GroceryTarget => ({
   isFood: r.is_food === true
 })
 
-/** Columns of a product as typed: the name trimmed, an empty quantity as null. */
+/** Columns of a product as typed: the name trimmed, an empty quantity or note as null. */
 export const groceryColumns = (input: GroceryProductInput): Record<string, unknown> => {
   const quantity = (input.quantity ?? "").trim()
-  return { name: input.name.trim(), quantity: quantity === "" ? null : quantity, price_crc: input.priceCrc }
+  const note = (input.note ?? "").trim()
+  return {
+    name: input.name.trim(),
+    quantity: quantity === "" ? null : quantity,
+    price_crc: input.priceCrc,
+    note: note === "" ? null : note
+  }
 }
