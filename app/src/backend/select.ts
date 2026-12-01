@@ -8,6 +8,7 @@ import type { BackendError } from "#domain/Budget"
 import { Effect, Layer } from "effect"
 import type { Reactivity } from "effect/reactivity"
 import type { Backend, BackendMode } from "./Backend.ts"
+import { sealInspector } from "./inspector.ts"
 
 export interface BackendChoice {
   readonly mode: BackendMode
@@ -42,7 +43,9 @@ export const backendLayer = (
 ): Layer.Layer<Backend, BackendError, Reactivity.Reactivity> =>
   choice.mode === "supabase"
     ? Layer.unwrap(
-      Effect.promise(() => import("./SupabaseBackend.ts")).pipe(
+      // No LocalBackend inspector (raw SQL) may ever exist next to the real backend.
+      Effect.sync(sealInspector).pipe(
+        Effect.andThen(Effect.promise(() => import("./SupabaseBackend.ts"))),
         Effect.map((m) =>
           m.layer({ url: env.VITE_SUPABASE_URL ?? "", publishableKey: env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "" })
         )

@@ -30,6 +30,8 @@ import {
   type Row,
   toBackendError,
   toBaseExpense,
+  toBaseImpact,
+  toBaseUpdateCount,
   toColumns,
   expenseEditColumns,
   toComparisonRow,
@@ -203,7 +205,8 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
 
       // ---- months ----
       listMonths: run<ReadonlyArray<Row>>(() =>
-        client.from("months").select("id, label, period_start, closed_at").order("period_start", { ascending: false })
+        client.from("month_summary").select("id:month_id, label, period_start, closed_at, remaining")
+          .order("period_start", { ascending: false })
       ).pipe(Effect.map((rows) => rows.map(toMonthListItem))),
       getMonthSummary: monthSummary,
       getPayPeriods: payPeriods,
@@ -354,6 +357,25 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
           })
         ),
       updateBaseExpense: (id, patch: BaseExpensePatch) => update("base_expenses", id, toColumns(patch)),
+      saveBaseExpense: (id, input) =>
+        write(
+          "base_expenses",
+          run<ReadonlyArray<Row>>(() =>
+            client.rpc("update_base_expense", {
+              p_id: id,
+              p_name: input.name,
+              p_default_amount_crc: input.defaultAmountCrc,
+              p_period_slot: input.periodSlot,
+              p_note: input.note
+            })
+          ).pipe(Effect.map((rows) => rows.map(toBaseUpdateCount)))
+        ),
+      getBaseExpenseImpact: (id) =>
+        run<ReadonlyArray<Row>>(() => client.rpc("base_expense_impact", { p_base_id: id })).pipe(
+          Effect.map((rows) => rows.map(toBaseImpact))
+        ),
+      makeExpenseRepeat: (expenseId) =>
+        write("expenses", run<string>(() => client.rpc("make_expense_repeat", { p_expense_id: expenseId })).pipe(Effect.map(String))),
 
       // ---- history ----
       getMonthHistory: (monthId) =>
@@ -377,6 +399,10 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         run<ReadonlyArray<Row>>(() => client.rpc("month_comparison", { p_month_id: monthId })).pipe(
           Effect.map((rows) => rows.map(toComparisonRow))
         ),
+      previewMonthComparison: (periodStart, excludeBaseIds) =>
+        run<ReadonlyArray<Row>>(() =>
+          client.rpc("month_comparison_preview", { p_period_start: periodStart, p_exclude_base_ids: [...excludeBaseIds] })
+        ).pipe(Effect.map((rows) => rows.map(toComparisonRow))),
 
       // ---- live updates ----
       changes: Stream.fromPubSub(changesHub)

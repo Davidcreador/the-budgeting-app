@@ -25,6 +25,8 @@ import {
   type Row,
   toBackendError,
   toBaseExpense,
+  toBaseImpact,
+  toBaseUpdateCount,
   toColumns,
   expenseEditColumns,
   toComparisonRow,
@@ -36,6 +38,7 @@ import {
   toMonthSummary,
   toPayPeriod
 } from "./rows.ts"
+import { exposeInspector } from "./inspector.ts"
 import type { SqlSources } from "./sql.ts"
 
 /** The two household members of local mode. Ids match supabase/tests/harness.mjs. */
@@ -284,7 +287,11 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
 
       // ---- months ----
       listMonths: asUser((tx) =>
-        json(tx, "select to_jsonb(m) as j from (select id, label, period_start, closed_at from public.months) m order by m.period_start desc")
+        json(
+          tx,
+          `select to_jsonb(m) as j from (select month_id as id, label, period_start, closed_at, remaining
+             from public.month_summary) m order by m.period_start desc`
+        )
           .then((rows) => rows.map(toMonthListItem))
       ),
       getMonthSummary: (monthId) => asUser((tx) => monthSummary(tx, monthId)),
@@ -431,6 +438,19 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
           )),
       updateBaseExpense: (id, patch: BaseExpensePatch) =>
         write("base_expenses", (tx) => updateById(tx, "base_expenses", id, toColumns(patch))),
+      saveBaseExpense: (id, input) =>
+        write("base_expenses", (tx) =>
+          json(
+            tx,
+            "select to_jsonb(r) as j from public.update_base_expense($1, $2, $3, $4::smallint, $5) r",
+            [id, input.name, input.defaultAmountCrc, input.periodSlot, input.note]
+          ).then((rows) => rows.map(toBaseUpdateCount))),
+      getBaseExpenseImpact: (id) =>
+        asUser((tx) =>
+          json(tx, "select to_jsonb(r) as j from public.base_expense_impact($1) r", [id]).then((rows) => rows.map(toBaseImpact))
+        ),
+      makeExpenseRepeat: (expenseId) =>
+        write("expenses", (tx) => scalar<string>(tx, "select public.make_expense_repeat($1) as v", [expenseId])),
 
       // ---- history ----
       getMonthHistory: (monthId) =>
@@ -455,6 +475,13 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
           json(tx, "select to_jsonb(c) as j from public.month_comparison($1) c", [monthId])
             .then((rows) => rows.map(toComparisonRow))
         ),
+      previewMonthComparison: (periodStart, excludeBaseIds) =>
+        asUser((tx) =>
+          json(tx, "select to_jsonb(c) as j from public.month_comparison_preview($1::date, $2::uuid[]) c", [
+            periodStart,
+            [...excludeBaseIds]
+          ]).then((rows) => rows.map(toComparisonRow))
+        ),
 
       // ---- live updates ----
       changes: Stream.fromPubSub(changesHub)
@@ -469,7 +496,7 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
           return Effect.runPromise(effect as Effect.Effect<unknown, BackendError>)
         }
       }
-      ;(globalThis as { __presupuestoLocal?: LocalInspector }).__presupuestoLocal = inspector
+      exposeInspector(inspector, "local")
     }
     return service
   })

@@ -13,7 +13,10 @@
 import type {
   BackendError,
   BaseExpense,
+  BaseExpenseInput,
   BaseExpensePatch,
+  BaseImpact,
+  BaseUpdateCount,
   ComparisonRow,
   Expense,
   ExpenseEdit,
@@ -65,7 +68,7 @@ export interface BackendShape {
   readonly signOut: Effect.Effect<void, BackendError>
 
   // ---- months ----
-  /** All months, newest first. */
+  /** All months, newest first, with their "Quedarían" (month_summary). */
   readonly listMonths: Effect.Effect<ReadonlyArray<MonthListItem>, BackendError>
   readonly getMonthSummary: (monthId: string) => Effect.Effect<MonthSummary, BackendError>
   readonly getPayPeriods: (monthId: string) => Effect.Effect<ReadonlyArray<PayPeriod>, BackendError>
@@ -130,6 +133,17 @@ export interface BackendShape {
   /** Name/amount changes propagate to open current/later months (database trigger). */
   readonly updateBaseExpense: (id: string, patch: BaseExpensePatch) => Effect.Effect<void, BackendError>
 
+  /**
+   * "Gastos base" edit (update_base_expense): name, amount, split and note in one write. The
+   * database propagates name/amount to the current and later open months (skipping paid and
+   * hand-edited expenses) and this returns how many expenses it updated in each month.
+   */
+  readonly saveBaseExpense: (id: string, input: BaseExpenseInput) => Effect.Effect<ReadonlyArray<BaseUpdateCount>, BackendError>
+  /** base_expense_impact: linked expenses in the current/later months and whether a change reaches them. */
+  readonly getBaseExpenseImpact: (id: string) => Effect.Effect<ReadonlyArray<BaseImpact>, BackendError>
+  /** make_expense_repeat: "Repetir cada mes" on an existing expense. Returns the new base expense id. */
+  readonly makeExpenseRepeat: (expenseId: string) => Effect.Effect<string, BackendError>
+
   // ---- history ----
   /** month_history: newest first. */
   readonly getMonthHistory: (monthId: string) => Effect.Effect<ReadonlyArray<HistoryEntry>, BackendError>
@@ -142,6 +156,11 @@ export interface BackendShape {
   // ---- comparison ----
   /** month_comparison: added / removed / changed vs the previous month. */
   readonly getMonthComparison: (monthId: string) => Effect.Effect<ReadonlyArray<ComparisonRow>, BackendError>
+  /** month_comparison_preview: the same, for a month not created yet ("Nuevo mes"). */
+  readonly previewMonthComparison: (
+    periodStart: string,
+    excludeBaseIds: ReadonlyArray<string>
+  ) => Effect.Effect<ReadonlyArray<ComparisonRow>, BackendError>
 
   // ---- live updates ----
   /** Emits after every data change (own writes and remote ones). Queries refresh via Reactivity anyway. */

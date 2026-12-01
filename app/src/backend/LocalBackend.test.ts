@@ -105,9 +105,10 @@ describe("LocalBackend months", () => {
   it("creates Diciembre 2026 from the base and reads the Mes view from the SQL views", async () => {
     const { backend, db, monthId } = await signedInWithDecember()
     const months = await run(backend.listMonths)
-    expect(months).toEqual([{ id: monthId, label: "Diciembre 2026", periodStart: "2026-12-01", closedAt: null }])
-
     const view = await run(backend.getMonthView(monthId))
+    expect(months).toEqual([
+      { id: monthId, label: "Diciembre 2026", periodStart: "2026-12-01", closedAt: null, remaining: view.summary.remaining }
+    ])
     expect(view.summary.salaryCrcPlanned).toBe(1_733_100)
     expect(view.summary.salaryCrc).toBe(1_733_100)
     expect(view.summary.remainingRateSource).toBe("planned")
@@ -351,6 +352,44 @@ describe("LocalBackend base expenses", () => {
     const history = await run(backend.getBaseHistory)
     expect(history[0]?.tableName).toBe("base_expenses")
     expect(history[0]?.fields).toEqual([{ field: "active", before: true, after: false }])
+  })
+})
+
+describe("LocalBackend phase 3/4 additions", () => {
+  it("saveBaseExpense reports the updated count per month; impact; makeExpenseRepeat; month list with Quedarían", async () => {
+    const { backend } = await fresh()
+    await run(backend.signInAs(PAU.id))
+    const jan = await run(backend.createMonthFromBase({ ...DECEMBER, label: "Enero 2099", periodStart: "2099-01-01" }))
+    const feb = await run(backend.createMonthFromBase({ ...DECEMBER, label: "Febrero 2099", periodStart: "2099-02-01" }))
+    const agua = (await run(backend.listBaseExpenses())).find((b) => b.name === "Agua")!
+    const febAgua = expenseNamed(await run(backend.getMonthView(feb)), "Agua")
+    await run(backend.setExpensePaid(febAgua.id, true))
+
+    const impact = await run(backend.getBaseExpenseImpact(agua.id))
+    expect(impact.map((i) => [i.label, i.status])).toEqual([["Enero 2099", "follows"], ["Febrero 2099", "paid"]])
+
+    const result = await run(backend.saveBaseExpense(agua.id, { name: "Agua", defaultAmountCrc: 51_000, periodSlot: 30, note: null }))
+    expect(result).toEqual([{ monthId: jan, label: "Enero 2099", periodStart: "2099-01-01", updatedCount: 1 }])
+    const history = await run(backend.getMonthHistory(jan))
+    expect(history[0]).toMatchObject({ tableName: "expenses", action: "updated", changedByName: "Pau" })
+    expect(history[0]!.baseChangeId).not.toBeNull()
+    expect(history[0]!.txId).not.toBeNull()
+
+    const view = await run(backend.getMonthView(jan))
+    const addedId = await run(backend.addExpense({
+      payPeriodId: view.payPeriods[0]!.id, name: "Gimnasio", amountCrc: 15_000, fundedBy: "salary", note: null, repeatMonthly: false
+    }))
+    const baseId = await run(backend.makeExpenseRepeat(addedId))
+    expect((await run(backend.getExpense(addedId))).baseExpenseId).toBe(baseId)
+    expect((await fail(backend.makeExpenseRepeat(addedId))).reason).toBe("invalid")
+
+    const months = await run(backend.listMonths)
+    const summary = await run(backend.getMonthSummary(jan))
+    expect(months.map((m) => m.label)).toEqual(["Febrero 2099", "Enero 2099"])
+    expect(months[1]!.remaining).toBe(summary.remaining)
+
+    const preview = await run(backend.previewMonthComparison("2099-03-01", []))
+    expect(preview.find((r) => r.name === "Gimnasio")?.change).toBe("added")
   })
 })
 

@@ -6,6 +6,8 @@ import {
   BackendError,
   type BackendErrorReason,
   type BaseExpense,
+  type BaseImpact,
+  type BaseUpdateCount,
   type ComparisonRow,
   type Expense,
   type ExpenseEdit,
@@ -30,7 +32,8 @@ export const toMonthListItem = (r: Row): MonthListItem => ({
   id: str(r.id),
   label: str(r.label),
   periodStart: str(r.period_start),
-  closedAt: strOrNull(r.closed_at)
+  closedAt: strOrNull(r.closed_at),
+  remaining: num(r.remaining)
 })
 
 /** A month_summary row joined with months (rate_date, actual_rate_date, note) and the closer's name. */
@@ -134,7 +137,24 @@ export const toHistoryEntry = (r: Row): HistoryEntry => ({
   changedByName: strOrNull(r.changed_by_name),
   changedAt: str(r.changed_at),
   undoOf: numOrNull(r.undo_of),
-  undoneBy: numOrNull(r.undone_by)
+  undoneBy: numOrNull(r.undone_by),
+  txId: numOrNull(r.tx_id),
+  baseChangeId: numOrNull(r.base_change_id)
+})
+
+export const toBaseUpdateCount = (r: Row): BaseUpdateCount => ({
+  monthId: str(r.month_id),
+  label: str(r.label),
+  periodStart: str(r.period_start),
+  updatedCount: num(r.updated_count)
+})
+
+export const toBaseImpact = (r: Row): BaseImpact => ({
+  expenseId: str(r.expense_id),
+  monthId: str(r.month_id),
+  label: str(r.label),
+  periodStart: str(r.period_start),
+  status: r.status === "paid" ? "paid" : r.status === "hand_edited" ? "hand_edited" : r.status === "closed" ? "closed" : "follows"
 })
 
 export const toComparisonRow = (r: Row): ComparisonRow => ({

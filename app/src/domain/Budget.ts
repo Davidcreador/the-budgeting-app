@@ -26,7 +26,9 @@ export const MonthListItem = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   periodStart: IsoDate,
-  closedAt: Schema.NullOr(Timestamp)
+  closedAt: Schema.NullOr(Timestamp),
+  /** "Quedarían" of that month (month_summary.remaining). */
+  remaining: Schema.Number
 })
 export type MonthListItem = typeof MonthListItem.Type
 
@@ -152,7 +154,11 @@ export const HistoryEntry = Schema.Struct({
   changedByName: Schema.NullOr(Schema.String),
   changedAt: Timestamp,
   undoOf: Schema.NullOr(Schema.Number),
-  undoneBy: Schema.NullOr(Schema.Number)
+  undoneBy: Schema.NullOr(Schema.Number),
+  /** The transaction that wrote it: one operation (e.g. "Mes creado") = one txId. Null for old rows. */
+  txId: Schema.NullOr(Schema.Number),
+  /** For an expense update made by editing a base expense: that base_expenses change. */
+  baseChangeId: Schema.NullOr(Schema.Number)
 })
 export type HistoryEntry = typeof HistoryEntry.Type
 
@@ -282,6 +288,34 @@ export const NewBaseExpenseInput = Schema.Struct({
   note: Schema.NullOr(Schema.String)
 })
 export type NewBaseExpenseInput = typeof NewBaseExpenseInput.Type
+
+/** "Gastos base" edit form: saved with update_base_expense (one write, propagation included). */
+export const BaseExpenseInput = Schema.Struct({
+  name: Schema.String,
+  defaultAmountCrc: Schema.Number,
+  periodSlot: Slot,
+  note: Schema.NullOr(Schema.String)
+})
+export type BaseExpenseInput = typeof BaseExpenseInput.Type
+
+/** update_base_expense: how many expenses one base expense edit updated in each month. */
+export const BaseUpdateCount = Schema.Struct({
+  monthId: Schema.String,
+  label: Schema.String,
+  periodStart: IsoDate,
+  updatedCount: Schema.Number
+})
+export type BaseUpdateCount = typeof BaseUpdateCount.Type
+
+/** base_expense_impact: a linked expense in the current/later months and what a base change does to it. */
+export const BaseImpact = Schema.Struct({
+  expenseId: Schema.String,
+  monthId: Schema.String,
+  label: Schema.String,
+  periodStart: IsoDate,
+  status: Schema.Literals(["follows", "paid", "hand_edited", "closed"])
+})
+export type BaseImpact = typeof BaseImpact.Type
 
 export const BaseExpensePatch = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
