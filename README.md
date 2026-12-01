@@ -63,10 +63,10 @@ David and Pau. That is what the tests, screenshots and demo use.
   `VITE_SUPABASE_*` build variables): custom domain `theboringbudget.app` with its DNS record.
 - **Email**: sign-in emails go out through Resend from `entrar@theboringbudget.app` (Supabase custom SMTP);
   the domain's DKIM / SPF / DMARC records are in Cloudflare DNS.
-- **Proven on the live site**: a real sign-in by email link (request, email delivered through Resend, link
-  opened, session created) and the access rules for a member, a non-member and a signed-out client.
+- **Proven on the live site**: both people signed in by email link (request, email delivered through Resend,
+  link opened, session created), one of them first through the invite link, and the access rules for a member, a non-member and a signed-out client.
 
-Not proven yet: the 6-digit code, a real invite link after the fix for it, realtime between two devices,
+Not proven yet: the 6-digit code, realtime between two devices,
 offline on a phone, install on the phones, and builds starting by themselves on a push to `main` (every
 deployment so far was started through the Cloudflare API). `docs/evidence/README.md` › "Live Supabase
 project" and "Not proven here" have the details.
