@@ -156,6 +156,23 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
   Base expense edits have `month_id = null` and appear only in `change_history`; the expense updates
   they propagate appear in each affected month.
 
+## Phase 3/4 additions (migration `20261203000100_history_tx_and_base_tools.sql`)
+
+- `changes.tx_id` (default `txid_current()`; null for rows recorded before): everything one operation
+  writes shares it. `change_history` adds `tx_id`, `base_change_id` (for an expense `updated` in the same
+  transaction as an `updated` of its base expense: that base change's id), `row_amount_crc` and
+  `row_pay_period_id` (from the recorded row, so a deleted row still shows its amount and split).
+- `update_base_expense(id, name, default_amount_crc, period_slot, note)`: one update (the propagation
+  trigger runs as always) and returns `(month_id, label, period_start, updated_count)` for the expenses
+  that transaction updated.
+- `base_expense_impact(base_id, p_from default null)`: linked non-deleted expenses in the current and later
+  months with `status` = `follows` | `paid` | `hand_edited` | `closed` (same rules as the propagation).
+- `make_expense_repeat(expense_id)`: "Repetir cada mes" on an existing expense: creates the base expense
+  (name, planned amount, split) and links the expense, in one transaction. Refused when the month is
+  closed, the expense is deleted, or it already has a base expense.
+- `month_comparison_preview(period_start, exclude_base_ids)`: `month_comparison` for a month that does
+  not exist yet (active base expenses minus exclusions vs the month before `period_start`).
+
 ## Deviations from the spec
 
 - Added `created_by`, `created_at`, `updated_at` to `pay_periods` (consistency, audit).

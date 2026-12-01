@@ -91,6 +91,52 @@ inspector):
 | 7 | Closed month (closed through the Backend): notice; paid toggles, add links, Agregar extra, notes, real-rate and Editar mes actions disabled or hidden; every editing screen shows the notice with disabled fields and no save/delete | a closed month disables every control of these screens, with a notice | `phase-2/15-closed-month.png`, `phase-2/16-closed-edit-expense.png` |
 | 8 | Refused writes (month closed behind the screen): reason in Spanish next to the action; paid toggle stays off; Editar gasto keeps the typed values and nothing is saved (DB unchanged); the note stays in the box, not marked saved | a write the database refuses shows the reason in Spanish and keeps the screen as it was | `phase-2/17-refused-paid-toggle.png`, `phase-2/18-refused-save.png` |
 
+## Phase 3: traceability made visible
+
+Database and Backend additions:
+
+| Feature | Test file › test name | Screenshot | Command |
+| --- | --- | --- | --- |
+| `changes.tx_id` groups one operation; `month_history` works with the new view columns | `supabase/tests/phase-3-4.test.mjs` › changes.tx_id groups one operation; month_history keeps working with the new columns | – | `npm test` |
+| LocalBackend inspector never exists with the Supabase backend; cannot be re-added afterwards | `app/src/backend/inspector.test.ts` › local inspector (3 tests) | – | `npm run test:app` |
+| New Backend methods (saveBaseExpense, impact, makeExpenseRepeat, previewMonthComparison, listMonths with Quedarían) | `app/src/backend/LocalBackend.test.ts` › LocalBackend phase 3/4 additions | – | `npm run test:app` |
+
+Screens (e2e in `app/e2e/phase-3.spec.ts`, command `npm run test:e2e`; fresh local database per test, screen
+checked against `change_history` / the views through the LocalBackend inspector):
+
+| # | Feature | Test name | Screenshot |
+| --- | --- | --- | --- |
+| 1, 2 | Historial: day heading "Hoy, 30 de noviembre", kind · who · time, old crossed out → new, "Mes creado" folds the 12 copied base expenses (no undo button), filter chips with `aria-pressed`, empty Eliminados state; David's change undone by Pau: "Deshecho" in place, undo entry by Pau linked both ways (`undo_of` / `undone_by`), value back in the database and on Mes | Historial: a change by David, undone by Pau, shows both entries with their authors and the value is back | `phase-3/01-history-undo-by-pau.png`, `phase-3/02-history-undo-linked.png` |
+| 2 | Undo refused after a newer change (Spanish reason, nothing written) and on a month closed behind the screen | Deshacer is refused after a later change, and on a month closed behind the screen, with the reason in Spanish | `phase-3/03-undo-refused-newer-change.png` |
+| 2, 3 | Delete → "Eliminados (1)" on Mes → Historial filtered to Eliminados ("Carne · ₡40.000", "Pago del 30 de noviembre") → Restaurar → "Restaurado", row and Quedarían back, link gone; history `restored` with `undo_of` | delete → Eliminados (1) on Mes → Historial filtered to Eliminados → Restaurar → the row is back on Mes | `phase-3/04-month-deleted-link.png`, `phase-3/05-history-eliminados-restored.png` |
+| 2 | Editar gasto: Deshacer in "Cambios de este gasto" (form reloads the restored value); Restaurar on a deleted expense's page | Editar gasto: Deshacer from "Cambios de este gasto", and Restaurar on a deleted expense's page | `phase-3/06-edit-expense-undo.png` |
+| 4 | Cerrar mes: in-page confirmation, what closing does, unpaid warning per split (n de m pagados, Falta por pagar = `pay_period_summary`, unpaid names) not blocking; "Mes cerrado por David · 30 de noviembre de 2026"; every edit path disabled (Mes, Editar gasto, Historial without undo) and refused by the database (undo, update, make repeat); Pau reopens with its own confirmation; edits work; Historial shows "Mes cerrado · David" and "Mes reabierto · Pau" | close month (unpaid warning) → every edit path refused or disabled → Pau reopens → edits work → history shows both | `phase-3/07-close-confirm.png`, `phase-3/08-month-closed.png`, `phase-3/09-reopen-confirm.png`, `phase-3/10-history-closed-reopened.png` |
+| – | Inspector present in local mode | LocalBackend inspector is there in local mode (the Supabase case is in src/backend/inspector.test.ts) | – |
+
+## Phase 4: months, comparison, base expenses
+
+Database:
+
+| Feature | Test file › test name | Screenshot | Command |
+| --- | --- | --- | --- |
+| `update_base_expense` count per month; `base_expense_impact`; `base_change_id` only for propagated changes | `supabase/tests/phase-3-4.test.mjs` › update_base_expense reports per month how many expenses it updated; history links them to the base change | – | `npm test` |
+| `make_expense_repeat`: once, atomic, not in a closed month, privileges | `supabase/tests/phase-3-4.test.mjs` › make_expense_repeat turns a one-off expense into a base expense, once, and not in a closed month | – | `npm test` |
+| `month_comparison_preview` equals `month_comparison` of the month then created | `supabase/tests/phase-3-4.test.mjs` › month_comparison_preview matches month_comparison of the month created with the same choices | – | `npm test` |
+
+Screens (e2e in `app/e2e/phase-4.spec.ts`, command `npm run test:e2e`):
+
+| # | Feature | Test name | Screenshot |
+| --- | --- | --- | --- |
+| 5 | First month says there is no previous month; Nuevo mes previews the comparison for the chosen base expenses (= `month_comparison_preview`); Enero 2027 with Agua changed, Regalos added, Casa deleted, Feria 15 excluded: card on Mes and "Contra el mes anterior" show exactly the `month_comparison` rows (old, new, difference) and both months' salary / Total pagos / Quedarían from `month_summary` | two months: Nuevo mes previews the comparison; after changes in January the comparison shows exactly month_comparison | `phase-4/01-new-month-compare-preview.png`, `phase-4/02-compare-january.png` |
+| 6 | Previous / next links, "Todos los meses" with Abierto / Cerrado and Quedarían (= `month_summary`), home opens the latest open month | month navigation: previous / next, the list of all months with state and Quedarían, and home opens the latest open month | `phase-4/03-months-list.png` |
+| 7 | Gastos base list per split; edit shows the sentence and per-month impact (paid / hand-edited / closed / follows); saving updates Enero and Abril but not the paid (Dic), hand-edited (Feb) or closed (Mar) ones, reports "Se actualizaron 2 gastos: Enero 2027 (1), Abril 2027 (1)."; database amounts and `base_change_id` agree; Historial shows "Por un cambio en Gastos base" | editing a base expense updates the current and later open months, skips paid, hand-edited and closed, and reports the count | `phase-4/04-base-expenses-list.png`, `phase-4/05-base-expense-saved.png`, `phase-4/06-history-base-driven.png` |
+| 7 | Add a base expense (validation), deactivate (Desactivados, not copied into a new month), reactivate | Gastos base: add one, deactivate it (moves to Desactivados, not copied to new months) and reactivate it | `phase-4/07-base-expenses-deactivated.png` |
+| 8 | "Repetir cada mes" on an existing expense: base created by David and linked (synced), "Se repite cada mes" with link to the base expense, history "Ahora se repite cada mes", next month gets it | Editar gasto: "Repetir cada mes" turns a one-off expense into a base expense and links to it | `phase-4/08-edit-expense-repeat.png` |
+| – | Extra left in December (₡100.000 received − ₡30.000 used) shows as "Del mes anterior ₡70.000" in January (= `extra_balance.carried_in`) | extra income left in December is carried into January's Extra card (extra_balance.carried_in) | `phase-4/09-extra-carried-into-january.png` |
+
+Re-running `npm run test:e2e` leaves the screenshots unchanged (fixed starting clock, see `app/README.md` ›
+Deterministic e2e runs).
+
 ## Not proven here
 
 - **SupabaseBackend against the live project** (magic link, 6-digit code, RLS through PostgREST,
@@ -108,3 +154,14 @@ inspector):
 - **Empty split** ("Sin gastos en este pago.") is in the code but not exercised by a test.
 - **A real two-device conflict**: the refused-write tests simulate "closed elsewhere" with a direct SQL write
   in the same browser; realtime delivery between devices is not tested here.
+- **Phase 3/4 in Supabase mode**: the new RPCs (`update_base_expense`, `base_expense_impact`,
+  `make_expense_repeat`, `month_comparison_preview`) and the `month_summary` month list through supabase-js
+  are type-checked only; the SQL is covered by the database tests. `txid_current()` as `changes.tx_id`
+  default is standard Postgres but was not run on Supabase.
+- **Loading states** of Historial, Contra el mes anterior, Gastos base and the Nuevo mes comparison exist
+  but are not asserted (too fast on LocalBackend). The Historial empty state "Sin cambios todavía." cannot
+  occur through the app (creating a month is always recorded); the filtered empty state is tested.
+- **Undo of an undo (redo)** is offered as "Deshacer" on the undo entry; the database behaviour is tested
+  (`supabase/tests/undo.test.mjs`) but not clicked through in e2e.
+- **Two devices**: an undo refused because someone else changed the value is simulated in one browser
+  (newer change by the same screen, month closed by direct SQL).

@@ -53,10 +53,12 @@ src/
   pages/             one file per route, folders mirror the URL: HomePage.ts (#/), mes/MonthPage.ts,
                      mes/agregar/AddExpensePage.ts, mes/gasto/EditExpensePage.ts, mes/extra/ExtraPage.ts
                      (add + edit extra), mes/tipo-de-cambio/RealRatePage.ts, mes/editar/EditMonthPage.ts,
-                     nuevo-mes/NewMonthPage.ts, entrar/SignInPage.ts, PlaceholderPage.ts
+                     mes/historial/HistoryPage.ts, mes/cerrar/CloseMonthPage.ts, mes/comparar/ComparePage.ts,
+                     meses/MonthsPage.ts, gastos-base/BaseExpensesPage.ts + BaseExpenseEditPage.ts,
+                     nuevo-mes/NewMonthPage.ts, entrar/SignInPage.ts, PlaceholderPage.ts (only "not found" now)
   pwa/               install prompt service, service worker registration
   styles/            tokens.css (design tokens), base.css (layout), components.css (shared classes), fonts.css
-e2e/                 Playwright tests + fixtures (screenshots -> docs/evidence/phase-1/)
+e2e/                 Playwright tests (phase-1..4.spec.ts) + fixtures (screenshots -> docs/evidence/phase-N/)
 ```
 
 Imports: `#domain/*`, `#backend/*`, `#queries/*`, `#components/*` (package.json `imports`); relative
@@ -91,7 +93,7 @@ imports elsewhere, with `.ts` extensions.
 ### Phase 2 additions (the month, day to day)
 
 - Routes: `EditExtra` (`#/mes/:id/extra/:extraId`), `RealRate` (`#/mes/:id/tipo-de-cambio`), `EditMonth`
-  (`#/mes/:id/editar`). Still placeholders: `MonthHistory`, `CloseMonth`, `Compare` (agent 3).
+  (`#/mes/:id/editar`). `MonthHistory`, `CloseMonth`, `Compare` were built in phase 3/4 (below).
 - Backend: `saveExpense(id, ExpenseEdit)` (fields + paid + real amount in ONE update; only changed fields are
   written; the column logic is shared in `rows.ts › expenseEditColumns`) and `updateMonthDetails(id, input)`
   (RPC `update_month_details`, migration `20261202000100`). Use them instead of chaining several writes, so a
@@ -117,14 +119,63 @@ imports elsewhere, with `.ts` extensions.
   `ClosedNotice`.
 - Delete confirmations are in-page (`.confirm` block with "No, volver" / "Sí, eliminar"), never `confirm()`.
 
+### Phase 3/4 additions (traceability, closing, comparison, base expenses)
+
+- Database: migration `20261203000100_history_tx_and_base_tools.sql` (tests: `supabase/tests/phase-3-4.test.mjs`):
+  `changes.tx_id` (one operation = one transaction id), `change_history` gains `tx_id`, `base_change_id`
+  (an expense update made by a base expense edit), `row_amount_crc`, `row_pay_period_id`; functions
+  `update_base_expense` (returns updated count per month), `base_expense_impact` (follows / paid /
+  hand_edited / closed per linked expense), `make_expense_repeat`, `month_comparison_preview`.
+- Backend: `saveBaseExpense`, `getBaseExpenseImpact`, `makeExpenseRepeat`, `previewMonthComparison`;
+  `listMonths` now reads `month_summary` and carries `remaining`; `HistorySummary.deletedCount`;
+  `HistoryEntry` gains `txId`, `baseChangeId`, `rowAmountCrc`, `rowPayPeriodId`.
+- Routes: `Months` (`#/meses`), `BaseExpenses` / `NewBaseExpense` / `EditBaseExpense`
+  (`#/gastos-base[/nuevo|/:baseId]?mes=<monthId|nuevo>`, `mes` = where "Volver" goes), `MonthHistory` has
+  `?filtro=agregados|cambios|eliminados` and `?cambio=<changeId>` (shows that change and its undo).
+- History text: `HistoryText.historyItems` (kind, category, tone, title, lines; folds everything of the
+  "Mes creado" transaction into one entry), `historyKind`, `undoLabel` (null = no button: closed month,
+  already undone, month/split creation, close/reopen), `dayHeading`. Errors: `undoErrorText`.
+- `ChangeList` items take an optional `undo` control (`UndoControl`: label, message, busy, done, error) and
+  `note`; `UndoControlView` is used by the Historial too. `MonthNav` (prev/next/all, `closedLine`,
+  `neighbours`), `Comparison` (`ComparisonGroups`, `comparisonSummary`).
+- Undo commands are per page (`UndoFromHistory`, `UndoExpenseChange`), `group: ["changeId"]`, disabled
+  while `h.isRunning(Cmd, { changeId })`. Outcomes are kept in the model by change id.
+- Home opens the latest OPEN month (latest month if all are closed).
+- Test ids added: `history-entry` (+ `data-change-id`, `data-kind`), `entry-meta`, `entry-title`,
+  `entry-undone`, `entry-undo-of`, `undo-button`, `undo-done`, `undo-error`, `history-filters`,
+  `history-empty`, `focus-notice`, `deleted-link`, `base-link`, `compare-card(-detail)`, `close-action`,
+  `reopen-action`, `close-section`, `close-confirm`, `reopen-confirm`, `close-split-30|15`, `close-left`,
+  `month-nav`, `month-prev|next|all`, `month-item`, `month-state`, `month-remaining`, `compare-*`,
+  `totals-*`, `base-item`, `base-30|15|inactive`, `base-impact`, `impact-row`, `base-result`,
+  `base-active`, `repeat-offer`, `repeat-linked`, `base-expense-link`, `new-month-compare(-summary)`.
+
 ### LocalBackend inspector (e2e)
 
 In local mode `window.__presupuestoLocal` has `sql(query, params)` (runs as the database owner: read state,
 or simulate a change made elsewhere that the screen has not heard about) and `call(method, ...args)` (a
 Backend method as the signed-in user; the app refreshes). Helpers `localSql` / `localCall` in
-`e2e/fixtures.ts`, plus `createDecember(page, who)` and `shotIn("phase-N")`. Never in Supabase mode.
+`e2e/fixtures.ts`, plus `createDecember(page, who)` and `shotIn("phase-N")`.
 Note: PGlite uses relaxed durability, so a `sql(...)` write may not be flushed before a `page.reload()`;
 avoid reloading right after one (use `call(...)` or navigate inside the app instead).
+
+**Never with Supabase** (`src/backend/inspector.ts`): it is set only through `exposeInspector(_, "local")`
+(LocalBackend with `exposeInspector: true`). When `select.ts` picks SupabaseBackend it first calls
+`sealInspector()`, which deletes the global and redefines it as a non-writable, non-configurable
+`undefined`; after that `exposeInspector` throws and a plain assignment throws in strict mode, so no code
+loaded later can bring it back. Tested in `src/backend/inspector.test.ts` (builds the real Supabase layer
+with a fake URL in Node). `?local=1` still forces LocalBackend in a Supabase-configured build: then there is
+no Supabase backend in the page, only the local demo database.
+
+### Deterministic e2e runs
+
+The `test` fixture in `e2e/fixtures.ts` starts every page's clock at 30 Nov 2026 3:41 p. m. (Costa Rica)
+with `page.clock.setSystemTime` (`setClock(page, "16:05")` moves it). PGlite's `now()` follows the page's
+`Date`, so stored timestamps start there too and base-expense propagation ("current month" =
+Noviembre 2026) does not depend on the real date. Re-running the suite leaves `git status` clean.
+Do NOT use `clock.setFixedTime`: Emscripten's IDBFS persists only files whose mtime changed, so with a
+frozen clock nothing after the first sync reaches IndexedDB and a reload loses the data. What still varies:
+the seconds/milliseconds of stored timestamps and the uuids (neither is on screen). Keep each screenshot
+within the first minute of its test (or after a `setClock`), or the minute shown could change.
 
 ## Gotchas (Effect UI and friends)
 
