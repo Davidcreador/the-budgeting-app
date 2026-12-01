@@ -7,23 +7,55 @@ A two-person (David and Pau) installable web app that replaces the paper noteboo
 - Every add, edit and delete is recorded, with who and when, and can be undone.
 - Extra income is kept apart from the salary base and rolls over month to month.
 
+## What it does
+
+- **Mes**: "Quedarían" (salary in colones minus salary-funded expenses, from the database views) on a
+  card with a calm WebGPU background that turns warmer as little is left; the two pay dates with a
+  paid circle per expense; Extra del mes; notes; close / reopen.
+- Agregar / Editar gasto (paid, real amount, "Repetir cada mes"), Agregar extra, real exchange rate,
+  Editar mes, Nuevo mes from the base expenses, Gastos base, Contra el mes anterior, Todos los meses.
+- **Historial** with the old value crossed out, who and when, filters, Deshacer / Restaurar (redo too).
+- Live updates between the two people ("Actualizado · Pau cambió …"), offline reading of the last
+  loaded month (read-only, "Sin conexión · datos de …"), installable (PWA), Spanish (Costa Rica).
+
 ## Stack
 
-- App: Effect UI (`@effect/ui`, `@effect/ui-kit`), Vite, TypeScript
-- Visual effects: `shaders` (WebGPU), with plain fallbacks
-- Data and login: Supabase (Postgres, email-link auth, realtime)
-- Hosting: Cloudflare Pages
+- App: Effect UI (`@effect/ui`, `@effect/ui-kit`, vendored builds in `vendor/`), `effect` v4, Vite, TypeScript, own CSS
+- Visual effects: `shaders` (WebGPU), always over a plain fallback; nothing animated with reduced motion
+- Data and login: Supabase (Postgres, email link + 6-digit code, realtime), or LocalBackend (the same SQL on PGlite in the browser)
+- Hosting: Cloudflare Pages (static build of `app/`)
 
 ## Layout
 
 - `supabase/` database migrations, seed data and database tests
-- `app/` the web app (see `app/README.md` for commands and structure)
-- `docs/` data model, decisions and `docs/evidence/` (test-backed proof per feature)
+- `app/` the web app (see `app/README.md` for commands, structure and how each part works)
+- `docs/data-model.md` the database: tables, rules, calculations, decisions
+- `docs/SETUP.md` **for the owner**: connect Supabase, deploy to Cloudflare Pages, install on the phones, and the verification checklist
+- `docs/evidence/` test-backed proof per feature and phase, with screenshots, and what is not proven yet
+- `design-reference/` the approved screen designs
 
 Build plan and roadmap: https://claude.ai/artifact/NtT1WHYcL5iJ9YHpPYTKQp
 Screen designs: https://claude.ai/artifact/L1YBbjHG6QRtFAETdLvCHX
 
 ## Commands
 
-`npm run setup` (install), `npm test` (database), `npm run test:app` (backend contract),
-`npm run test:e2e` (Playwright on the built app), `npm run build`.
+From the repository root:
+
+| Command | What |
+| --- | --- |
+| `npm run setup` | install (root and `app/`) |
+| `npm test` | database tests (PGlite) |
+| `npm run test:app` | Vitest: both backends, sign-in state machine, shader mood |
+| `npm run test:e2e` | Playwright on the production build (system Chrome; `xvfb-run` if installed, for the WebGPU tests) |
+| `npm run build` | type-check and production build into `app/dist` |
+| `cd app && npm run dev` | the app at http://localhost:5173 (LocalBackend unless `app/.env.local` has the Supabase values) |
+
+Without Supabase settings the app runs fully in the browser (LocalBackend) with two built-in users,
+David and Pau. That is what the tests, screenshots and demo use.
+
+## Not connected yet
+
+The Supabase project, Cloudflare Pages and real phones were not reachable from the build machine.
+The Supabase code path is tested against a fake supabase-js client and a fake Supabase HTTP API,
+not against a live project. `docs/SETUP.md` lists the steps to connect them and a checklist of
+what to verify; `docs/evidence/README.md` › "Not proven here" lists every gap.

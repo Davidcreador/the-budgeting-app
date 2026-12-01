@@ -1,10 +1,24 @@
 # Evidence
 
-Every row was produced by the named automated test in this repository. Screenshots are taken by the
-e2e tests themselves (phone viewport 390×844 unless noted) against the production build served with
-`vite preview`, using LocalBackend (the real migration SQL on PGlite in the browser).
+Every row was produced by the named automated test in this repository, and every screenshot was
+taken by that test (phone viewport 390×844 unless noted) against the production build served with
+`vite preview`. Unless a row says otherwise the app runs on LocalBackend: the real migration SQL on
+PGlite in the browser.
 
-Reproduce: `npm run setup` once, then the command in the row (from the repo root).
+## Summary (final run on branch `build-app`)
+
+| Command (from the repo root) | Result |
+| --- | --- |
+| `npm test` (database tests, PGlite) | 49 passed, 0 failed |
+| `npm run test:app` (Vitest: backends, sign-in state machine, shader mood) | 44 passed, 0 failed (5 files) |
+| `npm run test:e2e` (Playwright, 3 projects: `local` 44, `webgpu` 3, `supabase` 3) | 50 passed, 0 failed |
+| `npm run build` (type-check + production build) | succeeds |
+
+A second `npm run test:e2e` leaves `git status` clean (see `app/README.md` › Deterministic e2e runs
+and › Phase 5 additions › Screenshots).
+
+Reproduce: `npm run setup` once, then the command in the row. `npm run test:e2e` runs Playwright
+under `xvfb-run` when it is installed (needed only by the `webgpu` project, see below).
 
 ## Phase 1: database follow-ups (Part A)
 
@@ -43,7 +57,7 @@ Reproduce: `npm run setup` once, then the command in the row (from the repo root
 | Extra income CRUD and balance | `app/src/backend/LocalBackend.test.ts` › LocalBackend extra income | – | `npm run test:app` |
 | Base expenses: add, propagate, deactivate, base history | `app/src/backend/LocalBackend.test.ts` › LocalBackend base expenses | – | `npm run test:app` |
 | History, undo/restore, comparison | `app/src/backend/LocalBackend.test.ts` › LocalBackend history, undo and comparison (2 tests) | – | `npm run test:app` |
-| Live updates: change notices + Reactivity invalidation; Layer | `app/src/backend/LocalBackend.test.ts` › LocalBackend live updates (2 tests) | – | `npm run test:app` |
+| Live updates: change notices + Reactivity invalidation; Layer | `app/src/backend/LocalBackend.test.ts` › LocalBackend live updates › each write publishes a change notice and invalidates the budget reactivity keys; is a valid Layer that needs only Reactivity | – | `npm run test:app` |
 
 ## Phase 1: app foundation (Part B, e2e in `app/e2e/phase-1.spec.ts`, command `npm run test:e2e`)
 
@@ -134,34 +148,81 @@ Screens (e2e in `app/e2e/phase-4.spec.ts`, command `npm run test:e2e`):
 | 8 | "Repetir cada mes" on an existing expense: base created by David and linked (synced), "Se repite cada mes" with link to the base expense, history "Ahora se repite cada mes", next month gets it | Editar gasto: "Repetir cada mes" turns a one-off expense into a base expense and links to it | `phase-4/08-edit-expense-repeat.png` |
 | – | Extra left in December (₡100.000 received − ₡30.000 used) shows as "Del mes anterior ₡70.000" in January (= `extra_balance.carried_in`) | extra income left in December is carried into January's Extra card (extra_balance.carried_in) | `phase-4/09-extra-carried-into-january.png` |
 
-Re-running `npm run test:e2e` leaves the screenshots unchanged (fixed starting clock, see `app/README.md` ›
-Deterministic e2e runs).
+## Phase 5: finishing layer and the real services
+
+Unit tests (`npm run test:app`):
+
+| Feature | Test file › test name | Screenshot | Command |
+| --- | --- | --- | --- |
+| "Quedarían" mood from `remaining` / `salary_crc`: tones, warmer and livelier as the share shrinks, distinct negative state | `app/src/components/heroMood.test.ts` › heroMood › maps the share of the salary that is left to a tone; is calm and green with plenty left, warmer and livelier as it shrinks | – | `npm run test:app` |
+| Every shader colour keeps white and the muted text at ≥ 4.5:1 | `app/src/components/heroMood.test.ts` › heroMood › keeps white and the muted text at 4.5:1 or more over every colour it can produce | – | `npm run test:app` |
+| Local realtime path: a write by the other person (NOTIFY on `changes`) is a `remote` notice with change id and author, refreshes once; own and quiet writes are not repeated; `getChange` | `app/src/backend/LocalBackend.test.ts` › LocalBackend live updates › a change written by the other person reaches this session through the local realtime path (NOTIFY) | – | `npm run test:app` |
+| Supabase session restore; no session; account without profile refused | `app/src/backend/SupabaseBackend.test.ts` › SupabaseBackend auth (fake supabase-js client) › restores a stored session on start…; no stored session: signed out; an account without a household profile is refused (not_allowed) | – | `npm run test:app` |
+| Magic link: refused address looks like a sent email (nothing revealed); rate limit; offline | `app/src/backend/SupabaseBackend.test.ts` › … › magic link: a refused address looks exactly like a sent email; rate limits and offline are told apart | – | `npm run test:app` |
+| 6-digit code: expired / wrong → `expired`; right code signs in and refreshes; GoTrue error mapping; sign-out local scope | `app/src/backend/SupabaseBackend.test.ts` › … › 6-digit code…; toAuthError maps GoTrue errors; sign-out removes the session on this device only (works offline too) | – | `npm run test:app` |
+| Realtime channel: one `postgres_changes` INSERT on `public.changes` while signed in, removed on sign-out, reopened on sign-in, kept on token refresh; remote notice with change id, own inserts ignored; refresh on every (re)SUBSCRIBED; cleanup when the Layer closes | `app/src/backend/SupabaseBackend.test.ts` › SupabaseBackend realtime (fake supabase-js client) (5 tests) | – | `npm run test:app` |
+| Offline cache: last loaded month served read-only, `connection` offline with time, writes refused with "offline" and never sent, a month never loaded is not invented, remembered user, back online; app reopened offline serves at once; sign-out forgets | `app/src/backend/SupabaseBackend.test.ts` › SupabaseBackend offline reading (fake supabase-js client, network failure simulated) (3 tests) | – | `npm run test:app` |
+| Sign-in state machine (Effect UI Story): email → Enviar enlace → code → Entrar; client checks; errors keep the step; Usar otro correo; failed-link notice from the address | `app/src/pages/entrar/SignInPage.test.ts` › Sign-in state machine (Supabase mode) (5 tests) | – | `npm run test:app` |
+
+Shader with a real WebGPU adapter (`app/e2e/phase-5-webgpu.spec.ts`, project `webgpu`: Chrome with
+`--enable-unsafe-webgpu` and Vulkan on **SwiftShader, a software GPU**, headed on a virtual display;
+`__presupuestoStillShaders` draws at speed 0 and stops after a few frames so the pictures are stable):
+
+| Feature | Test name | Screenshot |
+| --- | --- | --- |
+| The "Quedarían" card draws the WebGPU shader (canvas not blank: a gradient, not a flat fill) in three states from `month_summary`: plenty (green), little (warm), negative (red-plum); white amount and muted rate line measured at ≥ 4.5:1 over every sampled background pixel (min 8.6 / 6.1 in the run); no request outside the origin (telemetry off); no page errors | Quedarían card: the WebGPU shader follows the month (plenty, little, negative) and the text stays at 4.5:1 | `phase-5/01-hero-shader-plenty.png`, `phase-5/02-hero-shader-little.png`, `phase-5/03-hero-shader-negative.png` |
+| Pauses when the card is scrolled off-screen and when the tab is hidden (`visibilitychange`), resumes after | Quedarían shader pauses when the card is off-screen or the tab is hidden | – |
+| Closing effect: the close is written first (database checked while the effect canvas is on screen), the effect canvas goes after ~1.5 s and `efecto=cierre` leaves the address | closing effect: plays once over the card after the close is saved, then goes away | – (the effect animates; not committed as a picture) |
+
+Shader fallback, live updates and coverage gaps (`app/e2e/phase-5.spec.ts`, project `local`: Chrome
+with `navigator.gpu` but no adapter):
+
+| Feature | Test name | Screenshot |
+| --- | --- | --- |
+| Live updates: Pau's change made outside the screen (inspector `callAs`, announced only by the local NOTIFY path) refreshes David's Mes and Historial without a reload (a `window` marker survives); Quedarían = `month_summary`; "Actualizado · Pau cambió Agua (₡48.800 → ₡60.000) · hoy 4:05 p. m." with a link to the entry; Pau's new expense appears in the open Historial; dismiss; David's own change raises no notice | live updates: a change Pau makes elsewhere refreshes David's open Mes and Historial without a reload, with an 'Actualizado' notice | `phase-5/04-live-update-mes.png`, `phase-5/05-live-update-historial.png` |
+| No WebGPU adapter: the plain green card (`rgb(14, 107, 80)`) is on screen while the shader chunk is held back 3 s (lazy, does not delay first paint); then `data-shader="unavailable"`, no canvas, no scrim, no layout shift, no errors | Quedarían card without WebGPU: the plain green card is painted first and stays; nothing animated, no errors | `phase-5/06-hero-fallback.png` |
+| `prefers-reduced-motion`: the shader code is never requested; closing a month plays nothing and completes | reduced motion: the shader code is never loaded, and closing a month plays nothing (the close just completes) | – |
+| Close without WebGPU: completes at once, address cleaned | closing without WebGPU: the close completes at once and the address is cleaned (nothing replays on reload) | – |
+| Loading states with a slow backend (`?delay=`): Mes "Cargando…" (no card yet), Historial "Cargando historial…", Contra el mes anterior, Editar gasto, Todos los meses | loading states: with a slow backend (?delay=1500) every screen says 'Cargando…' first | `phase-5/07-loading-mes.png` |
+| Empty split: "Sin gastos en este pago.", ₡0, "0 de 0 pagados", Agregar gasto still there | empty split: a pay date with no expenses says 'Sin gastos en este pago.' | `phase-5/08-empty-split.png` |
+| Redo: "Deshacer" on an undo entry re-applies the change; `undo_of` chain 50.000 → 48.800 → 50.000 in `change_history`; Mes shows ₡50.000 | redo: 'Deshacer' on an undo entry brings the change back, and is recorded | `phase-5/09-history-redo.png` |
+
+Accessibility and layout (`app/e2e/phase-5-a11y.spec.ts`, project `local`):
+
+| Feature | Test name | Screenshot |
+| --- | --- | --- |
+| axe-core (WCAG 2.0/2.1 A and AA tags) finds no violations on 18 screens (Entrar, Sin meses, Mes, Nuevo mes, Agregar gasto, Editar gasto, Agregar extra, Editar extra, Tipo de cambio real, Editar mes, Historial, Cerrar mes, Contra el mes anterior, Todos los meses, Gastos base, Editar / Nuevo gasto base, No encontrada); at 360, 390, 430 and 1280 px: no horizontal overflow, no clipped text, no tap target under 44 px (inline links in text excepted) | every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or small tap targets at 360, 390, 430 and 1280 px | – |
+| Keyboard focus: the same 3 px blue outline on links, buttons and fields (date inputs included) | keyboard focus is visible everywhere: the same 3 px outline on links, buttons, toggles and fields | – |
+
+Supabase mode against a **fake** Supabase API (`app/e2e/phase-5-supabase.spec.ts`, project
+`supabase`: the production build configured with `VITE_SUPABASE_URL=https://fake-project.supabase.test`;
+`app/e2e/fake-supabase.ts` answers GoTrue and PostgREST requests with `page.route`, rows taken from
+the real SQL views on PGlite in Node; Realtime is not available there):
+
+| Feature | Test name | Screenshot |
+| --- | --- | --- |
+| Sign-in: email step ("Enviar enlace"); invalid address said next to the field, nothing sent; rate limit (429) message; a refused address (`otp_disabled`) gets exactly the same "Si … tiene acceso" text as an allowed one; code step; 5 digits refused locally; wrong / expired code message; right code → the month with the SQL's numbers; reload restores the session; Salir → signed out (logout request sent), stays so after reload; axe clean on both steps | sign-in (fake Supabase API): email, neutral 'sent' screen, 6-digit code, errors, session restore on reload, sign-out | `phase-5/10-sign-in-email.png`, `phase-5/11-sign-in-rate-limited.png`, `phase-5/12-sign-in-code.png`, `phase-5/13-sign-in-expired-code.png`, `phase-5/14-supabase-month-after-reload.png` |
+| Expired magic link (`#error=…&error_code=otp_expired`): Spanish notice, address cleaned to `#/` | an expired magic link opens the sign-in screen with a clear notice and a clean address | `phase-5/15-sign-in-expired-link.png` |
+| Offline: after one online load, browser offline + every request to the project refused, reload (service worker shell) → "Sin conexión · datos de 3:41 p. m." banner, the month from IndexedDB, signed in as David; paid circles, add links, real-rate, notes and close disabled or hidden; Agregar gasto reached by address refuses the save with the Spanish "Sin conexión…" reason and **no write request is made**; back online the banner goes; axe clean | offline (network failure simulated): the last loaded month opens read-only with 'Sin conexión · datos de …' and writes are refused, never queued | `phase-5/16-offline-month.png`, `phase-5/17-offline-write-refused.png` |
+
+Deployment and owner setup (documents and config, not executed here): `docs/SETUP.md`,
+`app/wrangler.toml`, `app/public/_headers`, `app/.nvmrc`. The build copies `_headers` into `dist/`
+(checked by `npm run build`); nothing was deployed.
 
 ## Not proven here
 
-- **SupabaseBackend against the live project** (magic link, 6-digit code, RLS through PostgREST,
-  realtime): this machine cannot reach Supabase. The code is type-checked and mirrors LocalBackend call
-  for call; the SQL it calls is covered by the database tests.
-- **Migrations under the Supabase CLI** (`supabase db reset`): no Docker/Supabase here; tested on PGlite.
-- **The `beforeinstallprompt` path** of the Instalar card: headless Chrome on localhost does not fire it;
-  only the instructions fallback is tested. **Install on a real phone** (Android/iPhone) not tested.
-- **Offline read of the last loaded month in Supabase mode**: only the offline app shell (with
-  LocalBackend data in IndexedDB) is proven.
-- **Phase 2 screens in Supabase mode**: `saveExpense` / `updateMonthDetails` / the `update_month_details` RPC
-  through supabase-js are type-checked only; the SQL function is covered by the database tests.
-- **Loading states** ("Cargando…" for the month, the extras list and "Cambios de este gasto") exist in the
-  code but are not asserted: on LocalBackend the data arrives too fast to catch them reliably.
-- **Empty split** ("Sin gastos en este pago.") is in the code but not exercised by a test.
-- **A real two-device conflict**: the refused-write tests simulate "closed elsewhere" with a direct SQL write
-  in the same browser; realtime delivery between devices is not tested here.
-- **Phase 3/4 in Supabase mode**: the new RPCs (`update_base_expense`, `base_expense_impact`,
-  `make_expense_repeat`, `month_comparison_preview`) and the `month_summary` month list through supabase-js
-  are type-checked only; the SQL is covered by the database tests. `txid_current()` as `changes.tx_id`
-  default is standard Postgres but was not run on Supabase.
-- **Loading states** of Historial, Contra el mes anterior, Gastos base and the Nuevo mes comparison exist
-  but are not asserted (too fast on LocalBackend). The Historial empty state "Sin cambios todavía." cannot
-  occur through the app (creating a month is always recorded); the filtered empty state is tested.
-- **Undo of an undo (redo)** is offered as "Deshacer" on the undo entry; the database behaviour is tested
-  (`supabase/tests/undo.test.mjs`) but not clicked through in e2e.
-- **Two devices**: an undo refused because someone else changed the value is simulated in one browser
-  (newer change by the same screen, month closed by direct SQL).
+Each item: why it could not be proven on this machine, and the `docs/SETUP.md` step that proves it.
+
+| Not proven | Why | How the owner proves it |
+| --- | --- | --- |
+| SupabaseBackend against the **live** project: GoTrue emails, magic link redirect and PKCE exchange, the 6-digit code, RLS through PostgREST, the RPCs over HTTP | This machine cannot reach Supabase. Tested instead: unit tests with a fake supabase-js client and e2e against a fake Supabase HTTP API (request/response shapes as supabase-js sends and parses them); the SQL itself is covered by the database tests | SETUP.md › 12 Verification checklist › Sign-in, Data through PostgREST and RLS |
+| Migrations under the Supabase CLI / SQL editor (`supabase db push`), the real `auth` schema, Supabase's default grants, `txid_current()` as `changes.tx_id` default on Supabase | No Docker / Supabase here; migrations run on PGlite with auth stubs | SETUP.md › 3, 4, 12 › Database and Supabase CLI |
+| Realtime delivery between two devices (Supabase Realtime, RLS on the channel, reconnect) | No Supabase Realtime here. Proven instead: the local realtime path end to end in the browser (NOTIFY, e2e), and the channel lifecycle / reconnect refresh with a fake client (unit) | SETUP.md › 12 › Realtime between the two phones |
+| Offline reading with the **real** Supabase project and a real phone in airplane mode | Simulated: fake Supabase API + Playwright offline + refused requests; IndexedDB and the service worker are real (Chrome) | SETUP.md › 12 › Offline |
+| Shader rendering on a **real GPU / phone** (Safari, Android Chrome) and its look in motion | Rendered here only on SwiftShader (software WebGPU) in headed Chrome under a virtual display, at speed 0 for stable pictures; motion was checked only as running/paused states | SETUP.md › 12 › Install and shader |
+| The closing effect as seen on a device | It ran here (WebGPU test: canvas present, then gone, close already saved) but is not committed as a picture (it animates) | SETUP.md › 12 › Install and shader |
+| Install on a real phone (iPhone "Agregar a inicio", Android prompt); the `beforeinstallprompt` path | Headless / virtual-display Chrome on localhost does not fire it; only the instructions fallback is tested (phase 1) | SETUP.md › 10, 12 › Install and shader |
+| Cloudflare Pages build and the `_headers` caching in production | Nothing deployed from here; `_headers` is only checked to be in `dist/` | SETUP.md › 9, 12 › Hosting |
+| `<input type="date">` / `type="month"` in Spanish | The browser draws them in its own UI language (English in this Chrome, "11/30/2026"); a phone set to Spanish shows Spanish | SETUP.md › 12 (look at Nuevo mes on the phone) |
+| A two-device **conflict** (refused undo / write because the other person changed it) | Simulated in one browser (newer change by the same screen, month closed by direct SQL that is deliberately not announced) | SETUP.md › 12 › Realtime between the two phones |
+| Phase 2-4 screens in Supabase mode beyond the Mes screen and sign-in (Editar gasto, Historial, Gastos base… writes through PostgREST) | Same as the first row: the writes were only shown to be **refused** offline against the fake API | SETUP.md › 12 › Data through PostgREST and RLS |
