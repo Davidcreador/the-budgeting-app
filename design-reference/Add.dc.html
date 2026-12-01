@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Agregar gasto</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0E6B50;text-decoration:none}a:hover{color:#0A4F3B}
+input{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 960px; box-sizing: border-box; padding: 24px 20px 32px; background: #F4F5F2; color: #16211C; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; justify-content: space-between; align-items: center">
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 700">Agregar gasto</h1>
+<a href="Main.dc.html" style="min-height: 44px; padding: 0 6px; display: flex; align-items: center; font-size: 15px; font-weight: 600">Cancelar</a>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="concepto" style="font-size: 14px; font-weight: 600">Concepto</label>
+<input id="concepto" type="text" placeholder="Ej. Marchamo" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 16px; color: #16211C">
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="monto" style="font-size: 14px; font-weight: 600">Monto (₡)</label>
+<input id="monto" type="text" inputmode="numeric" placeholder="0" style="height: 64px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 600; color: #16211C">
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 14px; font-weight: 600">¿Cuándo se paga?</span>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{pagos}}" as="p" hint-placeholder-count="2">
+<button type="button" onClick="{{ p.pick }}" aria-pressed="{{ p.on }}" style="{{ p.style }}">{{p.label}}</button>
+</sc-for>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 14px; font-weight: 600">Se paga con</span>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{fuentes}}" as="f" hint-placeholder-count="2">
+<button type="button" onClick="{{ f.pick }}" aria-pressed="{{ f.on }}" style="{{ f.style }}">{{f.label}}</button>
+</sc-for>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="nota" style="font-size: 14px; font-weight: 600">Nota (opcional)</label>
+<input id="nota" type="text" placeholder="Ej. Sube en enero" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 16px; color: #16211C">
+</div>
+
+<div style="background: #FFFFFF; border-radius: 14px; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 15px; font-weight: 600">Repetir cada mes</span>
+<span style="font-size: 13px; color: #5C6862">Se agrega a los gastos base</span>
+</div>
+<button type="button" role="switch" aria-checked="{{ repeat }}" aria-label="Repetir cada mes" onClick="{{ toggle }}" style="{{ trackStyle }}"><span style="{{ knobStyle }}"></span></button>
+</div>
+
+<div style="flex-grow: 1"></div>
+
+<a href="Main.dc.html" style="height: 56px; display: flex; align-items: center; justify-content: center; border-radius: 16px; background: #0E6B50; color: #FFFFFF; font-size: 17px; font-weight: 600">Guardar</a>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":960}}'>
+class Component extends DCLogic {
+renderVals() {
+const s = this.state || {};
+const picked = s.picked ?? '30';
+const repeat = s.repeat ?? false;
+const base = 'height: 52px; border-radius: 14px; font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer; ';
+const pagos = [{ id: '30', label: '30 noviembre' }, { id: '15', label: '15 diciembre' }].map((p) => ({
+...p,
+on: picked === p.id,
+pick: () => this.setState({ picked: p.id }),
+style: base + (picked === p.id ? 'background: #0E6B50; color: #FFFFFF; border: 1px solid #0E6B50' : 'background: #FFFFFF; color: #16211C; border: 1px solid #C9CEC8')
+}));
+const fuente = s.fuente ?? 'salario';
+const fuentes = [{ id: 'salario', label: 'Salario' }, { id: 'extra', label: 'Extra' }].map((f) => ({
+...f,
+on: fuente === f.id,
+pick: () => this.setState({ fuente: f.id }),
+style: base + (fuente === f.id ? 'background: #0E6B50; color: #FFFFFF; border: 1px solid #0E6B50' : 'background: #FFFFFF; color: #16211C; border: 1px solid #C9CEC8')
+}));
+return {
+pagos,
+fuentes,
+repeat,
+toggle: () => this.setState({ repeat: !repeat }),
+trackStyle: 'flex-shrink: 0; width: 56px; height: 44px; padding: 6px 3px; box-sizing: border-box; border: none; background-clip: content-box; border-radius: 22px; cursor: pointer; display: flex; align-items: center; justify-content: ' + (repeat ? 'flex-end' : 'flex-start') + '; background-color: ' + (repeat ? '#0E6B50' : '#8A948E'),
+knobStyle: 'width: 26px; height: 26px; margin: 0 3px; border-radius: 13px; background: #FFFFFF; display: block'
+};
+}
+}
+</script>
+</body>
+</html>

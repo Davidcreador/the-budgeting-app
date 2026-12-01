@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Historial del mes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0E6B50;text-decoration:none}a:hover{color:#0A4F3B}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding: 24px 20px 28px; background: #F4F5F2; color: #16211C; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; justify-content: space-between; align-items: center">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 13px; color: #5C6862">Diciembre 2026</span>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 700">Historial</h1>
+</div>
+<a href="Main.dc.html" style="min-height: 44px; padding: 0 6px; display: flex; align-items: center; font-size: 15px; font-weight: 600">Volver</a>
+</div>
+
+<div style="display: flex; gap: 8px; flex-wrap: wrap">
+<sc-for list="{{filters}}" as="f" hint-placeholder-count="4">
+<button type="button" onClick="{{ f.pick }}" aria-pressed="{{ f.on }}" style="{{ f.style }}">{{f.label}}</button>
+</sc-for>
+</div>
+
+<h2 style="margin: 0; font-size: 13px; font-weight: 600; color: #5C6862">Hoy, 30 de noviembre</h2>
+
+<div style="display: flex; flex-direction: column">
+<sc-for list="{{entries}}" as="e" hint-placeholder-count="4">
+<div style="display: flex; gap: 14px">
+<div style="display: flex; flex-direction: column; align-items: center; width: 14px; flex-shrink: 0">
+<span style="{{ e.dot }}"></span>
+<span style="width: 2px; flex-grow: 1; background: #D9DDD8"></span>
+</div>
+<div style="flex-grow: 1; min-width: 0; padding-bottom: 18px; display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 12px; font-weight: 600; color: #5C6862">{{e.kind}} · {{e.who}} · {{e.time}}</span>
+<span style="font-size: 16px; font-weight: 600">{{e.title}}</span>
+<sc-if value="{{ e.before }}" hint-placeholder-val="{{ false }}">
+<span style="font-size: 15px"><span style="color: #5C6862; text-decoration: line-through">{{e.before}}</span> → <span style="font-weight: 600">{{e.after}}</span></span>
+</sc-if>
+<sc-if value="{{ e.detail }}" hint-placeholder-val="{{ true }}">
+<span style="font-size: 14px; color: #5C6862">{{e.detail}}</span>
+</sc-if>
+<sc-if value="{{ e.undo }}" hint-placeholder-val="{{ false }}">
+<button type="button" style="align-self: flex-start; height: 44px; padding: 0 16px; margin-top: 4px; border-radius: 22px; border: 1px solid #C9CEC8; background: #FFFFFF; color: #16211C; font-family: inherit; font-size: 14px; font-weight: 600">{{e.undo}}</button>
+</sc-if>
+</div>
+</div>
+</sc-for>
+</div>
+
+<div style="flex-grow: 1"></div>
+<span style="font-size: 13px; color: #5C6862; text-align: center">Nada se borra: cada cambio queda guardado con quién y cuándo.</span>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+const picked = (this.state || {}).picked ?? 'all';
+const chip = 'height: 44px; padding: 0 16px; border-radius: 22px; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; ';
+const filters = [
+{ id: 'all', label: 'Todo' }, { id: 'add', label: 'Agregados' },
+{ id: 'edit', label: 'Cambios' }, { id: 'del', label: 'Eliminados' }
+].map((f) => ({
+...f, on: picked === f.id, pick: () => this.setState({ picked: f.id }),
+style: chip + (picked === f.id ? 'background: #16211C; color: #FFFFFF; border: 1px solid #16211C' : 'background: #FFFFFF; color: #16211C; border: 1px solid #C9CEC8')
+}));
+const dot = (c, hollow) => 'width: 14px; height: 14px; box-sizing: border-box; border-radius: 7px; margin-top: 2px; flex-shrink: 0; border: 3px solid ' + c + '; background: ' + (hollow ? '#F4F5F2' : c);
+const all = [
+{ type: 'edit', kind: 'Cambio', who: 'Pau', time: '4:05 p. m.', title: 'Cel David', before: '₡17.000', after: '₡12.000', undo: 'Deshacer', dot: dot('#1D4E89') },
+{ type: 'add', kind: 'Agregado', who: 'David', time: '3:58 p. m.', title: 'Feria · ₡25.000', detail: 'Pago del 15 de diciembre', dot: dot('#0E6B50') },
+{ type: 'del', kind: 'Eliminado', who: 'David', time: '3:50 p. m.', title: '[GASTO] · [MONTO]', detail: 'Pago del 30 de noviembre', undo: 'Restaurar', dot: dot('#A32A1B', true) },
+{ type: 'add', kind: 'Mes creado', who: 'David', time: '3:41 p. m.', title: '12 gastos base', detail: 'Salario $3.975 × ₡436', dot: dot('#16211C') }
+];
+return { filters, entries: all.filter((e) => picked === 'all' || e.type === picked) };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Editar gasto</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0E6B50;text-decoration:none}a:hover{color:#0A4F3B}
+input{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 1340px; box-sizing: border-box; padding: 24px 20px 28px; background: #F4F5F2; color: #16211C; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; justify-content: space-between; align-items: center">
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 700">Editar gasto</h1>
+<a href="Main.dc.html" style="min-height: 44px; padding: 0 6px; display: flex; align-items: center; font-size: 15px; font-weight: 600">Cancelar</a>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="concepto" style="font-size: 14px; font-weight: 600">Concepto</label>
+<input id="concepto" type="text" value="Cel David" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 16px; color: #16211C">
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="monto" style="font-size: 14px; font-weight: 600">Monto (₡)</label>
+<input id="monto" type="text" inputmode="numeric" value="12.000" style="height: 64px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 600; color: #16211C">
+</div>
+
+<div style="background: #FFFFFF; border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 15px; font-weight: 600">Pagado</span>
+<span style="font-size: 13px; color: #5C6862">Márquelo cuando salga de la cuenta</span>
+</div>
+<button type="button" role="switch" aria-checked="false" aria-label="Pagado" style="flex-shrink: 0; width: 56px; height: 44px; padding: 6px 3px; box-sizing: border-box; border: none; background-clip: content-box; border-radius: 22px; display: flex; align-items: center; justify-content: flex-start; background-color: #8A948E"><span style="width: 26px; height: 26px; margin: 0 3px; border-radius: 13px; background: #FFFFFF; display: block"></span></button>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="real" style="font-size: 14px; font-weight: 600">Monto real (₡)</label>
+<input id="real" type="text" inputmode="numeric" placeholder="Igual al plan" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 16px; color: #16211C">
+<span style="font-size: 13px; color: #5C6862">Si costó distinto, el plan y lo real quedan guardados los dos.</span>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 14px; font-weight: 600">¿Cuándo se paga?</span>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<button type="button" aria-pressed="true" style="height: 52px; border-radius: 14px; font-family: inherit; font-size: 15px; font-weight: 600; background: #0E6B50; color: #FFFFFF; border: 1px solid #0E6B50">30 noviembre</button>
+<button type="button" aria-pressed="false" style="height: 52px; border-radius: 14px; font-family: inherit; font-size: 15px; font-weight: 600; background: #FFFFFF; color: #16211C; border: 1px solid #C9CEC8">15 diciembre</button>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 14px; font-weight: 600">Se paga con</span>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<button type="button" aria-pressed="true" style="height: 52px; border-radius: 14px; font-family: inherit; font-size: 15px; font-weight: 600; background: #0E6B50; color: #FFFFFF; border: 1px solid #0E6B50">Salario</button>
+<button type="button" aria-pressed="false" style="height: 52px; border-radius: 14px; font-family: inherit; font-size: 15px; font-weight: 600; background: #FFFFFF; color: #16211C; border: 1px solid #C9CEC8">Extra</button>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="nota" style="font-size: 14px; font-weight: 600">Nota (opcional)</label>
+<input id="nota" type="text" placeholder="Agregar una nota" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 16px; color: #16211C">
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: baseline">
+<h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 600">Cambios de este gasto</h2>
+<a href="History.dc.html" style="font-size: 14px; font-weight: 600; min-height: 44px; display: flex; align-items: center">Ver todo</a>
+</div>
+<div style="background: #FFFFFF; border-radius: 16px; padding: 4px 16px; display: flex; flex-direction: column">
+<div style="padding: 12px 0; border-bottom: 1px solid #ECEEEA; display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 15px"><span style="color: #5C6862; text-decoration: line-through">₡17.000</span> → <span style="font-weight: 600">₡12.000</span></span>
+<span style="font-size: 13px; color: #5C6862">Pau · hoy 4:05 p. m.</span>
+</div>
+<div style="padding: 12px 0; display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 15px">Creado con los gastos base · ₡17.000</span>
+<span style="font-size: 13px; color: #5C6862">David · hoy 3:41 p. m.</span>
+</div>
+</div>
+</div>
+
+<div style="flex-grow: 1"></div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<a href="Main.dc.html" style="height: 56px; display: flex; align-items: center; justify-content: center; border-radius: 16px; background: #0E6B50; color: #FFFFFF; font-size: 17px; font-weight: 600">Guardar cambios</a>
+<a href="Main.dc.html" style="height: 48px; display: flex; align-items: center; justify-content: center; border-radius: 16px; color: #A32A1B; font-size: 15px; font-weight: 600">Eliminar gasto</a>
+<span style="font-size: 13px; color: #5C6862; text-align: center">Si lo elimina, queda en el historial y se puede restaurar.</span>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1340}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

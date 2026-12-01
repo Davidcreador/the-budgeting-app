@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Nuevo mes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0E6B50;text-decoration:none}a:hover{color:#0A4F3B}
+input{font-family:inherit}
+input[type=checkbox]{accent-color:#0E6B50;width:20px;height:20px;margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 980px; box-sizing: border-box; padding: 24px 20px 32px; background: #F4F5F2; color: #16211C; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; justify-content: space-between; align-items: center">
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 700">Nuevo mes</h1>
+<a href="Main.dc.html" style="min-height: 44px; padding: 0 6px; display: flex; align-items: center; font-size: 15px; font-weight: 600">Cancelar</a>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="salario" style="font-size: 14px; font-weight: 600">Salario (USD)</label>
+<input id="salario" type="text" inputmode="decimal" value="3975" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 17px; font-weight: 500; color: #16211C; min-width: 0">
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="tc" style="font-size: 14px; font-weight: 600">Tipo de cambio BAC</label>
+<input id="tc" type="text" inputmode="decimal" value="436" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 17px; font-weight: 500; color: #16211C; min-width: 0">
+</div>
+</div>
+
+<div style="background: #0E6B50; color: #FFFFFF; border-radius: 16px; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center">
+<span style="font-size: 14px; color: #D5EBE2">Salario en colones</span>
+<span style="font-family: 'Space Grotesk', sans-serif; font-size: 24px; font-weight: 700">₡1.733.100</span>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 600">Gastos base</h2>
+<span style="font-size: 13px; color: #5C6862">Quite los que no aplican este mes. Después puede agregar más.</span>
+</div>
+<div style="background: #FFFFFF; border-radius: 16px; padding: 4px 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px">
+<sc-for list="{{base}}" as="b" hint-placeholder-count="12">
+<label style="min-height: 46px; display: flex; align-items: center; gap: 10px; font-size: 15px">
+<input type="checkbox" checked="{{ true }}" onChange="{{ noop }}">
+<span style="display: flex; flex-direction: column"><span>{{b.name}}</span><span style="font-size: 12px; color: #5C6862">{{b.pago}}</span></span>
+</label>
+</sc-for>
+</div>
+</div>
+
+<div style="background: #FFFFFF; border: 1px solid #D9DDD8; border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 15px; font-weight: 600">Contra el mes anterior</span>
+<span style="font-size: 14px; color: #5C6862">Aquí aparece qué gastos se agregaron, se quitaron o cambiaron de monto respecto al mes pasado.</span>
+</div>
+
+<div style="flex-grow: 1"></div>
+
+<a href="Main.dc.html" style="height: 56px; display: flex; align-items: center; justify-content: center; border-radius: 16px; background: #0E6B50; color: #FFFFFF; font-size: 17px; font-weight: 600">Crear mes</a>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":980}}'>
+class Component extends DCLogic {
+renderVals() {
+const a = 'Pago 30', b = 'Pago 15';
+return {
+noop: () => {},
+base: [
+{ name: 'Hanna', pago: a }, { name: 'Casa', pago: a },
+{ name: 'Agua', pago: a }, { name: 'Cel David', pago: a },
+{ name: 'Cel Pau', pago: a }, { name: 'Internet', pago: a },
+{ name: 'Comida', pago: a }, { name: 'Carne', pago: a },
+{ name: 'Feria', pago: a }, { name: 'Comida', pago: b },
+{ name: 'Carne', pago: b }, { name: 'Feria', pago: b }
+]
+};
+}
+}
+</script>
+</body>
+</html>
