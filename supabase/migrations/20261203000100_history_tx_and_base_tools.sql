@@ -5,8 +5,10 @@
 --    "Mes creado" with the splits and base expenses it copied, and tell which expense updates
 --    were made by a base expense edit (same transaction as a base_expenses update).
 --    Rows recorded before this migration have tx_id null.
--- 2. change_history gains tx_id and base_change_id (for an expense change made by editing a
---    base expense: the id of that base_expenses change; null otherwise).
+-- 2. change_history gains tx_id, base_change_id (for an expense change made by editing a
+--    base expense: the id of that base_expenses change; null otherwise), and the row's
+--    planned amount and split at the time (row_amount_crc, row_pay_period_id), so a deleted
+--    or added row can be shown as "Feria · ₡25.000, Pago del 15".
 -- 3. update_base_expense(...): edits a base expense (the propagation trigger runs as before)
 --    and returns, per month, how many expenses that edit updated.
 -- 4. base_expense_impact(base_id): the linked expenses in the current and later months and
@@ -62,7 +64,9 @@ select
     select min(b.id) from public.changes b
     where b.tx_id = c.tx_id and b.table_name = 'base_expenses' and b.action = 'updated'
       and b.row_id = coalesce((c.after ->> 'base_expense_id')::uuid, (c.before ->> 'base_expense_id')::uuid)
-  ) end                                  as base_change_id
+  ) end                                  as base_change_id,
+  (r ->> 'amount_crc')::bigint           as row_amount_crc,
+  (r ->> 'pay_period_id')::uuid          as row_pay_period_id
 from public.changes c
 cross join lateral (select coalesce(c.after, c.before) as r) rr
 left join public.profiles p on p.id = c.changed_by;

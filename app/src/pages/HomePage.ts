@@ -1,4 +1,5 @@
-// "#/": the latest month (by period_start), or the empty state that leads to "Nuevo mes".
+// "#/": the latest open month (by period_start; the latest month if all are closed), or the
+// empty state that leads to "Nuevo mes".
 import { errorText } from "#domain/Errors"
 import { ListMonths } from "#queries/BudgetQueries"
 import { Component, Head } from "@effect/ui"
@@ -27,7 +28,8 @@ export const HomePageNoDeps = Html.component({
         return Page(h, "Presupuesto").children(Alert(h, error !== undefined ? errorText(error) : "No se pudo cargar."))
       },
       onSuccess: ({ value: months }) => {
-        const latest = months[0]
+        // The latest open month; if every month is closed, the latest one.
+        const latest = months.find((m) => m.closedAt === null) ?? months[0]
         return latest === undefined
           ? Page(h, "Presupuesto").children(
             PageHeader(h, { title: "Presupuesto" }),

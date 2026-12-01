@@ -4,14 +4,29 @@ import { Route } from "@effect/ui"
 import { Schema } from "effect"
 
 const monthParams = { params: { monthId: Schema.String } }
+/** Where "Volver" goes on screens that are not inside one month: the month it was opened from. */
+const fromMonth = { mes: Schema.optional(Schema.String) }
+
+/** Historial filter chips, as they appear in the URL. */
+export const HistoryFilter = Schema.Literals(["agregados", "cambios", "eliminados"])
+export type HistoryFilter = typeof HistoryFilter.Type
 
 export const AppRoute = Route.union({
   /** The latest month, or the empty state. */
   Home: Route.make("/"),
   SignIn: Route.make("/entrar"),
   NewMonth: Route.make("/nuevo-mes"),
+  /** Every month with its state and "Quedarían". */
+  Months: Route.make("/meses"),
+  NewBaseExpense: Route.make("/gastos-base/nuevo", { search: fromMonth }),
+  EditBaseExpense: Route.make("/gastos-base/:baseId", { params: { baseId: Schema.String }, search: fromMonth }),
+  BaseExpenses: Route.make("/gastos-base", { search: fromMonth }),
   // More specific month routes first.
-  MonthHistory: Route.make("/mes/:monthId/historial", monthParams),
+  /** `filtro` preselects a chip; `cambio` shows one change and the undo linked to it. */
+  MonthHistory: Route.make("/mes/:monthId/historial", {
+    params: { monthId: Schema.String },
+    search: { filtro: Schema.optional(HistoryFilter), cambio: Schema.optional(Schema.String) }
+  }),
   AddExpense: Route.make("/mes/:monthId/agregar", {
     params: { monthId: Schema.String },
     search: { slot: Schema.optional(Schema.Literals(["30", "15"])) }

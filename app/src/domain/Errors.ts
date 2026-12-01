@@ -14,6 +14,10 @@ export const errorText = (error: BackendError): string => {
     case "invalid":
       return /real amount/.test(error.message)
         ? "El monto real solo se puede poner en un gasto pagado."
+        : /already repeats/.test(error.message)
+        ? "Este gasto ya se repite cada mes."
+        : /is deleted/.test(error.message)
+        ? "Este gasto está eliminado."
         : /duplicate key/.test(error.message)
         ? "Ese mes ya existe."
         : "Los datos no son válidos."
@@ -25,5 +29,29 @@ export const errorText = (error: BackendError): string => {
       return "Sin conexión. Intente de nuevo cuando tenga internet."
     case "unknown":
       return "Algo salió mal. Intente de nuevo."
+  }
+}
+
+/** Why "Deshacer" / "Restaurar" was refused, in Spanish, shown next to the entry. */
+export const undoErrorText = (error: BackendError): string => {
+  switch (error.reason) {
+    case "closed":
+      return "No se puede deshacer: el mes está cerrado. Reábralo primero."
+    case "conflict":
+      return /not deleted/.test(error.message)
+        ? "Ya estaba restaurado."
+        : /already deleted/.test(error.message)
+        ? "Ya estaba eliminado."
+        : /already inactive/.test(error.message)
+        ? "Ese gasto base ya estaba desactivado."
+        : "No se puede deshacer: ese dato cambió otra vez después. Deshaga primero el cambio más reciente."
+    case "unsupported":
+      return "Este tipo de cambio no se puede deshacer."
+    case "not_found":
+      return /nothing to undo/.test(error.message)
+        ? "Este cambio no tiene nada que deshacer."
+        : "No se puede deshacer: el dato ya no existe."
+    default:
+      return errorText(error)
   }
 }

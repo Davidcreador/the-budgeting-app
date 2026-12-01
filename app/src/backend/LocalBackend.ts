@@ -236,8 +236,10 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
       jsonOne(tx, "select to_jsonb(b) as j from public.extra_balance b where b.month_id = $1", [monthId])
         .then(toExtraBalance)
     const historySummary = async (tx: Tx, monthId: string) => {
-      const r = await tx.query<{ n: number; changed_at: string | null; changed_by_name: string | null }>(
+      const r = await tx.query<{ n: number; d: number; changed_at: string | null; changed_by_name: string | null }>(
         `select (select count(*)::int from public.change_history where month_id = $1) as n,
+                (select count(*)::int from public.expenses where month_id = $1 and deleted_at is not null)
+                  + (select count(*)::int from public.extra_income where month_id = $1 and deleted_at is not null) as d,
                 to_jsonb(h.changed_at) #>> '{}' as changed_at, h.changed_by_name
          from (select 1) one
          left join lateral (
@@ -248,6 +250,7 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
       const row = r.rows[0]
       return {
         count: Number(row?.n ?? 0),
+        deletedCount: Number(row?.d ?? 0),
         lastChangedAt: row?.changed_at ?? null,
         lastChangedByName: row?.changed_by_name ?? null
       }

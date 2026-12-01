@@ -138,9 +138,14 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
             .order("id", { ascending: false })
             .limit(1)
           if (error !== null) throw error
+          const deleted = await Promise.all(["expenses", "extra_income"].map((table) =>
+            client.from(table).select("id", { count: "exact", head: true }).eq("month_id", monthId).not("deleted_at", "is", null)
+          ))
+          for (const d of deleted) if (d.error !== null) throw d.error
           const last = (data ?? [])[0] as Row | undefined
           return {
             count: count ?? 0,
+            deletedCount: deleted.reduce((n, d) => n + (d.count ?? 0), 0),
             lastChangedAt: typeof last?.changed_at === "string" ? last.changed_at : null,
             lastChangedByName: typeof last?.changed_by_name === "string" ? last.changed_by_name : null
           }

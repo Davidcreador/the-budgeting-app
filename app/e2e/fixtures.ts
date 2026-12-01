@@ -124,5 +124,31 @@ export const sqlTruth = async (input: { periodStart: string; salary: number; rat
 export const colones = (n: number) =>
   `${n < 0 ? "-" : ""}₡${String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`
 
-export const test = base
+/**
+ * Every test starts its clock at the same instant: 30 Nov 2026, 3:41 p. m. in Costa Rica.
+ * `page.clock.setSystemTime` sets `Date` in the page and lets it run on from there; PGlite
+ * takes its `now()` from the page's `Date`, so the database clock starts there too. Times on
+ * screen (minutes) and "current month" rules (base expense propagation) are then the same on
+ * every run, whatever day the suite runs. Move it with `setClock(page, "16:05")`.
+ *
+ * Why not `setFixedTime` (a frozen clock): PGlite persists to IndexedDB through Emscripten's
+ * IDBFS, which only stores a file whose mtime changed. With a frozen clock every mtime is the
+ * same, nothing after the first sync is stored, and the data is gone after a reload.
+ * What still varies between runs: seconds and milliseconds of stored timestamps (never shown),
+ * and ids (uuids, never shown). A test that ran past a minute boundary before a screenshot
+ * would show a different minute; every screenshot is taken within the first minute.
+ */
+export const FIXED_DAY = "2026-11-30"
+export const FIXED_NOW = new Date(`${FIXED_DAY}T15:41:00-06:00`)
+
+/** Moves the fixed clock to another time of the same day (or `day`), Costa Rica time. */
+export const setClock = async (page: Page, hhmm: string, day: string = FIXED_DAY) =>
+  page.clock.setSystemTime(new Date(`${day}T${hhmm}:00-06:00`))
+
+export const test = base.extend({
+  page: async ({ page }, use) => {
+    await page.clock.setSystemTime(FIXED_NOW)
+    await use(page)
+  }
+})
 export { expect }

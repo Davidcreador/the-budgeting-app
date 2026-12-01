@@ -158,7 +158,10 @@ export const HistoryEntry = Schema.Struct({
   /** The transaction that wrote it: one operation (e.g. "Mes creado") = one txId. Null for old rows. */
   txId: Schema.NullOr(Schema.Number),
   /** For an expense update made by editing a base expense: that base_expenses change. */
-  baseChangeId: Schema.NullOr(Schema.Number)
+  baseChangeId: Schema.NullOr(Schema.Number),
+  /** The row's planned amount and split as recorded by this change (after, or before for a delete). */
+  rowAmountCrc: Schema.NullOr(Schema.Number),
+  rowPayPeriodId: Schema.NullOr(Schema.String)
 })
 export type HistoryEntry = typeof HistoryEntry.Type
 
@@ -166,7 +169,9 @@ export type HistoryEntry = typeof HistoryEntry.Type
 export const HistorySummary = Schema.Struct({
   count: Schema.Number,
   lastChangedAt: Schema.NullOr(Timestamp),
-  lastChangedByName: Schema.NullOr(Schema.String)
+  lastChangedByName: Schema.NullOr(Schema.String),
+  /** Deleted expenses + deleted extra income of the month (the "Eliminados (n)" link). */
+  deletedCount: Schema.Number
 })
 export type HistorySummary = typeof HistorySummary.Type
 

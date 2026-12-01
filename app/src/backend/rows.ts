@@ -139,7 +139,9 @@ export const toHistoryEntry = (r: Row): HistoryEntry => ({
   undoOf: numOrNull(r.undo_of),
   undoneBy: numOrNull(r.undone_by),
   txId: numOrNull(r.tx_id),
-  baseChangeId: numOrNull(r.base_change_id)
+  baseChangeId: numOrNull(r.base_change_id),
+  rowAmountCrc: numOrNull(r.row_amount_crc),
+  rowPayPeriodId: strOrNull(r.row_pay_period_id)
 })
 
 export const toBaseUpdateCount = (r: Row): BaseUpdateCount => ({

@@ -10,12 +10,14 @@ import { Backend } from "#backend/Backend"
 import { BackendError, type Expense, type ExtraIncome, type MonthSummary, type MonthView, type PayPeriod } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { crc, dayMonth, rate, usd, whenShort } from "#domain/Format"
-import { GetMonthView, ListExtraIncome } from "#queries/BudgetQueries"
+import { GetMonthComparison, GetMonthView, ListExtraIncome, ListMonths } from "#queries/BudgetQueries"
 import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { comparisonSummary } from "#components/Comparison"
 import { InstallCard } from "#components/InstallCard"
+import { closedLine, MonthNav, neighbours } from "#components/MonthNav"
 import {
   Alert,
   Card,
@@ -100,7 +102,9 @@ const MonthDef = Html.component({
   message: MonthPageMessage,
   queries: {
     view: { query: GetMonthView, args: ({ props }) => ({ monthId: props.monthId }) },
-    extras: { query: ListExtraIncome, args: ({ props }) => ({ monthId: props.monthId }) }
+    extras: { query: ListExtraIncome, args: ({ props }) => ({ monthId: props.monthId }) },
+    months: { query: ListMonths, args: () => ({}) },
+    comparison: { query: GetMonthComparison, args: ({ props }) => ({ monthId: props.monthId }) }
   }
 })
 
@@ -179,6 +183,34 @@ const HistoryCard = MonthDef.fragment((h, view: MonthView) => {
       h.span.class("card__grow").children(
         h.span.class("card__title").children("Historial del mes"),
         h.span.class("small muted").children(detail)
+      ),
+      ChevronIcon(h)
+    )
+})
+
+/** "Eliminados (n)": only when something of this month is deleted; opens Historial › Eliminados. */
+const DeletedLink = MonthDef.fragment((h, view: MonthView) =>
+  view.history.deletedCount > 0
+    ? h.a.class("text-link small-link").attr("data-testid", "deleted-link")
+      .attr("href", AppRoute.MonthHistory.href({ params: { monthId: view.summary.monthId }, search: { filtro: "eliminados" } }))
+      .children(`Eliminados (${view.history.deletedCount})`)
+    : h.span.attr("hidden", ""))
+
+/** Compact "Contra el mes anterior": counts from month_comparison, link to the full screen. */
+const CompareCard = MonthDef.fragment((h, monthId: string) => {
+  const months = h.queries.months
+  const comparison = h.queries.comparison
+  const previous = AsyncResult.isSuccess(months) ? neighbours(months.value, monthId).previous : undefined
+  const detail = !AsyncResult.isSuccess(months) || !AsyncResult.isSuccess(comparison)
+    ? "Cargando…"
+    : previous === undefined
+    ? "Es el primer mes: no hay mes anterior."
+    : `Contra ${previous.label}: ${comparisonSummary(comparison.value)}`
+  return h.a.class("link-card").attr("href", AppRoute.Compare.href(monthParams(monthId))).attr("data-testid", "compare-card")
+    .children(
+      h.span.class("card__grow").children(
+        h.span.class("card__title").children("Contra el mes anterior"),
+        h.span.class("small muted").attr("data-testid", "compare-card-detail").children(detail)
       ),
       ChevronIcon(h)
     )
@@ -348,19 +380,17 @@ const NotesSection = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummar
 })
 
 const CloseSection = MonthDef.fragment((h, s: MonthSummary) =>
-  h.section.class("split").children(
+  h.section.class("split").attr("data-testid", "close-section").children(
     s.closedAt === null
       ? h.a.class("btn btn--outline btn--block").attr("href", AppRoute.CloseMonth.href(monthParams(s.monthId)))
-        .children("Cerrar mes")
-      : h.p.class("notice").attr("data-testid", "closed-month").children(
-        // whenShort ends in "p. m." / "a. m.": no second period.
-        `Mes cerrado${s.closedByName !== null ? ` por ${s.closedByName}` : ""} ${whenShort(s.closedAt)}`
-      ),
-    h.span.class("small muted center").children(
-      s.closedAt === null
-        ? "Al cerrarlo ya no se puede cambiar por error. Se puede reabrir, y queda en el historial."
-        : h.a.attr("href", AppRoute.CloseMonth.href(monthParams(s.monthId))).children("Reabrir mes")
-    )
+        .attr("data-testid", "close-action").children("Cerrar mes")
+      : h.p.class("notice").attr("data-testid", "closed-month").children(closedLine(s)),
+    s.closedAt === null
+      ? h.span.class("small muted center").children(
+        "Al cerrarlo ya no se puede cambiar por error. Se puede reabrir, y queda en el historial."
+      )
+      : h.a.class("btn btn--outline btn--block").attr("href", AppRoute.CloseMonth.href(monthParams(s.monthId)))
+        .attr("data-testid", "reopen-action").children("Reabrir mes")
   ))
 
 const MonthContent = MonthDef.fragment((h, model: MonthPageModel, view: MonthView) => {
@@ -369,10 +399,17 @@ const MonthContent = MonthDef.fragment((h, model: MonthPageModel, view: MonthVie
     PageHeader(h, { title: s.label, eyebrow: "Presupuesto", titleId: "month-title" }).children(
       PillLink(h, AppRoute.NewMonth.href()).children("Nuevo mes")
     ),
+    AsyncResult.isSuccess(h.queries.months) ? MonthNav(h, h.queries.months.value, s.monthId) : h.span.attr("hidden", ""),
     s.closedAt !== null && ClosedNotice(h, "Mes cerrado: no se puede cambiar. Para hacer cambios, reábralo abajo."),
     Hero(h, s),
     HistoryCard(h, view),
     ...view.payPeriods.map((p) => Split(h, model, s, p, view.expenses)),
+    h.div.class("month-links").children(
+      DeletedLink(h, view),
+      h.a.class("text-link small-link").attr("data-testid", "base-link")
+        .attr("href", AppRoute.BaseExpenses.href({ search: { mes: s.monthId } })).children("Gastos base")
+    ),
+    CompareCard(h, s.monthId),
     ExtraCard(h, view),
     NotesSection(h, model, s),
     CloseSection(h, s)
@@ -417,5 +454,12 @@ export const MonthPageNoDeps = MonthDef.make({
 })
 
 export const MonthPage = MonthPageNoDeps.pipe(
-  Component.provide([GetMonthView.layer, ListExtraIncome.layer, TogglePaid.layer, SaveMonthNote.layer])
+  Component.provide([
+    GetMonthView.layer,
+    ListExtraIncome.layer,
+    ListMonths.layer,
+    GetMonthComparison.layer,
+    TogglePaid.layer,
+    SaveMonthNote.layer
+  ])
 )

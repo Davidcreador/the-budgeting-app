@@ -26,7 +26,8 @@ export const rate = (value: number): string => {
   return fixed.replace(".", ",")
 }
 
-const MONTHS = [
+/** Month names, lower case ("noviembre"). */
+export const MONTH_NAMES = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"
 ] as const
@@ -34,14 +35,14 @@ const MONTHS = [
 /** "Diciembre 2026" for "2026-12-01". */
 export const monthLabel = (periodStart: string): string => {
   const [y, m] = periodStart.split("-").map(Number)
-  const name = MONTHS[(m ?? 1) - 1] ?? ""
+  const name = MONTH_NAMES[(m ?? 1) - 1] ?? ""
   return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${y}`
 }
 
 /** "30 noviembre" for "2026-11-30". */
 export const dayMonth = (isoDate: string): string => {
   const [, m, d] = isoDate.slice(0, 10).split("-").map(Number)
-  return `${d} ${MONTHS[(m ?? 1) - 1] ?? ""}`
+  return `${d} ${MONTH_NAMES[(m ?? 1) - 1] ?? ""}`
 }
 
 /** "4:05 p. m." in Costa Rica time for an ISO timestamp. */

@@ -116,30 +116,13 @@ test("switching to Pau keeps the data and records who did what", async ({ page }
   expect(errors).toEqual([])
 })
 
-test("buttons for screens not built yet lead to labelled placeholders", async ({ page }) => {
+test("an unknown address shows a labelled not-found page", async ({ page }) => {
+  // (Every planned screen is built since phase 3: Historial, Cerrar mes and Contra el mes
+  // anterior are covered by e2e/phase-3.spec.ts and e2e/phase-4.spec.ts.)
   await signInAs(page, "David")
-  await createMonth(page, { month: "2026-12", salary: "3975", rate: "436" })
-  await page.getByRole("button", { name: "Crear mes" }).click()
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
-  const monthUrl = page.url()
-
-  const cases: ReadonlyArray<readonly [() => Promise<void>, string]> = [
-    // (Agregar gasto, Editar gasto and Agregar extra are real screens since phase 2: e2e/phase-2.spec.ts.)
-    [() => page.getByTestId("history-card").click(), "Historial del mes"],
-    [() => page.getByRole("link", { name: "Cerrar mes" }).click(), "Cerrar mes"]
-  ]
-  for (const [open, title] of cases) {
-    await open()
-    await expect(page.getByTestId("placeholder")).toBeVisible()
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(title)
-    await expect(page.getByText("En construcción")).toBeVisible()
-    if (title === "Historial del mes") await shot(page, "07-placeholder-historial", false)
-    await page.getByRole("link", { name: "Volver al mes" }).click()
-    await expect(page).toHaveURL(monthUrl)
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
-  }
   await page.goto("./?local=1#/no-existe")
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Página no encontrada")
+  await expect(page.getByTestId("placeholder")).toBeVisible()
 })
 
 test("PWA: manifest, icons and service worker are served; the shell opens offline", async ({ page, request }) => {

@@ -2,7 +2,7 @@
 // with the old value (shown crossed out) and the new one. Pure functions; the screens decide
 // the markup. Used by "Cambios de este gasto" (Editar gasto) and meant for the Historial screen.
 import type { HistoryEntry } from "./Budget.ts"
-import { crc, dayMonth, rate, usd, whenShort } from "./Format.ts"
+import { costaRicaDate, crc, dayMonth, MONTH_NAMES, rate, usd, whenShort } from "./Format.ts"
 
 /**
  * One line of a change. Either a sentence (`text`), or a field change: optional `label`,
@@ -115,6 +115,10 @@ export const describeChange = (entry: HistoryEntry, ctx: ChangeContext = {}): Re
     case "updated": {
       const lines: Array<ChangeLine> = []
       for (const f of entry.fields) {
+        if (f.field === "base_expense_id" && entry.tableName === "expenses") {
+          lines.push({ text: asText(f.after) !== null ? "Ahora se repite cada mes" : "Ya no se repite cada mes" })
+          continue
+        }
         if (SKIPPED.has(f.field)) continue
         if (f.field === "paid_at") {
           lines.push({ text: asText(f.after) !== null ? "Marcado como pagado" : "Desmarcado como pagado" })
@@ -136,3 +140,160 @@ export const describeChange = (entry: HistoryEntry, ctx: ChangeContext = {}): Re
 /** "Pau · hoy 4:05 p. m." */
 export const changeByline = (entry: HistoryEntry, now?: Date): string =>
   `${entry.changedByName ?? "Alguien"} · ${whenShort(entry.changedAt, now)}`
+
+// ---- Historial screen (phase 3) ----
+
+/** The label of an entry on the Historial screen. */
+export type HistoryKind =
+  | "Agregado"
+  | "Cambio"
+  | "Eliminado"
+  | "Restaurado"
+  | "Mes creado"
+  | "Mes cerrado"
+  | "Mes reabierto"
+  | "Deshecho"
+
+/** The filter chip an entry belongs to ("Todo" shows all). */
+export type HistoryCategory = "agregados" | "cambios" | "eliminados"
+
+/** Colour of the timeline dot. */
+export type HistoryTone = "add" | "edit" | "del" | "month"
+
+const closedAtField = (entry: HistoryEntry) => entry.fields.find((f) => f.field === "closed_at")
+
+export const historyKind = (entry: HistoryEntry): HistoryKind => {
+  if (entry.undoOf !== null) return entry.action === "restored" ? "Restaurado" : "Deshecho"
+  if (entry.tableName === "months") {
+    if (entry.action === "created") return "Mes creado"
+    const closed = closedAtField(entry)
+    if (closed !== undefined) return asText(closed.after) !== null ? "Mes cerrado" : "Mes reabierto"
+  }
+  switch (entry.action) {
+    case "created":
+      return "Agregado"
+    case "deleted":
+      return "Eliminado"
+    case "restored":
+      return "Restaurado"
+    case "updated":
+      return "Cambio"
+  }
+}
+
+export const historyCategory = (kind: HistoryKind): HistoryCategory =>
+  kind === "Agregado" || kind === "Mes creado" ? "agregados" : kind === "Eliminado" ? "eliminados" : "cambios"
+
+const tone = (kind: HistoryKind): HistoryTone =>
+  kind === "Agregado" || kind === "Restaurado" ? "add"
+  : kind === "Eliminado" ? "del"
+  : kind === "Mes creado" || kind === "Mes cerrado" || kind === "Mes reabierto" ? "month"
+  : "edit"
+
+/**
+ * "Deshacer" / "Restaurar", or null where the database would refuse for sure:
+ * a closed month, a change already undone, creating a month or a split (not undoable),
+ * closing / reopening (use "Reabrir mes" / "Cerrar mes" instead).
+ */
+export const undoLabel = (entry: HistoryEntry, monthClosed: boolean): "Deshacer" | "Restaurar" | null => {
+  if (monthClosed || entry.undoneBy !== null) return null
+  if ((entry.tableName === "months" || entry.tableName === "pay_periods") && entry.action === "created") return null
+  if (entry.tableName === "months" && closedAtField(entry) !== undefined) return null
+  return entry.action === "deleted" ? "Restaurar" : "Deshacer"
+}
+
+/** One block of the Historial timeline: an entry, or "Mes creado" with what it copied. */
+export interface HistoryItem {
+  readonly entry: HistoryEntry
+  readonly kind: HistoryKind
+  readonly category: HistoryCategory
+  readonly tone: HistoryTone
+  readonly title: string
+  readonly lines: ReadonlyArray<ChangeLine>
+  readonly detail: string | undefined
+}
+
+/** "30 noviembre" -> "Pago del 30 de noviembre". */
+const PERIOD_LINE = (label: string | undefined) => (label === undefined ? undefined : `Pago del ${label.replace(" ", " de ")}`)
+
+const fieldAfter = (entry: HistoryEntry, field: string) => entry.fields.find((f) => f.field === field)?.after
+
+/**
+ * Turns month_history rows (newest first) into Historial items. Rows written by the same
+ * operation as a "Mes creado" (same transaction) are folded into it: "12 gastos base".
+ */
+export const historyItems = (
+  entries: ReadonlyArray<HistoryEntry>,
+  ctx: ChangeContext & { readonly salaryLine?: string | undefined } = {}
+): ReadonlyArray<HistoryItem> => {
+  const created = entries.find((e) => e.tableName === "months" && e.action === "created")
+  const folded = (e: HistoryEntry) =>
+    created !== undefined && e !== created && e.txId !== null && e.txId === created.txId && e.action === "created"
+  const items: Array<HistoryItem> = []
+  for (const entry of entries) {
+    if (folded(entry)) continue
+    const kind = historyKind(entry)
+    const base = { entry, kind, category: historyCategory(kind), tone: tone(kind) }
+    if (kind === "Mes creado") {
+      const copied = entries.filter((e) => folded(e) && e.tableName === "expenses").length
+      const salary = asNumber(fieldAfter(entry, "salary_usd"))
+      const rateValue = asNumber(fieldAfter(entry, "exchange_rate"))
+      items.push({
+        ...base,
+        title: `${entry.rowName ?? "Mes"} · ${copied} ${copied === 1 ? "gasto base" : "gastos base"}`,
+        lines: [],
+        detail: salary !== null && rateValue !== null ? `Salario ${usd(salary)} × ₡${rate(rateValue)}` : undefined
+      })
+      continue
+    }
+    if (kind === "Mes cerrado" || kind === "Mes reabierto") {
+      items.push({ ...base, title: entry.rowName ?? "Mes", lines: [], detail: undefined })
+      continue
+    }
+    const name = entry.rowName ?? "—"
+    const period = entry.rowPayPeriodId === null ? undefined : ctx.payPeriodLabel?.(entry.rowPayPeriodId)
+    const where = entry.tableName === "extra_income"
+      ? "Extra del mes"
+      : entry.tableName === "months"
+      ? "Datos del mes"
+      : entry.tableName === "pay_periods"
+      ? "Fecha de pago"
+      : undefined
+    if (entry.action === "created" || entry.action === "deleted" || (entry.action === "restored")) {
+      // Name and amount in the title, as in the design: "Feria · ₡25.000".
+      const amount = entry.rowAmountCrc
+      const fromBase = entry.action === "created" && asText(fieldAfter(entry, "base_expense_id") ?? null) !== null
+      items.push({
+        ...base,
+        title: amount !== null ? `${name} · ${crc(amount)}` : name,
+        lines: [],
+        detail: [where ?? PERIOD_LINE(period), fromBase ? "repite cada mes" : undefined]
+          .filter((x) => x !== undefined).join(" · ") || undefined
+      })
+      continue
+    }
+    const lines = describeChange(entry, ctx).filter((l) => l.text !== "Cambio")
+    const allLines = lines
+    items.push({
+      ...base,
+      title: entry.tableName === "pay_periods" ? `${name.replace("Pago ", "Pago del ")}` : name,
+      lines: allLines.length > 0 ? allLines : [{ text: "Cambio" }],
+      detail: [where, entry.baseChangeId !== null ? "Por un cambio en Gastos base" : undefined]
+        .filter((x) => x !== undefined).join(" · ") || undefined
+    })
+  }
+  return items
+}
+
+/** Day heading of the Historial: "Hoy, 30 de noviembre", "Ayer, 29 de noviembre", "28 de noviembre". */
+export const dayHeading = (iso: string, now: Date = new Date()): string => {
+  const day = costaRicaDate(new Date(iso))
+  const today = costaRicaDate(now)
+  const yesterday = costaRicaDate(new Date(now.getTime() - 86_400_000))
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number]
+  const date = `${d} de ${MONTH_NAMES[m - 1] ?? ""}${String(y) === today.slice(0, 4) ? "" : ` de ${y}`}`
+  return day === today ? `Hoy, ${date}` : day === yesterday ? `Ayer, ${date}` : date
+}
+
+/** The Costa Rica calendar day of an entry, to group the timeline. */
+export const entryDay = (entry: HistoryEntry): string => costaRicaDate(new Date(entry.changedAt))

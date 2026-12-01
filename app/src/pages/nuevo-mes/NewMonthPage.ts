@@ -5,11 +5,12 @@ import { Backend } from "#backend/Backend"
 import { BackendError, type BaseExpense, type MonthListItem } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { costaRicaDate, crc, dayMonth, monthLabel, parseAmount } from "#domain/Format"
-import { ListBaseExpenses, ListMonths, PreviewSalary } from "#queries/BudgetQueries"
+import { ListBaseExpenses, ListMonths, PreviewMonthComparison, PreviewSalary } from "#queries/BudgetQueries"
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { ComparisonGroups, comparisonSummary } from "#components/Comparison"
 import { Alert, Loading, Page, PageHeader, TextLink } from "#components/Ui"
 import { AppRoute } from "../../routes.ts"
 
@@ -135,6 +136,12 @@ const NewMonthDef = Html.component({
           ? NewMonthMessage.LoadedMonths({ latest: result.value[0]?.periodStart ?? null })
           : undefined
     },
+    comparison: {
+      query: PreviewMonthComparison,
+      debounce: "150 millis",
+      args: ({ model }) =>
+        /^\d{4}-\d{2}$/.test(model.month) ? { periodStart: `${model.month}-01`, excludeBaseIds: model.excluded } : undefined
+    },
     preview: {
       query: PreviewSalary,
       debounce: "150 millis",
@@ -165,6 +172,35 @@ const BaseChecklist = NewMonthDef.fragment((h, base: ReadonlyArray<BaseExpense>,
       )
     )
   ))
+
+/**
+ * Short "Contra el mes anterior": the chosen base expenses against the month before the chosen
+ * one (month_comparison_preview), so the person sees what will differ before creating it.
+ */
+const ComparePreview = NewMonthDef.fragment((h, model: NewMonthModel) => {
+  const months = h.queries.months
+  const comparison = h.queries.comparison
+  const periodStart = `${model.month}-01`
+  const previous = AsyncResult.isSuccess(months) ? months.value.find((m) => m.periodStart < periodStart) : undefined
+  return h.section.class("card").attr("aria-labelledby", "compare-title").attr("data-testid", "new-month-compare").children(
+    h.h2.class("card__title").attr("id", "compare-title").children("Contra el mes anterior"),
+    !AsyncResult.isSuccess(months) || !AsyncResult.isSuccess(comparison)
+      ? h.span.class("small muted").children(
+        AsyncResult.isFailure(comparison) ? "No se pudo comparar con el mes anterior." : "Comparando…"
+      )
+      : previous === undefined
+      ? h.span.class("small muted").attr("data-testid", "new-month-compare-summary").children(
+        "Es el primer mes: no hay mes anterior para comparar."
+      )
+      : h.div.class("stack stack--tight").children(
+        h.span.class("small muted").attr("data-testid", "new-month-compare-summary").children(
+          `Con los gastos base marcados, contra ${previous.label}: ${comparisonSummary(comparison.value)}.`
+        ),
+        comparison.value.length > 0 && ComparisonGroups(h, comparison.value, 4),
+        h.span.class("small muted").children("Después de crearlo, cada cambio se ve en \"Contra el mes anterior\" del mes.")
+      )
+  )
+})
 
 export const NewMonthPageNoDeps = NewMonthDef.make({
   init: () => {
@@ -286,7 +322,9 @@ export const NewMonthPageNoDeps = NewMonthDef.make({
           h.section.class("split").attr("aria-labelledby", "base-title").children(
             h.div.class("card__grow").children(
               h.h2.class("section-title").attr("id", "base-title").children("Gastos base"),
-              h.span.class("small muted").children("Quite los que no aplican este mes. Después puede agregar más.")
+              h.span.class("small muted").children("Quite los que no aplican este mes. Después puede agregar más."),
+              h.a.class("text-link small-link").attr("href", AppRoute.BaseExpenses.href({ search: { mes: "nuevo" } }))
+                .attr("data-testid", "base-link").children("Cambiar los gastos base")
             ),
             AsyncResult.match(h.queries.base, {
               onInitial: () => Loading(h),
@@ -297,12 +335,7 @@ export const NewMonthPageNoDeps = NewMonthDef.make({
                   : BaseChecklist(h, value, model.excluded)
             })
           ),
-          h.section.class("card").children(
-            h.span.class("card__title").children("Contra el mes anterior"),
-            h.span.class("small muted").children(
-              "Aquí aparece qué gastos se agregaron, se quitaron o cambiaron de monto respecto al mes pasado."
-            )
-          ),
+          ComparePreview(h, model),
           model.error !== null && Alert(h, errorText(model.error)),
           (salaryError !== false || rateError !== false || monthError !== false || datesError !== false) &&
             Alert(h, "Revise los campos marcados arriba."),
@@ -318,5 +351,5 @@ export const NewMonthPageNoDeps = NewMonthDef.make({
 })
 
 export const NewMonthPage = NewMonthPageNoDeps.pipe(
-  Component.provide([ListBaseExpenses.layer, ListMonths.layer, PreviewSalary.layer, CreateMonth.layer])
+  Component.provide([ListBaseExpenses.layer, ListMonths.layer, PreviewSalary.layer, PreviewMonthComparison.layer, CreateMonth.layer])
 )

@@ -5,6 +5,7 @@
 import {
   BackendError,
   BaseExpense,
+  BaseImpact,
   BudgetKeys,
   ComparisonRow,
   Expense,
@@ -119,4 +120,43 @@ export class ListLocalUsers extends Query.Service<ListLocalUsers>()("budget/List
   staleTime: "Infinity"
 }) {
   static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.localUsers))
+}
+
+/** All base expenses, inactive ones included ("Gastos base" screen). */
+export class ListAllBaseExpenses extends Query.Service<ListAllBaseExpenses>()("budget/ListAllBaseExpenses", {
+  success: Schema.Array(BaseExpense),
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => () => backend.listBaseExpenses({ includeInactive: true }))
+  )
+}
+
+/** base_expense_impact: which linked expenses a change of this base expense would update. */
+export class GetBaseExpenseImpact extends Query.Service<GetBaseExpenseImpact>()("budget/GetBaseExpenseImpact", {
+  args: { baseId: Schema.String },
+  success: Schema.Array(BaseImpact),
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ baseId }) => backend.getBaseExpenseImpact(baseId))
+  )
+}
+
+/** month_comparison_preview for "Nuevo mes" (the month does not exist yet). */
+export class PreviewMonthComparison extends Query.Service<PreviewMonthComparison>()("budget/PreviewMonthComparison", {
+  args: { periodStart: Schema.String, excludeBaseIds: Schema.Array(Schema.String) },
+  success: Schema.Array(ComparisonRow),
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ periodStart, excludeBaseIds }) =>
+      backend.previewMonthComparison(periodStart, excludeBaseIds))
+  )
 }

@@ -3,7 +3,7 @@
 // on what the screen shows AND on the database behind it (LocalBackend inspector: the real
 // views and the change history). Screenshots go to docs/evidence/phase-2/.
 import type { Page } from "@playwright/test"
-import { collectErrors, colones, createDecember, expect, localCall, localSql, shotIn, test } from "./fixtures.ts"
+import { collectErrors, colones, createDecember, expect, FIXED_DAY, localCall, localSql, shotIn, test } from "./fixtures.ts"
 
 const shot = shotIn("phase-2")
 
@@ -42,9 +42,8 @@ const historyOf = (page: Page, rowId: string) =>
 const expenseRow = (page: Page, name: string, slot: 30 | 15 = 30) =>
   page.getByTestId(`split-${slot}`).getByTestId("expense-row").filter({ has: page.getByRole("link", { name: new RegExp(`^${name},`) }) })
 
-const costaRicaToday = () =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "America/Costa_Rica", year: "numeric", month: "2-digit", day: "2-digit" })
-    .format(new Date())
+/** Today in Costa Rica for the page: the suite's fixed clock (fixtures.ts). */
+const costaRicaToday = () => FIXED_DAY
 
 // ---- 1. Agregar gasto ----
 

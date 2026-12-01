@@ -21,6 +21,12 @@ import { RealRatePage } from "./pages/mes/tipo-de-cambio/RealRatePage.ts"
 import { MonthPage } from "./pages/mes/MonthPage.ts"
 import { NewMonthPage } from "./pages/nuevo-mes/NewMonthPage.ts"
 import { PlaceholderPage } from "./pages/PlaceholderPage.ts"
+import { BaseExpenseEditPage } from "./pages/gastos-base/BaseExpenseEditPage.ts"
+import { BaseExpensesPage } from "./pages/gastos-base/BaseExpensesPage.ts"
+import { MonthsPage } from "./pages/meses/MonthsPage.ts"
+import { CloseMonthPage } from "./pages/mes/cerrar/CloseMonthPage.ts"
+import { ComparePage } from "./pages/mes/comparar/ComparePage.ts"
+import { HistoryPage } from "./pages/mes/historial/HistoryPage.ts"
 import { AppRoute } from "./routes.ts"
 
 const AppNavigation = Router.navigable(AppRoute)
@@ -119,20 +125,29 @@ const AccountBar = AppDef.fragment((h, user: User) => {
   )
 })
 
-const monthHref = (monthId: string) => AppRoute.Month.href({ params: { monthId } })
-
 const Screen = AppDef.fragment((h, route: AppRoute) =>
   AppRoute.match(route, {
     Home: () => HomePage(h, { key: "home" }),
     SignIn: () => HomePage(h, { key: "home" }),
     NewMonth: () => NewMonthPage(h, { key: "new-month" }),
     Month: ({ params }) => MonthPage(h, { key: `month-${params.monthId}`, props: { monthId: params.monthId } }),
-    MonthHistory: ({ params }) =>
-      PlaceholderPage(h, {
-        title: "Historial del mes",
-        backHref: monthHref(params.monthId),
-        description: "Aquí se verá cada cambio del mes, con quién y cuándo, y los botones Deshacer y Restaurar."
+    Months: () => MonthsPage(h, { key: "months" }),
+    BaseExpenses: ({ search }) =>
+      BaseExpensesPage(h, { key: `base-${search.mes ?? ""}`, props: { fromMonthId: search.mes ?? null } }),
+    NewBaseExpense: ({ search }) =>
+      BaseExpenseEditPage(h, { key: `base-new-${search.mes ?? ""}`, props: { baseId: null, fromMonthId: search.mes ?? null } }),
+    EditBaseExpense: ({ params, search }) =>
+      BaseExpenseEditPage(h, {
+        key: `base-${params.baseId}-${search.mes ?? ""}`,
+        props: { baseId: params.baseId, fromMonthId: search.mes ?? null }
       }),
+    MonthHistory: ({ params, search }) => {
+      const changeId = search.cambio !== undefined && /^\d+$/.test(search.cambio) ? Number(search.cambio) : null
+      return HistoryPage(h, {
+        key: `history-${params.monthId}-${search.filtro ?? ""}-${changeId ?? ""}`,
+        props: { monthId: params.monthId, filter: search.filtro ?? null, changeId }
+      })
+    },
     AddExpense: ({ params, search }) =>
       AddExpensePage(h, {
         key: `add-${params.monthId}-${search.slot ?? ""}`,
@@ -146,10 +161,8 @@ const Screen = AppDef.fragment((h, route: AppRoute) =>
     EditMonth: ({ params }) => EditMonthPage(h, { key: `edit-month-${params.monthId}`, props: params }),
     AddExtra: ({ params }) =>
       ExtraPage(h, { key: `extra-new-${params.monthId}`, props: { monthId: params.monthId, extraId: null } }),
-    CloseMonth: ({ params }) =>
-      PlaceholderPage(h, { title: "Cerrar mes", backHref: monthHref(params.monthId) }),
-    Compare: ({ params }) =>
-      PlaceholderPage(h, { title: "Contra el mes anterior", backHref: monthHref(params.monthId) }),
+    CloseMonth: ({ params }) => CloseMonthPage(h, { key: `close-${params.monthId}`, props: params }),
+    Compare: ({ params }) => ComparePage(h, { key: `compare-${params.monthId}`, props: params }),
     NotFound: () => PlaceholderPage(h, { title: "Página no encontrada", backHref: AppRoute.Home.href(), description: "Esta dirección no existe." })
   })
 )

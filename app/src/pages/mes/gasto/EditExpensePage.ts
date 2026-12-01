@@ -11,9 +11,9 @@ import {
   type HistoryEntry,
   type MonthView
 } from "#domain/Budget"
-import { errorText } from "#domain/Errors"
+import { errorText, undoErrorText } from "#domain/Errors"
 import { colonesField, dayMonth, parseColones, typedColones } from "#domain/Format"
-import { changeByline, describeChange } from "#domain/HistoryText"
+import { changeByline, describeChange, historyKind, undoLabel } from "#domain/HistoryText"
 import { GetExpense, GetMonthHistory, GetMonthView } from "#queries/BudgetQueries"
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -26,6 +26,7 @@ import {
   Loading,
   Page,
   PageHeader,
+  Saved,
   SwitchRow,
   TextField,
   TextLink
@@ -52,8 +53,49 @@ export const EditExpenseMessage = UiSchema.TaggedEnum({
   ClickedCancelDelete: {},
   ClickedConfirmDelete: {},
   SucceededDeleteExpense: {},
-  FailedDeleteExpense: { error: BackendError }
+  FailedDeleteExpense: { error: BackendError },
+  ClickedUndo: { changeId: Schema.Number, label: Schema.String },
+  SucceededUndo: { changeId: Schema.Number, label: Schema.String },
+  FailedUndo: { changeId: Schema.Number, error: BackendError },
+  ClickedRepeat: {},
+  SucceededRepeat: {},
+  FailedRepeat: { error: BackendError }
 })
+
+/** "Deshacer" / "Restaurar" on one of this expense's changes (undo_change). */
+export class UndoExpenseChange extends Command.Service<UndoExpenseChange>()("budget/UndoExpenseChange", {
+  args: { changeId: Schema.Number, label: Schema.String },
+  success: EditExpenseMessage,
+  group: ["changeId"]
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ changeId, label }) =>
+      backend.undoChange(changeId).pipe(
+        Effect.match({
+          onSuccess: () => EditExpenseMessage.SucceededUndo({ changeId, label }),
+          onFailure: (error) => EditExpenseMessage.FailedUndo({ changeId, error })
+        })
+      )
+    )
+  )
+}
+
+/** "Repetir cada mes" on an existing expense (make_expense_repeat). */
+export class MakeRepeat extends Command.Service<MakeRepeat>()("budget/MakeRepeat", {
+  args: { expenseId: Schema.String },
+  success: EditExpenseMessage
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ expenseId }) =>
+      backend.makeExpenseRepeat(expenseId).pipe(
+        Effect.match({
+          onSuccess: () => EditExpenseMessage.SucceededRepeat(),
+          onFailure: (error) => EditExpenseMessage.FailedRepeat({ error })
+        })
+      )
+    )
+  )
+}
 
 export class SaveExpense extends Command.Service<SaveExpense>()("budget/SaveExpense", {
   args: {
@@ -116,7 +158,12 @@ const EditExpenseModel = Schema.Struct({
   confirmingDelete: Schema.Boolean,
   deleting: Schema.Boolean,
   error: Schema.NullOr(BackendError),
-  deleteError: Schema.NullOr(BackendError)
+  deleteError: Schema.NullOr(BackendError),
+  undoDone: Schema.Array(Schema.Struct({ changeId: Schema.Number, label: Schema.String })),
+  undoErrors: Schema.Array(Schema.Struct({ changeId: Schema.Number, error: BackendError })),
+  repeating: Schema.Boolean,
+  repeated: Schema.Boolean,
+  repeatError: Schema.NullOr(BackendError)
 })
 type EditExpenseModel = typeof EditExpenseModel.Type
 
@@ -170,7 +217,8 @@ const EditExpenseDef = Html.component({
 const updateForm = (model: EditExpenseModel, f: (form: ExpenseForm) => ExpenseForm): EditExpenseModel =>
   model.form === null ? model : { ...model, form: f(model.form), touched: true }
 
-const History = EditExpenseDef.fragment((h, view: MonthView) => {
+const History = EditExpenseDef.fragment((h, model: EditExpenseModel, view: MonthView) => {
+  const closed = view.summary.closedAt !== null
   const ownChanges = (entries: ReadonlyArray<HistoryEntry>) =>
     entries.filter((e) => e.tableName === "expenses" && e.rowId === h.props.expenseId)
   const payPeriodLabel = (id: string) => {
@@ -190,11 +238,30 @@ const History = EditExpenseDef.fragment((h, view: MonthView) => {
         const mine = ownChanges(value)
         return mine.length === 0
           ? h.p.class("card muted").children("Sin cambios todavía.")
-          : ChangeList(h, mine.slice(0, 5).map((entry) => ({
-            key: String(entry.id),
-            lines: describeChange(entry, { payPeriodLabel }),
-            byline: changeByline(entry)
-          })))
+          : ChangeList(h, mine.slice(0, 5).map((entry) => {
+            const label = undoLabel(entry, closed)
+            const undoneBy = entry.undoneBy === null ? undefined : value.find((e) => e.id === entry.undoneBy)
+            const error = model.undoErrors.find((x) => x.changeId === entry.id)?.error ?? null
+            const done = model.undoDone.find((x) => x.changeId === entry.id)?.label ?? null
+            return {
+              key: String(entry.id),
+              lines: describeChange(entry, { payPeriodLabel }),
+              byline: `${historyKind(entry)} · ${changeByline(entry)}`,
+              note: undoneBy !== undefined ? `${undoneBy.action === "restored" ? "Restaurado" : "Deshecho"} después: ${changeByline(undoneBy)}` : undefined,
+              undo: label === null
+                ? (error !== null || done !== null
+                  ? { label: "Deshacer" as const, target: entry.rowName ?? "", onClick: EditExpenseMessage.ClickedUndo({ changeId: entry.id, label: "Deshecho" }), busy: false, done, error: error !== null ? undoErrorText(error) : null }
+                  : null)
+                : {
+                  label,
+                  target: entry.rowName ?? "",
+                  onClick: EditExpenseMessage.ClickedUndo({ changeId: entry.id, label: label === "Restaurar" ? "Restaurado" : "Deshecho" }),
+                  busy: h.isRunning(UndoExpenseChange, { changeId: entry.id }),
+                  done,
+                  error: error !== null ? undoErrorText(error) : null
+                }
+            }
+          }))
       }
     })
   )
@@ -222,7 +289,34 @@ const DeleteBlock = EditExpenseDef.fragment((h, model: EditExpenseModel, name: s
       h.span.class("small muted center").children("Si lo elimina, queda en el historial y se puede restaurar.")
     ))
 
-const Form = EditExpenseDef.fragment((h, model: EditExpenseModel, form: ExpenseForm, view: MonthView) => {
+/** "Repetir cada mes": linked to a base expense (link to it), or a button to make it repeat. */
+const RepeatBlock = EditExpenseDef.fragment((h, model: EditExpenseModel, expense: Expense, closed: boolean) =>
+  expense.baseExpenseId !== null
+    ? h.section.class("card").attr("data-testid", "repeat-linked").children(
+      h.span.class("card__title").children("Se repite cada mes"),
+      h.span.class("small muted").children(
+        expense.baseSynced
+          ? "Viene de los gastos base: si cambia el gasto base, este también cambia mientras no esté pagado."
+          : "Viene de los gastos base, pero se cambió a mano en este mes: los cambios del gasto base no lo tocan."
+      ),
+      model.repeated && Saved(h, "Ahora se repite cada mes"),
+      h.a.class("text-link").attr("data-testid", "base-expense-link")
+        .attr("href", AppRoute.EditBaseExpense.href({ params: { baseId: expense.baseExpenseId }, search: { mes: h.props.monthId } }))
+        .children("Ver el gasto base")
+    )
+    : closed
+    ? h.span.attr("hidden", "")
+    : h.section.class("card").attr("data-testid", "repeat-offer").children(
+      h.span.class("card__title").children("Repetir cada mes"),
+      h.span.class("small muted").children(
+        "Lo agrega a los gastos base con este nombre, monto y pago, para que se copie solo en los meses nuevos."
+      ),
+      model.repeatError !== null && Alert(h, errorText(model.repeatError)),
+      h.button.class("btn btn--accent-outline").attr("type", "button").disabled(model.repeating || model.submitting)
+        .on("click", EditExpenseMessage.ClickedRepeat()).children(model.repeating ? "Guardando…" : "Repetir cada mes")
+    ))
+
+const Form = EditExpenseDef.fragment((h, model: EditExpenseModel, form: ExpenseForm, view: MonthView, expense: Expense) => {
   const closed = view.summary.closedAt !== null
   const errors = validate(form, model.submitted)
   const busy = model.submitting || model.deleting
@@ -301,7 +395,8 @@ const Form = EditExpenseDef.fragment((h, model: EditExpenseModel, form: ExpenseF
         !closed && h.button.class("btn btn--primary btn--block").attr("type", "submit").disabled(busy)
           .children(model.submitting ? "Guardando…" : "Guardar cambios")
       ),
-    History(h, view),
+    RepeatBlock(h, model, expense, closed),
+    History(h, model, view),
     !closed && DeleteBlock(h, model, form.name)
   )
 })
@@ -315,7 +410,12 @@ export const EditExpensePageNoDeps = EditExpenseDef.make({
     confirmingDelete: false,
     deleting: false,
     error: null,
-    deleteError: null
+    deleteError: null,
+    undoDone: [],
+    undoErrors: [],
+    repeating: false,
+    repeated: false,
+    repeatError: null
   }),
   update: {
     // Loads fill the form until the person changes something (a cached value may arrive
@@ -367,7 +467,18 @@ export const EditExpensePageNoDeps = EditExpenseDef.make({
       $.evolve({ deleting: false }).run(
         AppNavigation.Month.push({ params: { monthId: $.props.monthId } }).pipe(Command.asNoop)
       ),
-    FailedDeleteExpense: ($, { error }) => $.evolve({ deleting: false, deleteError: error })
+    FailedDeleteExpense: ($, { error }) => $.evolve({ deleting: false, deleteError: error }),
+    ClickedUndo: ($, { changeId, label }) =>
+      $.evolve({ undoErrors: (xs) => xs.filter((x) => x.changeId !== changeId) })
+        .run(UndoExpenseChange.make({ changeId, label })),
+    // The form shows the values from before: reload it from the database.
+    SucceededUndo: ($, { changeId, label }) =>
+      $.evolve({ undoDone: (xs) => [...xs, { changeId, label }], touched: false }),
+    FailedUndo: ($, { changeId, error }) => $.evolve({ undoErrors: (xs) => [...xs, { changeId, error }] }),
+    ClickedRepeat: ($) =>
+      $.model.repeating ? $.model : $.evolve({ repeating: true, repeatError: null }).run(MakeRepeat.make({ expenseId: $.props.expenseId })),
+    SucceededRepeat: ($) => $.evolve({ repeating: false, repeated: true }),
+    FailedRepeat: ($, { error }) => $.evolve({ repeating: false, repeatError: error })
   },
   head: () => [Head.title("Editar gasto")],
   view: (h, model) => {
@@ -388,17 +499,28 @@ export const EditExpensePageNoDeps = EditExpenseDef.make({
         : !AsyncResult.isSuccess(expense) || !AsyncResult.isSuccess(view) || model.form === null
         ? Loading(h)
         : expense.value.deletedAt !== null
-        ? h.section.class("card").attr("data-testid", "deleted-notice").children(
-          h.span.class("card__title").children(`«${expense.value.name}» fue eliminado.`),
-          h.span.class("small muted").children("Queda en el historial del mes, donde se puede restaurar."),
-          h.a.class("btn btn--outline").attr("href", AppRoute.MonthHistory.href({ params: { monthId: h.props.monthId } }))
-            .children("Ver historial")
+        ? h.div.class("stack").children(
+          h.section.class("card").attr("data-testid", "deleted-notice").children(
+            h.span.class("card__title").children(`«${expense.value.name}» fue eliminado.`),
+            h.span.class("small muted").children("Queda en el historial del mes. Use \"Restaurar\" abajo para traerlo de vuelta."),
+            h.a.class("btn btn--outline").attr("href", AppRoute.MonthHistory.href({ params: { monthId: h.props.monthId }, search: { filtro: "eliminados" } }))
+              .children("Ver eliminados del mes")
+          ),
+          History(h, model, view.value)
         )
-        : Form(h, model, model.form, view.value)
+        : Form(h, model, model.form, view.value, expense.value)
     )
   }
 })
 
 export const EditExpensePage = EditExpensePageNoDeps.pipe(
-  Component.provide([GetMonthView.layer, GetExpense.layer, GetMonthHistory.layer, SaveExpense.layer, DeleteExpense.layer])
+  Component.provide([
+    GetMonthView.layer,
+    GetExpense.layer,
+    GetMonthHistory.layer,
+    SaveExpense.layer,
+    DeleteExpense.layer,
+    UndoExpenseChange.layer,
+    MakeRepeat.layer
+  ])
 )
