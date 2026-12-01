@@ -1,5 +1,5 @@
 // Test harness: PGlite (Postgres in WASM) with minimal Supabase stubs.
-// The stubs live here only; migrations must never contain them.
+// The stubs live in supabase-stubs.sql (tests and LocalBackend only); migrations must never contain them.
 import { PGlite } from '@electric-sql/pglite';
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -9,21 +9,8 @@ import assert from 'node:assert/strict';
 const supabaseDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Minimal stand-in for what Supabase provides before user migrations run.
-const SUPABASE_STUBS = `
-  create role anon nologin;
-  create role authenticated nologin;
-  create schema auth;
-  create table auth.users (
-    id uuid primary key,
-    email text,
-    raw_user_meta_data jsonb
-  );
-  create function auth.uid() returns uuid language sql stable as $$
-    select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
-  $$;
-  grant usage on schema auth to anon, authenticated;
-  grant execute on function auth.uid() to anon, authenticated;
-`;
+// Shared with the app's LocalBackend (app/src/backend/LocalBackend.ts).
+const SUPABASE_STUBS = await readFile(path.join(supabaseDir, 'tests', 'supabase-stubs.sql'), 'utf8');
 
 export const DAVID = '00000000-0000-4000-8000-00000000da71';
 export const PAU = '00000000-0000-4000-8000-0000000000a0';

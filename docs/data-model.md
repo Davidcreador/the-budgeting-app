@@ -88,6 +88,14 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
 - `month_comparison(month_id)`: vs the previous month by `period_start`, lists `added`, `removed`
   and `changed` (planned amount differs) expenses. Matched by `base_expense_id`, else by
   lower-cased trimmed name + slot; rows with the same key are summed.
+- `salary_crc(usd, rate)`: `round(usd * rate)::bigint`, the rounding rule for salary in colones; the
+  "Nuevo mes" preview calls it so it cannot disagree with `month_summary`.
+- `month_expenses` (view): a month's expenses with their split's `slot` and `pay_date`, and
+  `previous_amount_crc` = planned amount before the latest change of `amount_crc` (shown crossed out
+  next to the current amount), null if never changed.
+- `add_expense(pay_period_id, name, amount_crc, funded_by, note, repeat)`: adds an expense; with
+  `repeat` ("Repetir cada mes") it also creates the base expense in the same split and links it, in one
+  transaction.
 - `apply_base_expense_change(base_id, p_from default null)` + trigger `t80_propagate`: editing a base
   expense's name or default amount updates linked, non-deleted expenses in open months with
   `period_start >= p_from` (default: first day of today's month in America/Costa_Rica).
