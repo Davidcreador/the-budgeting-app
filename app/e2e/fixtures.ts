@@ -17,6 +17,10 @@ export const EVIDENCE_DIR = path.join(repo, "docs", "evidence", "phase-1")
 
 export const shotIn = (phase: string) => async (page: Page, name: string, fullPage = true) => {
   await page.evaluate(() => document.fonts.ready)
+  // No focus ring or hover in committed screenshots: whether a field still has focus when the
+  // picture is taken depends on timing, and the pictures must be the same on every run.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.mouse.move(0, 0)
   await page.screenshot({ path: path.join(repo, "docs", "evidence", phase, `${name}.png`), fullPage })
 }
 

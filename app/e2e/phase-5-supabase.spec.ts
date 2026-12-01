@@ -93,7 +93,7 @@ test("sign-in (fake Supabase API): email, neutral 'sent' screen, 6-digit code, e
   // Sign out: back to the email step; a reload stays signed out.
   await page.getByRole("button", { name: "Salir" }).click()
   await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible()
-  expect(fake.requests).toContain("POST /auth/v1/logout")
+  await expect.poll(() => fake.requests).toContain("POST /auth/v1/logout")
   await page.reload()
   await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible()
   expect(errors).toEqual([])
