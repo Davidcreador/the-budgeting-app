@@ -78,6 +78,8 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
   `remaining` ("Quedarían") = `salary_crc` − that total, i.e. it uses the **real rate once it is set**,
   the planned rate until then; `remaining_rate_source` says which (`'actual'`/`'planned'`) and
   `remaining_rate` is the rate used. Extra income and extra-funded expenses never enter it.
+  It also carries the month's header columns (`rate_date`, `actual_rate_date`, `note`, `closed_by`,
+  `closed_by_name`) so one select reads the whole "Mes" header; all salary figures use `salary_crc()`.
 - `pay_period_summary` per split: `total_planned` (all non-deleted), `total_planned_salary`,
   `total_paid` = Σ coalesce(actual, planned) of paid rows, `left_to_pay` = Σ planned of unpaid rows.
 - `extra_balance` per month, ordered by `period_start`: `received` (extra income), `used`
@@ -118,6 +120,12 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
   *Why a trigger*: the rule must always hold, so it should not depend on the frontend remembering
   to call a function; it runs in the same transaction as the base edit. The function stays callable
   for a manual re-sync (e.g. with the trigger disabled for an admin backfill).
+
+## Live updates
+
+Migration `20261201000900_realtime.sql` adds `public.changes` to the `supabase_realtime` publication
+when that publication exists (Supabase), and is a no-op elsewhere. Every write lands in `changes`, so
+the app subscribes to inserts there (RLS applies to realtime) and refetches.
 
 ## Undo (`undo_change`) and history (`change_history`, `month_history`)
 

@@ -50,3 +50,19 @@ test('add_expense with repeat creates and links a base expense atomically', asyn
   await rejects(as(db, DAVID, (tx) => tx.query(`select public.add_expense($1, 'X', -1, p_repeat => true)`, [pp15])), /check/);
   assert.equal((await one(db, 'select count(*)::int n from public.base_expenses')).n, before);
 });
+
+test('month_summary carries the month header: rate dates, note and who closed it', async () => {
+  const db = await freshDb();
+  const id = await as(db, DAVID, createDecember);
+  await as(db, DAVID, (tx) => tx.query(`update public.months set note = 'Aguinaldo en diciembre', actual_rate = 440, actual_rate_date = '2026-11-30' where id = $1`, [id]));
+  await as(db, PAU, (tx) => tx.query('update public.months set closed_at = now() where id = $1', [id]));
+  const s = await as(db, DAVID, (tx) => one(tx, `select to_jsonb(s) j from public.month_summary s where month_id = $1`, [id]));
+  assert.equal(s.j.note, 'Aguinaldo en diciembre');
+  assert.equal(s.j.rate_date, '2026-11-30');
+  assert.equal(s.j.actual_rate_date, '2026-11-30');
+  assert.equal(s.j.closed_by, PAU);
+  assert.equal(s.j.closed_by_name, 'pau');
+  assert.equal(s.j.salary_crc_planned, 1733100);
+  assert.equal(s.j.salary_crc, 1749000);
+  assert.equal(s.j.remaining, 1749000 - 1056800);
+});
