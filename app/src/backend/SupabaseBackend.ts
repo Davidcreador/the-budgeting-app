@@ -1,0 +1,379 @@
+// SupabaseBackend: supabase-js against the tables, views and RPC functions in
+// supabase/migrations. It mirrors LocalBackend call for call (same views, same functions,
+// same row mappers in rows.ts), so behaviour proven with LocalBackend carries over.
+//
+// STATUS: NOT YET RUN AGAINST THE LIVE PROJECT. This build machine cannot reach Supabase,
+// so this file is type-checked only. Before relying on it, sign in on a real project and
+// walk through: magic link + 6-digit code, create a month, mark paid, undo, realtime
+// update from a second device. See app/README.md "Supabase mode".
+//
+// Project settings this code expects:
+//   - Auth: email provider on, public sign-ups OFF (invite-only), the two emails in
+//     public.allowed_emails, redirect URL = the deployed origin. The email template
+//     should include {{ .Token }} so the 6-digit code works inside an installed PWA
+//     (a magic link opens in the browser, not in the installed app).
+//   - Realtime: public.changes in the supabase_realtime publication (migration 20261201000900).
+import {
+  BackendError,
+  BudgetKeys,
+  type BaseExpensePatch,
+  type ExpensePatch,
+  type ExtraIncomePatch,
+  type MonthPatch,
+  type User
+} from "#domain/Budget"
+import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js"
+import { Effect, Layer, Option, PubSub, Queue, Stream } from "effect"
+import { Reactivity } from "effect/reactivity"
+import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
+import {
+  type Row,
+  toBackendError,
+  toBaseExpense,
+  toColumns,
+  toComparisonRow,
+  toExpense,
+  toExtraBalance,
+  toExtraIncome,
+  toHistoryEntry,
+  toMonthListItem,
+  toMonthSummary,
+  toPayPeriod
+} from "./rows.ts"
+
+export interface SupabaseBackendOptions {
+  readonly url: string
+  readonly publishableKey: string
+  readonly now?: (() => Date) | undefined
+}
+
+/** The shape every supabase-js builder resolves to. */
+interface PgResult<A> {
+  readonly data?: A | null | undefined
+  readonly error: { readonly code?: string | undefined; readonly message: string } | null
+  readonly count?: number | null | undefined
+}
+
+const run = <A>(f: () => PromiseLike<PgResult<A>>): Effect.Effect<A, BackendError> =>
+  Effect.tryPromise({
+    try: async () => {
+      const { data, error } = await f()
+      if (error !== null) throw error
+      return data as A
+    },
+    catch: toBackendError
+  })
+
+/** An update that must hit exactly one visible row (RLS hides others): fails not_found otherwise. */
+const expectRow = (rows: ReadonlyArray<unknown> | null, what: string): Effect.Effect<void, BackendError> =>
+  rows !== null && rows.length > 0
+    ? Effect.void
+    : Effect.fail(new BackendError({ reason: "not_found", message: `${what} not found` }))
+
+export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBackendOptions) =>
+  Effect.gen(function*() {
+    const reactivity = yield* Reactivity.Reactivity
+    const now = options.now ?? (() => new Date())
+    const nowIso = () => now().toISOString()
+    const changesHub = yield* PubSub.unbounded<ChangeNotice>()
+
+    const notify = (notice: ChangeNotice) =>
+      Effect.andThen(PubSub.publish(changesHub, notice), reactivity.invalidate(BudgetKeys))
+    const write = <A>(table: string, effect: Effect.Effect<A, BackendError>) =>
+      Effect.tap(effect, () => notify({ source: "self", table }))
+
+    const userOf = (session: Session | null): Effect.Effect<Option.Option<User>, BackendError> =>
+      session === null
+        ? Effect.succeed(Option.none())
+        : run<{ id: string; name: string } | null>(() =>
+          client.from("profiles").select("id, name").eq("id", session.user.id).maybeSingle()
+        ).pipe(
+          Effect.flatMap((profile) =>
+            profile === null
+              ? Effect.fail(new BackendError({ reason: "not_allowed", message: "no household profile for this account" }))
+              : Effect.succeed(Option.some({ id: profile.id, name: profile.name, email: session.user.email ?? null }))
+          )
+        )
+
+    const currentSession = run(() => client.auth.getSession().then(({ data, error }) => ({ data: data.session, error })))
+
+    // Realtime: every insert into public.changes (RLS applies) is a change somewhere.
+    const channel = client
+      .channel("budget-changes")
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "changes" }, (payload) => {
+        const row = payload.new as Row
+        Effect.runFork(notify({
+          source: "remote",
+          table: typeof row.table_name === "string" ? row.table_name : undefined,
+          monthId: typeof row.month_id === "string" ? row.month_id : null
+        }))
+      })
+    channel.subscribe()
+    yield* Effect.addFinalizer(() => Effect.promise(() => client.removeChannel(channel)))
+
+    const update = (table: string, id: string, columns: Record<string, unknown>, guard?: (q: any) => any) =>
+      write(
+        table,
+        run<ReadonlyArray<{ id: string }>>(() => {
+          let q = client.from(table).update(columns).eq("id", id)
+          if (guard !== undefined) q = guard(q)
+          return q.select("id")
+        }).pipe(Effect.flatMap((rows) => expectRow(rows, `${table} ${id}`)))
+      )
+
+    const getExpense = (expenseId: string) =>
+      run<Row>(() => client.from("month_expenses").select("*").eq("id", expenseId).single()).pipe(Effect.map(toExpense))
+
+    const historySummary = (monthId: string) =>
+      Effect.tryPromise({
+        try: async () => {
+          const { data, error, count } = await client
+            .from("change_history")
+            .select("changed_at, changed_by_name", { count: "exact" })
+            .eq("month_id", monthId)
+            .order("changed_at", { ascending: false })
+            .order("id", { ascending: false })
+            .limit(1)
+          if (error !== null) throw error
+          const last = (data ?? [])[0] as Row | undefined
+          return {
+            count: count ?? 0,
+            lastChangedAt: typeof last?.changed_at === "string" ? last.changed_at : null,
+            lastChangedByName: typeof last?.changed_by_name === "string" ? last.changed_by_name : null
+          }
+        },
+        catch: toBackendError
+      })
+
+    const monthSummary = (monthId: string) =>
+      run<Row>(() => client.from("month_summary").select("*").eq("month_id", monthId).single()).pipe(Effect.map(toMonthSummary))
+    const payPeriods = (monthId: string) =>
+      run<ReadonlyArray<Row>>(() =>
+        client.from("pay_period_summary").select("*").eq("month_id", monthId).order("sort_order")
+      ).pipe(Effect.map((rows) => rows.map(toPayPeriod)))
+    const expenses = (monthId: string, includeDeleted: boolean) =>
+      run<ReadonlyArray<Row>>(() => {
+        let q = client.from("month_expenses").select("*").eq("month_id", monthId)
+        if (!includeDeleted) q = q.is("deleted_at", null)
+        return q.order("slot", { ascending: false }).order("sort_order").order("created_at")
+      }).pipe(Effect.map((rows) => rows.map(toExpense)))
+    const extraBalance = (monthId: string) =>
+      run<Row>(() => client.from("extra_balance").select("*").eq("month_id", monthId).single()).pipe(Effect.map(toExtraBalance))
+
+    const service: BackendShape = {
+      mode: "supabase",
+
+      // ---- auth ----
+      currentUser: Effect.flatMap(currentSession, userOf),
+      authChanges: Stream.callback<Option.Option<User>>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() =>
+            client.auth.onAuthStateChange((_event, session) => {
+              Effect.runFork(
+                userOf(session).pipe(
+                  Effect.orElseSucceed(() => Option.none<User>()),
+                  Effect.flatMap((user) => Queue.offer(queue, user))
+                )
+              )
+            })
+          ),
+          ({ data }) => Effect.sync(() => data.subscription.unsubscribe())
+        )
+      ),
+      localUsers: Effect.succeed([]),
+      signInAs: () => Effect.fail(new BackendError({ reason: "unsupported", message: "local users only in local mode" })),
+      sendMagicLink: (email, redirectTo) =>
+        run(() =>
+          client.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: redirectTo, shouldCreateUser: false } })
+        ).pipe(Effect.asVoid, Effect.mapError((e) => (e.reason === "unknown" ? new BackendError({ reason: "auth", message: e.message }) : e))),
+      verifyEmailCode: (email, code) =>
+        run(() => client.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "email" })).pipe(
+          Effect.mapError((e) => new BackendError({ reason: "auth", message: e.message })),
+          Effect.flatMap((data) => userOf(data.session)),
+          Effect.flatMap((user) =>
+            Option.match(user, {
+              onNone: () => Effect.fail(new BackendError({ reason: "auth", message: "no session after verifyOtp" })),
+              onSome: Effect.succeed
+            })
+          ),
+          Effect.tap(() => reactivity.invalidate(BudgetKeys))
+        ),
+      signOut: run(() => client.auth.signOut()).pipe(Effect.asVoid),
+
+      // ---- months ----
+      listMonths: run<ReadonlyArray<Row>>(() =>
+        client.from("months").select("id, label, period_start, closed_at").order("period_start", { ascending: false })
+      ).pipe(Effect.map((rows) => rows.map(toMonthListItem))),
+      getMonthSummary: monthSummary,
+      getPayPeriods: payPeriods,
+      getMonthView: (monthId) =>
+        Effect.all({
+          summary: monthSummary(monthId),
+          payPeriods: payPeriods(monthId),
+          expenses: expenses(monthId, false),
+          extra: extraBalance(monthId),
+          history: historySummary(monthId)
+        }, { concurrency: "unbounded" }),
+      createMonthFromBase: (input) =>
+        write(
+          "months",
+          run<string>(() =>
+            client.rpc("create_month_from_base", {
+              p_label: input.label,
+              p_period_start: input.periodStart,
+              p_salary_usd: input.salaryUsd,
+              p_exchange_rate: input.exchangeRate,
+              p_rate_date: input.rateDate,
+              p_pay_date_30: input.payDate30,
+              p_pay_date_15: input.payDate15,
+              p_exclude_base_ids: [...input.excludeBaseIds]
+            })
+          )
+        ),
+      previewSalaryCrc: (salaryUsd, exchangeRate) =>
+        run<number>(() => client.rpc("salary_crc", { p_salary_usd: salaryUsd, p_rate: exchangeRate })).pipe(Effect.map(Number)),
+      updateMonth: (monthId, patch: MonthPatch) => update("months", monthId, toColumns(patch)),
+      closeMonth: (monthId) => update("months", monthId, { closed_at: nowIso() }, (q) => q.is("closed_at", null)),
+      reopenMonth: (monthId) => update("months", monthId, { closed_at: null }, (q) => q.not("closed_at", "is", null)),
+      updatePayDate: (payPeriodId, payDate) => update("pay_periods", payPeriodId, { pay_date: payDate }),
+
+      // ---- expenses ----
+      listExpenses: (monthId, opts) => expenses(monthId, opts?.includeDeleted === true),
+      getExpense,
+      addExpense: (input) =>
+        write(
+          "expenses",
+          run<string>(() =>
+            client.rpc("add_expense", {
+              p_pay_period_id: input.payPeriodId,
+              p_name: input.name,
+              p_amount_crc: input.amountCrc,
+              p_funded_by: input.fundedBy,
+              p_note: input.note,
+              p_repeat: input.repeatMonthly
+            })
+          )
+        ),
+      updateExpense: (expenseId, patch: ExpensePatch) => update("expenses", expenseId, toColumns(patch)),
+      setExpensePaid: (expenseId, paid, actualAmountCrc) =>
+        Effect.flatMap(getExpense(expenseId), (current) => {
+          if (!paid) {
+            return current.paidAt === null ? Effect.void : update("expenses", expenseId, { paid_at: null })
+          }
+          const columns: Record<string, unknown> = current.paidAt === null ? { paid_at: nowIso() } : {}
+          if (actualAmountCrc !== undefined) columns.actual_amount_crc = actualAmountCrc
+          return Object.keys(columns).length === 0 ? Effect.void : update("expenses", expenseId, columns)
+        }),
+      setExpenseActualAmount: (expenseId, actualAmountCrc) =>
+        update("expenses", expenseId, { actual_amount_crc: actualAmountCrc }),
+      deleteExpense: (expenseId) => update("expenses", expenseId, { deleted_at: nowIso() }, (q) => q.is("deleted_at", null)),
+      restoreExpense: (expenseId) =>
+        update("expenses", expenseId, { deleted_at: null }, (q) => q.not("deleted_at", "is", null)),
+
+      // ---- extra income ----
+      getExtraBalance: extraBalance,
+      listExtraIncome: (monthId, opts) =>
+        run<ReadonlyArray<Row>>(() => {
+          let q = client.from("extra_income").select("*").eq("month_id", monthId)
+          if (opts?.includeDeleted !== true) q = q.is("deleted_at", null)
+          return q.order("created_at")
+        }).pipe(Effect.map((rows) => rows.map(toExtraIncome))),
+      addExtraIncome: (input) =>
+        write(
+          "extra_income",
+          run<{ id: string }>(() =>
+            client
+              .from("extra_income")
+              .insert({
+                month_id: input.monthId,
+                name: input.name.trim(),
+                amount_crc: input.amountCrc,
+                received_on: input.receivedOn,
+                note: input.note
+              })
+              .select("id")
+              .single()
+          ).pipe(Effect.map((r) => r.id))
+        ),
+      updateExtraIncome: (id, patch: ExtraIncomePatch) => update("extra_income", id, toColumns(patch)),
+      deleteExtraIncome: (id) => update("extra_income", id, { deleted_at: nowIso() }, (q) => q.is("deleted_at", null)),
+      restoreExtraIncome: (id) => update("extra_income", id, { deleted_at: null }, (q) => q.not("deleted_at", "is", null)),
+
+      // ---- base expenses ----
+      listBaseExpenses: (opts) =>
+        run<ReadonlyArray<Row>>(() => {
+          let q = client.from("base_expenses").select("*")
+          if (opts?.includeInactive !== true) q = q.eq("active", true)
+          return q.order("period_slot", { ascending: false }).order("sort_order").order("name")
+        }).pipe(Effect.map((rows) => rows.map(toBaseExpense))),
+      addBaseExpense: (input) =>
+        write(
+          "base_expenses",
+          Effect.gen(function*() {
+            // sort_order: after the last one of the split (LocalBackend does the same in SQL).
+            const last = yield* run<ReadonlyArray<{ sort_order: number }>>(() =>
+              client.from("base_expenses").select("sort_order").eq("period_slot", input.periodSlot)
+                .order("sort_order", { ascending: false }).limit(1)
+            )
+            const created = yield* run<{ id: string }>(() =>
+              client
+                .from("base_expenses")
+                .insert({
+                  name: input.name.trim(),
+                  default_amount_crc: input.defaultAmountCrc,
+                  period_slot: input.periodSlot,
+                  note: input.note,
+                  sort_order: (last[0]?.sort_order ?? 0) + 1
+                })
+                .select("id")
+                .single()
+            )
+            return created.id
+          })
+        ),
+      updateBaseExpense: (id, patch: BaseExpensePatch) => update("base_expenses", id, toColumns(patch)),
+
+      // ---- history ----
+      getMonthHistory: (monthId) =>
+        run<ReadonlyArray<Row>>(() => client.rpc("month_history", { p_month_id: monthId })).pipe(
+          Effect.map((rows) => rows.map(toHistoryEntry))
+        ),
+      getHistorySummary: historySummary,
+      getBaseHistory: run<ReadonlyArray<Row>>(() =>
+        client
+          .from("change_history")
+          .select("*")
+          .is("month_id", null)
+          .order("changed_at", { ascending: false })
+          .order("id", { ascending: false })
+      ).pipe(Effect.map((rows) => rows.map(toHistoryEntry))),
+      undoChange: (changeId) =>
+        write("changes", run<number>(() => client.rpc("undo_change", { p_change_id: changeId })).pipe(Effect.map(Number))),
+
+      // ---- comparison ----
+      getMonthComparison: (monthId) =>
+        run<ReadonlyArray<Row>>(() => client.rpc("month_comparison", { p_month_id: monthId })).pipe(
+          Effect.map((rows) => rows.map(toComparisonRow))
+        ),
+
+      // ---- live updates ----
+      changes: Stream.fromPubSub(changesHub)
+    }
+    return service
+  })
+
+export const layer = (options: SupabaseBackendOptions): Layer.Layer<Backend, never, Reactivity.Reactivity> =>
+  Layer.effect(
+    Backend,
+    Effect.gen(function*() {
+      const client = createClient(options.url, options.publishableKey, {
+        auth: {
+          flowType: "pkce",          // ?code= in the query string, so it does not clash with hash routes
+          detectSessionInUrl: true,
+          persistSession: true,
+          autoRefreshToken: true
+        }
+      })
+      return yield* makeSupabaseBackend(client, options)
+    })
+  )

@@ -15,7 +15,8 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "npm run build && playwright test",
+    "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
     "@effect/ui": "file:../vendor/effect-ui-0.0.0.tgz",

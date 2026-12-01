@@ -1,0 +1,438 @@
+// LocalBackend: the REAL migration SQL running in the browser on PGlite (Postgres in WASM),
+// with the same Supabase stand-ins the database tests use (supabase/tests/supabase-stubs.sql),
+// two built-in users (David, Pau) and a user switcher. Every call runs in a transaction as
+// the `authenticated` role with the JWT subject set, exactly like PostgREST does, so RLS,
+// triggers, guards and the audit log behave as in production.
+//
+// Persistence: IndexedDB (`idb://presupuesto-local`) in the browser, memory in tests.
+// Migrations are applied in file order and remembered in local_meta.applied_migrations,
+// so a migration added later is applied on the next load. The seed runs once.
+// One browser tab at a time: PGlite's IndexedDB storage is not shared between tabs.
+import {
+  BackendError,
+  BudgetKeys,
+  type BaseExpensePatch,
+  type ExpensePatch,
+  type ExtraIncomePatch,
+  type MonthPatch,
+  type User
+} from "#domain/Budget"
+import { PGlite, type Transaction } from "@electric-sql/pglite"
+import { Effect, Layer, Option, PubSub, Stream, SubscriptionRef } from "effect"
+import { Reactivity } from "effect/reactivity"
+import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
+import {
+  type Row,
+  toBackendError,
+  toBaseExpense,
+  toColumns,
+  toComparisonRow,
+  toExpense,
+  toExtraBalance,
+  toExtraIncome,
+  toHistoryEntry,
+  toMonthListItem,
+  toMonthSummary,
+  toPayPeriod
+} from "./rows.ts"
+import type { SqlSources } from "./sql.ts"
+
+/** The two household members of local mode. Ids match supabase/tests/harness.mjs. */
+export const LOCAL_USERS = [
+  { id: "00000000-0000-4000-8000-00000000da71", name: "David", email: "david@local.test" },
+  { id: "00000000-0000-4000-8000-0000000000a0", name: "Pau", email: "pau@local.test" }
+] as const
+
+export interface KeyStore {
+  readonly get: (key: string) => string | null
+  readonly set: (key: string, value: string | null) => void
+}
+
+export const memoryKeyStore = (): KeyStore => {
+  const map = new Map<string, string>()
+  return {
+    get: (key) => map.get(key) ?? null,
+    set: (key, value) => (value === null ? map.delete(key) : map.set(key, value), undefined)
+  }
+}
+
+export const localStorageKeyStore: KeyStore = {
+  get: (key) => globalThis.localStorage?.getItem(key) ?? null,
+  set: (key, value) =>
+    value === null ? globalThis.localStorage?.removeItem(key) : globalThis.localStorage?.setItem(key, value)
+}
+
+export interface LocalBackendOptions {
+  readonly sql: SqlSources
+  /** PGlite data dir: "idb://name" in the browser, undefined for memory. */
+  readonly dataDir?: string | undefined
+  /** Where the signed-in local user id is kept. */
+  readonly keyStore?: KeyStore | undefined
+  /** Clock for paid_at / closed_at / deleted_at (tests can fix it). */
+  readonly now?: (() => Date) | undefined
+}
+
+const USER_KEY = "presupuesto.localUser"
+
+const SETUP_META = `
+  create schema if not exists local_meta;
+  create table if not exists local_meta.applied_migrations (name text primary key, applied_at timestamptz not null default now());
+  create table if not exists local_meta.flags (name text primary key);
+`
+
+/** Opens (and if needed creates / migrates) the local database. */
+export const openLocalDatabase = async (options: Pick<LocalBackendOptions, "sql" | "dataDir">): Promise<PGlite> => {
+  const db = options.dataDir === undefined ? new PGlite() : new PGlite(options.dataDir, { relaxedDurability: true })
+  await db.waitReady
+  const hasAuth = await db.query<{ ok: boolean }>(`select to_regnamespace('auth') is not null as ok`)
+  if (hasAuth.rows[0]?.ok !== true) {
+    await db.exec(options.sql.stubs)
+  }
+  await db.exec(SETUP_META)
+  const applied = new Set(
+    (await db.query<{ name: string }>("select name from local_meta.applied_migrations")).rows.map((r) => r.name)
+  )
+  for (const migration of options.sql.migrations) {
+    if (applied.has(migration.name)) continue
+    await db.transaction(async (tx) => {
+      try {
+        await tx.exec(migration.sql)
+      } catch (e) {
+        throw new Error(`migration ${migration.name} failed: ${(e as Error).message}`)
+      }
+      await tx.query("insert into local_meta.applied_migrations (name) values ($1)", [migration.name])
+    })
+  }
+  const seeded = await db.query("select 1 from local_meta.flags where name = 'seeded'")
+  if (seeded.rows.length === 0) {
+    await db.transaction(async (tx) => {
+      await tx.exec(options.sql.seed)
+      // Local household: allowlisted, then created as auth users (the trigger makes the profiles).
+      for (const u of LOCAL_USERS) {
+        await tx.query("insert into public.allowed_emails (email, name) values ($1, $2) on conflict do nothing", [u.email, u.name])
+        await tx.query(
+          "insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3) on conflict do nothing",
+          [u.id, u.email, JSON.stringify({ name: u.name })]
+        )
+      }
+      await tx.query("insert into local_meta.flags (name) values ('seeded')")
+    })
+  }
+  return db
+}
+
+type Tx = Transaction
+
+const json = async (tx: Tx, sql: string, params: ReadonlyArray<unknown> = []): Promise<ReadonlyArray<Row>> =>
+  (await tx.query<{ j: Row }>(sql, params as Array<unknown>)).rows.map((r) => r.j)
+
+const jsonOne = async (tx: Tx, sql: string, params: ReadonlyArray<unknown> = []): Promise<Row> => {
+  const rows = await json(tx, sql, params)
+  const first = rows[0]
+  if (first === undefined) throw new BackendError({ reason: "not_found", message: "row not found" })
+  return first
+}
+
+const scalar = async <A>(tx: Tx, sql: string, params: ReadonlyArray<unknown> = []): Promise<A> => {
+  const r = await tx.query<{ v: A }>(sql, params as Array<unknown>)
+  return r.rows[0]?.v as A
+}
+
+/** update <table> set <patch> where id = $1 returning id; fails not_found when RLS hides the row. */
+const updateById = async (tx: Tx, table: string, id: string, columns: Record<string, unknown>, extraWhere = "") => {
+  const entries = Object.entries(columns)
+  if (entries.length === 0) return
+  const set = entries.map(([column], i) => `"${column}" = $${i + 2}`).join(", ")
+  const r = await tx.query(
+    `update public.${table} set ${set} where id = $1 ${extraWhere} returning id`,
+    [id, ...entries.map(([, v]) => v)]
+  )
+  if (r.rows.length === 0) throw new BackendError({ reason: "not_found", message: `${table} ${id} not found` })
+}
+
+export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
+  Effect.gen(function*() {
+    const reactivity = yield* Reactivity.Reactivity
+    const keyStore = options.keyStore ?? memoryKeyStore()
+    const now = options.now ?? (() => new Date())
+    const changesHub = yield* PubSub.unbounded<ChangeNotice>()
+
+    const readUser = async (id: string | null): Promise<Option.Option<User>> => {
+      if (id === null) return Option.none()
+      const r = await db.query<{ id: string; name: string; email: string | null }>(
+        "select p.id, p.name, u.email from public.profiles p join auth.users u on u.id = p.id where p.id = $1",
+        [id]
+      )
+      const row = r.rows[0]
+      return row === undefined ? Option.none() : Option.some({ id: row.id, name: row.name, email: row.email })
+    }
+
+    const initialUser = yield* Effect.promise(() => readUser(keyStore.get(USER_KEY)))
+    const userRef = yield* SubscriptionRef.make<Option.Option<User>>(initialUser)
+
+    const promise = <A>(f: () => Promise<A>): Effect.Effect<A, BackendError> =>
+      Effect.tryPromise({ try: f, catch: toBackendError })
+
+    /** Runs fn in a transaction as the signed-in user (role authenticated + JWT subject). */
+    const asUser = <A>(fn: (tx: Tx) => Promise<A>): Effect.Effect<A, BackendError> =>
+      Effect.flatMap(SubscriptionRef.get(userRef), (user) =>
+        Option.isNone(user)
+          ? Effect.fail(new BackendError({ reason: "auth", message: "not signed in" }))
+          : promise(() =>
+            db.transaction(async (tx) => {
+              await tx.exec("set local role authenticated")
+              await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [user.value.id])
+              return fn(tx)
+            })
+          ))
+
+    const notify = (notice: ChangeNotice) =>
+      Effect.andThen(PubSub.publish(changesHub, notice), reactivity.invalidate(BudgetKeys))
+
+    /** A write: runs as the user, then tells every query and listener. */
+    const write = <A>(table: string, fn: (tx: Tx) => Promise<A>): Effect.Effect<A, BackendError> =>
+      Effect.tap(asUser(fn), () => notify({ source: "self", table }))
+
+    const nowIso = () => now().toISOString()
+
+    const monthSummary = (tx: Tx, monthId: string) =>
+      jsonOne(tx, "select to_jsonb(s) as j from public.month_summary s where s.month_id = $1", [monthId])
+        .then(toMonthSummary)
+    const payPeriods = (tx: Tx, monthId: string) =>
+      json(tx, "select to_jsonb(p) as j from public.pay_period_summary p where p.month_id = $1 order by p.sort_order", [monthId])
+        .then((rows) => rows.map(toPayPeriod))
+    const expenses = (tx: Tx, monthId: string, includeDeleted: boolean) =>
+      json(
+        tx,
+        `select to_jsonb(e) as j from public.month_expenses e
+         where e.month_id = $1 ${includeDeleted ? "" : "and e.deleted_at is null"}
+         order by e.slot desc, e.sort_order, e.created_at`,
+        [monthId]
+      ).then((rows) => rows.map(toExpense))
+    const extraBalance = (tx: Tx, monthId: string) =>
+      jsonOne(tx, "select to_jsonb(b) as j from public.extra_balance b where b.month_id = $1", [monthId])
+        .then(toExtraBalance)
+    const historySummary = async (tx: Tx, monthId: string) => {
+      const r = await tx.query<{ n: number; changed_at: string | null; changed_by_name: string | null }>(
+        `select (select count(*)::int from public.change_history where month_id = $1) as n,
+                to_jsonb(h.changed_at) #>> '{}' as changed_at, h.changed_by_name
+         from (select 1) one
+         left join lateral (
+           select changed_at, changed_by_name from public.change_history
+           where month_id = $1 order by changed_at desc, id desc limit 1) h on true`,
+        [monthId]
+      )
+      const row = r.rows[0]
+      return {
+        count: Number(row?.n ?? 0),
+        lastChangedAt: row?.changed_at ?? null,
+        lastChangedByName: row?.changed_by_name ?? null
+      }
+    }
+
+    const service: BackendShape = {
+      mode: "local",
+
+      // ---- auth ----
+      currentUser: SubscriptionRef.get(userRef),
+      authChanges: SubscriptionRef.changes(userRef),
+      localUsers: promise(async () => {
+        const r = await db.query<{ id: string; name: string; email: string | null }>(
+          "select p.id, p.name, u.email from public.profiles p join auth.users u on u.id = p.id order by p.name"
+        )
+        return r.rows.map((u) => ({ id: u.id, name: u.name, email: u.email }))
+      }),
+      signInAs: (userId) =>
+        Effect.gen(function*() {
+          const user = yield* promise(() => readUser(userId))
+          if (Option.isNone(user)) {
+            return yield* Effect.fail(new BackendError({ reason: "auth", message: `no local user ${userId}` }))
+          }
+          keyStore.set(USER_KEY, userId)
+          yield* SubscriptionRef.set(userRef, user)
+          yield* reactivity.invalidate(BudgetKeys)
+          return user.value
+        }),
+      sendMagicLink: () =>
+        Effect.fail(new BackendError({ reason: "unsupported", message: "magic links need Supabase" })),
+      verifyEmailCode: () =>
+        Effect.fail(new BackendError({ reason: "unsupported", message: "email codes need Supabase" })),
+      signOut: Effect.gen(function*() {
+        keyStore.set(USER_KEY, null)
+        yield* SubscriptionRef.set(userRef, Option.none())
+      }),
+
+      // ---- months ----
+      listMonths: asUser((tx) =>
+        json(tx, "select to_jsonb(m) as j from (select id, label, period_start, closed_at from public.months) m order by m.period_start desc")
+          .then((rows) => rows.map(toMonthListItem))
+      ),
+      getMonthSummary: (monthId) => asUser((tx) => monthSummary(tx, monthId)),
+      getPayPeriods: (monthId) => asUser((tx) => payPeriods(tx, monthId)),
+      getMonthView: (monthId) =>
+        asUser(async (tx) => ({
+          summary: await monthSummary(tx, monthId),
+          payPeriods: await payPeriods(tx, monthId),
+          expenses: await expenses(tx, monthId, false),
+          extra: await extraBalance(tx, monthId),
+          history: await historySummary(tx, monthId)
+        })),
+      createMonthFromBase: (input) =>
+        write("months", (tx) =>
+          scalar<string>(
+            tx,
+            "select public.create_month_from_base($1, $2::date, $3, $4, $5::date, $6::date, $7::date, $8::uuid[]) as v",
+            [
+              input.label,
+              input.periodStart,
+              input.salaryUsd,
+              input.exchangeRate,
+              input.rateDate,
+              input.payDate30,
+              input.payDate15,
+              input.excludeBaseIds
+            ]
+          )),
+      previewSalaryCrc: (salaryUsd, exchangeRate) =>
+        asUser((tx) => scalar<number | string>(tx, "select public.salary_crc($1, $2) as v", [salaryUsd, exchangeRate]))
+          .pipe(Effect.map(Number)),
+      updateMonth: (monthId, patch: MonthPatch) =>
+        write("months", (tx) => updateById(tx, "months", monthId, toColumns(patch))),
+      closeMonth: (monthId) =>
+        write("months", (tx) => updateById(tx, "months", monthId, { closed_at: nowIso() }, "and closed_at is null")),
+      reopenMonth: (monthId) =>
+        write("months", (tx) => updateById(tx, "months", monthId, { closed_at: null }, "and closed_at is not null")),
+      updatePayDate: (payPeriodId, payDate) =>
+        write("pay_periods", (tx) => updateById(tx, "pay_periods", payPeriodId, { pay_date: payDate })),
+
+      // ---- expenses ----
+      listExpenses: (monthId, opts) => asUser((tx) => expenses(tx, monthId, opts?.includeDeleted === true)),
+      getExpense: (expenseId) =>
+        asUser((tx) => jsonOne(tx, "select to_jsonb(e) as j from public.month_expenses e where e.id = $1", [expenseId]))
+          .pipe(Effect.map(toExpense)),
+      addExpense: (input) =>
+        write("expenses", (tx) =>
+          scalar<string>(tx, "select public.add_expense($1, $2, $3, $4, $5, $6) as v", [
+            input.payPeriodId,
+            input.name,
+            input.amountCrc,
+            input.fundedBy,
+            input.note,
+            input.repeatMonthly
+          ])),
+      updateExpense: (expenseId, patch: ExpensePatch) =>
+        write("expenses", (tx) => updateById(tx, "expenses", expenseId, toColumns(patch))),
+      setExpensePaid: (expenseId, paid, actualAmountCrc) =>
+        write("expenses", async (tx) => {
+          const current = toExpense(
+            await jsonOne(tx, "select to_jsonb(e) as j from public.month_expenses e where e.id = $1", [expenseId])
+          )
+          if (!paid) {
+            if (current.paidAt !== null) await updateById(tx, "expenses", expenseId, { paid_at: null })
+            return
+          }
+          const columns: Record<string, unknown> = current.paidAt === null ? { paid_at: nowIso() } : {}
+          if (actualAmountCrc !== undefined) columns.actual_amount_crc = actualAmountCrc
+          await updateById(tx, "expenses", expenseId, columns)
+        }),
+      setExpenseActualAmount: (expenseId, actualAmountCrc) =>
+        write("expenses", (tx) => updateById(tx, "expenses", expenseId, { actual_amount_crc: actualAmountCrc })),
+      deleteExpense: (expenseId) =>
+        write("expenses", (tx) =>
+          updateById(tx, "expenses", expenseId, { deleted_at: nowIso() }, "and deleted_at is null")),
+      restoreExpense: (expenseId) =>
+        write("expenses", (tx) =>
+          updateById(tx, "expenses", expenseId, { deleted_at: null }, "and deleted_at is not null")),
+
+      // ---- extra income ----
+      getExtraBalance: (monthId) => asUser((tx) => extraBalance(tx, monthId)),
+      listExtraIncome: (monthId, opts) =>
+        asUser((tx) =>
+          json(
+            tx,
+            `select to_jsonb(x) as j from public.extra_income x where x.month_id = $1
+             ${opts?.includeDeleted === true ? "" : "and x.deleted_at is null"} order by x.created_at`,
+            [monthId]
+          ).then((rows) => rows.map(toExtraIncome))
+        ),
+      addExtraIncome: (input) =>
+        write("extra_income", (tx) =>
+          scalar<string>(
+            tx,
+            `insert into public.extra_income (month_id, name, amount_crc, received_on, note)
+             values ($1, $2, $3, $4::date, $5) returning id as v`,
+            [input.monthId, input.name.trim(), input.amountCrc, input.receivedOn, input.note]
+          )),
+      updateExtraIncome: (id, patch: ExtraIncomePatch) =>
+        write("extra_income", (tx) => updateById(tx, "extra_income", id, toColumns(patch))),
+      deleteExtraIncome: (id) =>
+        write("extra_income", (tx) => updateById(tx, "extra_income", id, { deleted_at: nowIso() }, "and deleted_at is null")),
+      restoreExtraIncome: (id) =>
+        write("extra_income", (tx) => updateById(tx, "extra_income", id, { deleted_at: null }, "and deleted_at is not null")),
+
+      // ---- base expenses ----
+      listBaseExpenses: (opts) =>
+        asUser((tx) =>
+          json(
+            tx,
+            `select to_jsonb(b) as j from public.base_expenses b
+             ${opts?.includeInactive === true ? "" : "where b.active"} order by b.period_slot desc, b.sort_order, b.name`
+          ).then((rows) => rows.map(toBaseExpense))
+        ),
+      addBaseExpense: (input) =>
+        write("base_expenses", (tx) =>
+          scalar<string>(
+            tx,
+            `insert into public.base_expenses (name, default_amount_crc, period_slot, note, sort_order)
+             values ($1, $2, $3, $4, coalesce((select max(sort_order) + 1 from public.base_expenses where period_slot = $3), 1))
+             returning id as v`,
+            [input.name.trim(), input.defaultAmountCrc, input.periodSlot, input.note]
+          )),
+      updateBaseExpense: (id, patch: BaseExpensePatch) =>
+        write("base_expenses", (tx) => updateById(tx, "base_expenses", id, toColumns(patch))),
+
+      // ---- history ----
+      getMonthHistory: (monthId) =>
+        asUser((tx) =>
+          json(tx, "select to_jsonb(h) as j from public.month_history($1) h", [monthId])
+            .then((rows) => rows.map(toHistoryEntry))
+        ),
+      getHistorySummary: (monthId) => asUser((tx) => historySummary(tx, monthId)),
+      getBaseHistory: asUser((tx) =>
+        json(
+          tx,
+          "select to_jsonb(h) as j from public.change_history h where h.month_id is null order by h.changed_at desc, h.id desc"
+        ).then((rows) => rows.map(toHistoryEntry))
+      ),
+      undoChange: (changeId) =>
+        write("changes", (tx) => scalar<number | string>(tx, "select public.undo_change($1) as v", [changeId]))
+          .pipe(Effect.map(Number)),
+
+      // ---- comparison ----
+      getMonthComparison: (monthId) =>
+        asUser((tx) =>
+          json(tx, "select to_jsonb(c) as j from public.month_comparison($1) c", [monthId])
+            .then((rows) => rows.map(toComparisonRow))
+        ),
+
+      // ---- live updates ----
+      changes: Stream.fromPubSub(changesHub)
+    }
+    return service
+  })
+
+/**
+ * The Layer. Needs Reactivity (provide the same instance the app's query cache sees).
+ * The database is opened when the Layer is built and closed with its Scope.
+ */
+export const layer = (options: LocalBackendOptions): Layer.Layer<Backend, BackendError, Reactivity.Reactivity> =>
+  Layer.effect(
+    Backend,
+    Effect.gen(function*() {
+      const db = yield* Effect.acquireRelease(
+        Effect.tryPromise({ try: () => openLocalDatabase(options), catch: toBackendError }),
+        (db) => Effect.promise(() => db.close())
+      )
+      return yield* makeLocalBackend(db, options)
+    })
+  )

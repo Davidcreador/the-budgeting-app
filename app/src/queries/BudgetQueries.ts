@@ -1,0 +1,94 @@
+// Read queries over the Backend. Each one refetches by itself when budget data changes
+// (reactivityKeys = BudgetKeys; both backends invalidate them after every write and on
+// remote changes). A page lists the ones it shows in `queries` and provides their layers
+// with Component.provide([...]); the Backend itself is provided once, in main.ts.
+import {
+  BackendError,
+  BaseExpense,
+  BudgetKeys,
+  ComparisonRow,
+  HistoryEntry,
+  MonthListItem,
+  MonthView,
+  User
+} from "#domain/Budget"
+import { Backend } from "#backend/Backend"
+import { Query } from "@effect/ui"
+import { Schema } from "effect"
+
+/** Budget reads refresh on Reactivity invalidation; the age limit only covers missed realtime events. */
+const BUDGET_STALE_TIME = "30 seconds"
+
+export class ListMonths extends Query.Service<ListMonths>()("budget/ListMonths", {
+  success: Schema.Array(MonthListItem),
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.listMonths))
+}
+
+export class GetMonthView extends Query.Service<GetMonthView>()("budget/GetMonthView", {
+  args: { monthId: Schema.String },
+  success: MonthView,
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ monthId }) => backend.getMonthView(monthId))
+  )
+}
+
+export class ListBaseExpenses extends Query.Service<ListBaseExpenses>()("budget/ListBaseExpenses", {
+  success: Schema.Array(BaseExpense),
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.listBaseExpenses()))
+}
+
+export class PreviewSalary extends Query.Service<PreviewSalary>()("budget/PreviewSalary", {
+  args: { salaryUsd: Schema.Number, exchangeRate: Schema.Number },
+  success: Schema.Number,
+  error: BackendError,
+  staleTime: "Infinity"
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ salaryUsd, exchangeRate }) =>
+      backend.previewSalaryCrc(salaryUsd, exchangeRate))
+  )
+}
+
+export class GetMonthHistory extends Query.Service<GetMonthHistory>()("budget/GetMonthHistory", {
+  args: { monthId: Schema.String },
+  success: Schema.Array(HistoryEntry),
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ monthId }) => backend.getMonthHistory(monthId))
+  )
+}
+
+export class GetMonthComparison extends Query.Service<GetMonthComparison>()("budget/GetMonthComparison", {
+  args: { monthId: Schema.String },
+  success: Schema.Array(ComparisonRow),
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ monthId }) => backend.getMonthComparison(monthId))
+  )
+}
+
+export class ListLocalUsers extends Query.Service<ListLocalUsers>()("budget/ListLocalUsers", {
+  success: Schema.Array(User),
+  error: BackendError,
+  staleTime: "Infinity"
+}) {
+  static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.localUsers))
+}
