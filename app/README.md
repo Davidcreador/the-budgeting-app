@@ -261,6 +261,20 @@ on ≤ 0.2 % of the pixels), so a second run leaves `git status` clean.
 and checks overflow and tap targets at 360 / 390 / 430 / 1280 px, plus the focus outline; the sign-in
 and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
 
+### Phase 6 additions (moving around)
+
+- **Bottom bar** (`App.ts` › `TabBar`, `routeTab`, `routeMonthId`): Mes, Historial, Gastos base, Meses on every
+  signed-in screen. `App` keeps `monthId`, the month last looked at, so "Mes" and "Historial" return to it.
+  Test ids `tab-bar`, `tab-month|history|base|months`.
+- **Block totals** (`MonthPage.ts` › `SplitTotals`): Total / Pagado / Falta from `pay_period_summary`
+  (`split-totals`, `split-totals-total|paid|left`).
+- **Leaving a screen** (`pwa/back.ts`): the header's "Volver" / "Cancelar" (`.page-header__actions > a.text-link`,
+  styled as a button above the title) goes back one history entry when the entry before is where the link
+  points; forms leave with the `Leave` command after a save (back, or replace). So the phone's back gesture
+  never returns to a saved form and the router restores the month's scroll position. `Nuevo mes` and
+  `Cerrar mes` replace their entry. A new form page: use `Leave.make({ to: AppRoute.X.href(...) })` and
+  provide `Leave.layer`.
+
 ## Gotchas (Effect UI and friends)
 
 - `staleTime` is required on every `Query.Service`.

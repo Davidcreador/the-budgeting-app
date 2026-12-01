@@ -8,12 +8,13 @@ import { BackendError, ExtraIncome, type MonthView } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { colonesField, costaRicaDate, parseColones, typedColones } from "#domain/Format"
 import { GetMonthView, ListExtraIncome } from "#queries/BudgetQueries"
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
+import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Alert, ClosedNotice, Loading, Page, PageHeader, TextField, TextLink } from "#components/Ui"
 import { AppRoute } from "../../../routes.ts"
+import { Leave } from "../../../pwa/back.ts"
 
 export const ExtraMessage = UiSchema.TaggedEnum({
   LoadedExtraList: { entries: Schema.Array(ExtraIncome) },
@@ -107,7 +108,6 @@ const validate = (form: ExtraForm, submitted: boolean) => {
   }
 }
 
-const AppNavigation = Router.navigable(AppRoute)
 
 const ExtraDef = Html.component({
   name: "ExtraPage",
@@ -206,7 +206,7 @@ const Form = ExtraDef.fragment((h, model: ExtraModel, form: ExtraForm, view: Mon
 
 const emptyForm = (): ExtraForm => ({ name: "", amount: "", date: costaRicaDate(new Date()), note: "" })
 
-const toMonth = (monthId: string) => AppNavigation.Month.push({ params: { monthId } }).pipe(Command.asNoop)
+const toMonth = (monthId: string) => Leave.make({ to: AppRoute.Month.href({ params: { monthId } }) }).pipe(Command.asNoop)
 
 export const ExtraPageNoDeps = ExtraDef.make({
   init: ($) => ({
@@ -300,5 +300,5 @@ export const ExtraPageNoDeps = ExtraDef.make({
 })
 
 export const ExtraPage = ExtraPageNoDeps.pipe(
-  Component.provide([GetMonthView.layer, ListExtraIncome.layer, SaveExtra.layer, DeleteExtra.layer])
+  Component.provide([GetMonthView.layer, ListExtraIncome.layer, SaveExtra.layer, DeleteExtra.layer, Leave.layer])
 )

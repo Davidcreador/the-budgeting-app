@@ -6,12 +6,13 @@ import { BackendError, type MonthView as MonthViewT, MonthView } from "#domain/B
 import { errorText } from "#domain/Errors"
 import { crc, numberField, parseAmount } from "#domain/Format"
 import { GetMonthView, PreviewSalary } from "#queries/BudgetQueries"
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
+import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Alert, ClosedNotice, Loading, Page, PageHeader, TextField, TextLink } from "#components/Ui"
 import { AppRoute } from "../../../routes.ts"
+import { Leave } from "../../../pwa/back.ts"
 
 export const EditMonthMessage = UiSchema.TaggedEnum({
   LoadedMonth: { view: MonthView },
@@ -103,7 +104,6 @@ const formOf = (view: MonthViewT): MonthForm => {
   }
 }
 
-const AppNavigation = Router.navigable(AppRoute)
 
 const EditMonthDef = Html.component({
   name: "EditMonthPage",
@@ -209,7 +209,7 @@ export const EditMonthPageNoDeps = EditMonthDef.make({
     },
     SucceededSaveMonth: ($) =>
       $.evolve({ submitting: false }).run(
-        AppNavigation.Month.push({ params: { monthId: $.props.monthId } }).pipe(Command.asNoop)
+        Leave.make({ to: AppRoute.Month.href({ params: { monthId: $.props.monthId } }) }).pipe(Command.asNoop)
       ),
     FailedSaveMonth: ($, { error }) => $.evolve({ submitting: false, error })
   },
@@ -231,5 +231,5 @@ export const EditMonthPageNoDeps = EditMonthDef.make({
 })
 
 export const EditMonthPage = EditMonthPageNoDeps.pipe(
-  Component.provide([GetMonthView.layer, PreviewSalary.layer, SaveMonth.layer])
+  Component.provide([GetMonthView.layer, PreviewSalary.layer, SaveMonth.layer, Leave.layer])
 )

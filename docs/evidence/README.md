@@ -209,6 +209,20 @@ Deployment and owner setup (documents and config, not executed here): `docs/SETU
 `app/public/_headers`, `app/.nvmrc`. The build copies `_headers` into `dist/`
 (checked by `npm run build`); nothing was deployed.
 
+## Phase 6: moving around (navigation, block totals)
+
+From the first feedback of real use ("going back and forth feels hidden"; totals wanted on each pay block).
+Tests: `app/e2e/phase-6.spec.ts` (production build, LocalBackend). Reproduce: `npm run test:e2e`.
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| Bottom bar on every screen: Mes, Historial, Gastos base, Meses; the current place marked (`aria-current`); Mes and Historial open the month last looked at; "Volver" / "Cancelar" is a button above the title | bottom bar: the four places on every screen, the current one marked, Mes and Historial keep the month | `phase-6/01-month-with-tab-bar.png`, `phase-6/02-edit-with-back-button.png` |
+| Total / Pagado / Falta under each pay block, equal to `pay_period_summary` (`total_planned`, `total_paid`, `left_to_pay`) before and after marking an expense paid | totals under each pay block come from pay_period_summary and follow a paid toggle | `phase-6/03-block-totals.png` |
+| The phone's back gesture (browser history): "Cancelar" and a successful save go back one entry instead of adding one, the month reappears at the same scroll position, history never keeps a saved form; back / forward walk the tabs in the order opened; a screen opened by its address still leads to the month | back gesture: Cancelar and Guardar return to the month at the same place, and history holds no saved form | (behaviour, no picture) |
+
+Not proven here: the edge-swipe gesture itself on an iPhone or Android phone (the test drives browser
+history back / forward, which is what the gesture triggers).
+
 ## Live Supabase project
 
 Run on 1 Dec 2026 against the real project (`vtvidtokmmpvktvzcnvx`, Postgres 17.12, `us-east-1`).

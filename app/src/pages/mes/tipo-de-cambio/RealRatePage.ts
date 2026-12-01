@@ -7,12 +7,13 @@ import { BackendError, type MonthSummary, MonthView } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { costaRicaDate, crc, numberField, parseAmount, rate, usd } from "#domain/Format"
 import { GetMonthView, PreviewSalary } from "#queries/BudgetQueries"
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
+import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Alert, ClosedNotice, Loading, Page, PageHeader, TextField, TextLink } from "#components/Ui"
 import { AppRoute } from "../../../routes.ts"
+import { Leave } from "../../../pwa/back.ts"
 
 export const RealRateMessage = UiSchema.TaggedEnum({
   LoadedMonth: { view: MonthView },
@@ -58,7 +59,6 @@ const parsedRate = (form: RealRateForm) => {
   return n !== undefined && n > 0 ? n : undefined
 }
 
-const AppNavigation = Router.navigable(AppRoute)
 
 const RealRateDef = Html.component({
   name: "RealRatePage",
@@ -141,7 +141,7 @@ const Form = RealRateDef.fragment((h, model: RealRateModel, form: RealRateForm, 
     )
 })
 
-const backToMonth = (monthId: string) => AppNavigation.Month.push({ params: { monthId } }).pipe(Command.asNoop)
+const backToMonth = (monthId: string) => Leave.make({ to: AppRoute.Month.href({ params: { monthId } }) }).pipe(Command.asNoop)
 
 export const RealRatePageNoDeps = RealRateDef.make({
   init: () => ({ form: null, touched: false, submitted: false, submitting: false, error: null }),
@@ -193,5 +193,5 @@ export const RealRatePageNoDeps = RealRateDef.make({
 })
 
 export const RealRatePage = RealRatePageNoDeps.pipe(
-  Component.provide([GetMonthView.layer, PreviewSalary.layer, SaveRealRate.layer])
+  Component.provide([GetMonthView.layer, PreviewSalary.layer, SaveRealRate.layer, Leave.layer])
 )

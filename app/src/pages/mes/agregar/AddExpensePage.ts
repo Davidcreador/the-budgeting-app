@@ -6,7 +6,7 @@ import { BackendError, FundedBy, type MonthView } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { dayMonth, parseColones, typedColones } from "#domain/Format"
 import { GetMonthView } from "#queries/BudgetQueries"
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
+import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -22,6 +22,7 @@ import {
   TextLink
 } from "#components/Ui"
 import { AppRoute } from "../../../routes.ts"
+import { Leave } from "../../../pwa/back.ts"
 
 const SlotKey = Schema.Literals(["30", "15"])
 type SlotKey = typeof SlotKey.Type
@@ -74,7 +75,6 @@ const AddExpenseModel = Schema.Struct({
 })
 type AddExpenseModel = typeof AddExpenseModel.Type
 
-const AppNavigation = Router.navigable(AppRoute)
 
 const nameError = (m: AddExpenseModel) => m.submitted && m.name.trim() === "" && "Escriba el concepto."
 const amountError = (m: AddExpenseModel) => {
@@ -205,7 +205,7 @@ export const AddExpensePageNoDeps = AddExpenseDef.make({
     },
     SucceededAddExpense: ($) =>
       $.evolve({ submitting: false }).run(
-        AppNavigation.Month.push({ params: { monthId: $.props.monthId } }).pipe(Command.asNoop)
+        Leave.make({ to: AppRoute.Month.href({ params: { monthId: $.props.monthId } }) }).pipe(Command.asNoop)
       ),
     FailedAddExpense: ($, { error }) => $.evolve({ submitting: false, error })
   },
@@ -226,4 +226,4 @@ export const AddExpensePageNoDeps = AddExpenseDef.make({
     )
 })
 
-export const AddExpensePage = AddExpensePageNoDeps.pipe(Component.provide([GetMonthView.layer, AddExpense.layer]))
+export const AddExpensePage = AddExpensePageNoDeps.pipe(Component.provide([GetMonthView.layer, AddExpense.layer, Leave.layer]))

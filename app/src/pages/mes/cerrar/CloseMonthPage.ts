@@ -127,7 +127,7 @@ export const CloseMonthPageNoDeps = CloseDef.make({
     // the short closing effect (efecto=cierre), which can never delay or undo it.
     SucceededCloseMonth: ($, { closed }) =>
       $.evolve({ busy: false }).run(
-        AppNavigation.Month.push({
+        AppNavigation.Month.replace({
           params: { monthId: $.props.monthId },
           search: closed ? { efecto: "cierre" } : {}
         }).pipe(Command.asNoop)

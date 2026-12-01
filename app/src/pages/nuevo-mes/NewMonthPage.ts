@@ -250,7 +250,7 @@ export const NewMonthPageNoDeps = NewMonthDef.make({
       )
     },
     SucceededCreateMonth: ($, { monthId }) =>
-      $.evolve({ submitting: false }).run(AppNavigation.Month.push({ params: { monthId } }).pipe(Command.asNoop)),
+      $.evolve({ submitting: false }).run(AppNavigation.Month.replace({ params: { monthId } }).pipe(Command.asNoop)),
     FailedCreateMonth: ($, { error }) => $.evolve({ submitting: false, error })
   },
   head: () => [Head.title("Nuevo mes")],

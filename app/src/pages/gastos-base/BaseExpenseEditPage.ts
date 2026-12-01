@@ -10,12 +10,13 @@ import { BackendError, BaseExpense, type BaseImpact, BaseUpdateCount, Slot } fro
 import { errorText } from "#domain/Errors"
 import { colonesField, crc, parseColones, typedColones } from "#domain/Format"
 import { GetBaseExpenseImpact, ListAllBaseExpenses } from "#queries/BudgetQueries"
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
+import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Alert, ChoiceGroup, Loading, Page, PageHeader, Saved, TextField, TextLink } from "#components/Ui"
 import { AppRoute } from "../../routes.ts"
+import { Leave } from "../../pwa/back.ts"
 
 export const BaseEditMessage = UiSchema.TaggedEnum({
   LoadedBases: { bases: Schema.Array(BaseExpense) },
@@ -113,7 +114,6 @@ const formOf = (b: BaseExpense): BaseForm => ({
   note: b.note ?? ""
 })
 
-const AppNavigation = Router.navigable(AppRoute)
 
 const searchOf = (monthId: string | null) => (monthId !== null ? { mes: monthId } : {})
 
@@ -252,7 +252,7 @@ export const BaseExpenseEditPageNoDeps = BaseEditDef.make({
     SucceededSaveBase: ($, { result }) => $.evolve({ submitting: false, touched: false, result }),
     SucceededAddBase: ($) =>
       $.evolve({ submitting: false }).run(
-        AppNavigation.BaseExpenses.push({ search: searchOf($.props.fromMonthId) }).pipe(Command.asNoop)
+        Leave.make({ to: AppRoute.BaseExpenses.href({ search: searchOf($.props.fromMonthId) }) }).pipe(Command.asNoop)
       ),
     FailedSaveBase: ($, { error }) => $.evolve({ submitting: false, error }),
     ClickedSetActive: ($, { active }) =>
@@ -339,5 +339,5 @@ export const BaseExpenseEditPageNoDeps = BaseEditDef.make({
 })
 
 export const BaseExpenseEditPage = BaseExpenseEditPageNoDeps.pipe(
-  Component.provide([ListAllBaseExpenses.layer, GetBaseExpenseImpact.layer, SaveBaseExpense.layer, AddBaseExpense.layer, SetBaseActive.layer])
+  Component.provide([ListAllBaseExpenses.layer, GetBaseExpenseImpact.layer, SaveBaseExpense.layer, AddBaseExpense.layer, SetBaseActive.layer, Leave.layer])
 )

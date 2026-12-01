@@ -15,7 +15,7 @@ import { errorText, undoErrorText } from "#domain/Errors"
 import { colonesField, dayMonth, parseColones, typedColones } from "#domain/Format"
 import { changeByline, describeChange, historyKind, undoLabel } from "#domain/HistoryText"
 import { GetExpense, GetMonthHistory, GetMonthView } from "#queries/BudgetQueries"
-import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
+import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -33,6 +33,7 @@ import {
 } from "#components/Ui"
 import { ChangeList } from "#components/ChangeList"
 import { AppRoute } from "../../../routes.ts"
+import { Leave } from "../../../pwa/back.ts"
 
 const SlotKey = Schema.Literals(["30", "15"])
 type SlotKey = typeof SlotKey.Type
@@ -177,7 +178,6 @@ const formOf = (e: Expense): ExpenseForm => ({
   note: e.note ?? ""
 })
 
-const AppNavigation = Router.navigable(AppRoute)
 
 interface Errors {
   readonly name: string | false
@@ -454,7 +454,7 @@ export const EditExpensePageNoDeps = EditExpenseDef.make({
     },
     SucceededSaveExpense: ($) =>
       $.evolve({ submitting: false }).run(
-        AppNavigation.Month.push({ params: { monthId: $.props.monthId } }).pipe(Command.asNoop)
+        Leave.make({ to: AppRoute.Month.href({ params: { monthId: $.props.monthId } }) }).pipe(Command.asNoop)
       ),
     FailedSaveExpense: ($, { error }) => $.evolve({ submitting: false, error }),
     ClickedDelete: ($) => $.evolve({ confirmingDelete: true, deleteError: null }),
@@ -465,7 +465,7 @@ export const EditExpensePageNoDeps = EditExpenseDef.make({
         : $.evolve({ deleting: true, deleteError: null }).run(DeleteExpense.make({ expenseId: $.props.expenseId })),
     SucceededDeleteExpense: ($) =>
       $.evolve({ deleting: false }).run(
-        AppNavigation.Month.push({ params: { monthId: $.props.monthId } }).pipe(Command.asNoop)
+        Leave.make({ to: AppRoute.Month.href({ params: { monthId: $.props.monthId } }) }).pipe(Command.asNoop)
       ),
     FailedDeleteExpense: ($, { error }) => $.evolve({ deleting: false, deleteError: error }),
     ClickedUndo: ($, { changeId, label }) =>
@@ -515,6 +515,7 @@ export const EditExpensePageNoDeps = EditExpenseDef.make({
 
 export const EditExpensePage = EditExpensePageNoDeps.pipe(
   Component.provide([
+    Leave.layer,
     GetMonthView.layer,
     GetExpense.layer,
     GetMonthHistory.layer,
