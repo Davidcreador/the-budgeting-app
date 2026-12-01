@@ -354,6 +354,27 @@ const ExpenseRow = MonthDef.fragment((h, monthId: string, e: Expense, closed: bo
     )
 })
 
+/**
+ * The block's totals, all three from pay_period_summary: what the block adds up to (planned),
+ * what is already paid (the real amount where one was noted) and what is still to pay.
+ */
+const SplitTotals = MonthDef.fragment((h, period: PayPeriod) =>
+  h.dl.class("split-totals").attr("aria-label", `Totales del ${dayMonth(period.payDate)}`)
+    .attr("data-testid", "split-totals").children(
+      h.div.class("split-totals__cell").children(
+        h.dt.children("Total"),
+        h.dd.attr("data-testid", "split-totals-total").children(crc(period.totalPlanned))
+      ),
+      h.div.class("split-totals__cell").children(
+        h.dt.children("Pagado"),
+        h.dd.attr("data-testid", "split-totals-paid").children(crc(period.totalPaid))
+      ),
+      h.div.class("split-totals__cell", period.leftToPay > 0 && "is-pending").children(
+        h.dt.children("Falta"),
+        h.dd.attr("data-testid", "split-totals-left").children(crc(period.leftToPay))
+      )
+    ))
+
 const Split = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary, period: PayPeriod, all: ReadonlyArray<Expense>) => {
   const titleId = `split-${period.slot}`
   const closed = s.closedAt !== null || model.offline
@@ -381,7 +402,8 @@ const Split = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary, peri
         !closed && h.a.class("add-link")
           .attr("href", AppRoute.AddExpense.href({ params: { monthId: s.monthId }, search: { slot: period.slot === 30 ? "30" : "15" } }))
           .children(PlusIcon(h), "Agregar gasto")
-      )
+      ),
+      SplitTotals(h, period)
     )
 })
 
