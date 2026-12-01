@@ -1,0 +1,183 @@
+// Root component: holds the route and the signed-in user, guards every screen behind
+// sign-in, draws the account bar (local user switcher / sign out) and picks the page.
+//
+// To add a screen: add its route in routes.ts, write the page under pages/<url folders>/,
+// and replace its PlaceholderPage branch in `view` below (see app/README.md).
+import { Backend, type BackendMode } from "#backend/Backend"
+import { BackendError, User } from "#domain/Budget"
+import { errorText } from "#domain/Errors"
+import { ListLocalUsers } from "#queries/BudgetQueries"
+import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui"
+import { Html, HtmlHead } from "@effect/ui/html"
+import { Effect, Option, Schema, Stream } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import { HomePage } from "./pages/HomePage.ts"
+import { SignInPage } from "./pages/entrar/SignInPage.ts"
+import { MonthPage } from "./pages/mes/MonthPage.ts"
+import { NewMonthPage } from "./pages/nuevo-mes/NewMonthPage.ts"
+import { PlaceholderPage } from "./pages/PlaceholderPage.ts"
+import { AppRoute } from "./routes.ts"
+
+const AppNavigation = Router.navigable(AppRoute)
+
+const AppProps = Schema.Struct({
+  route: AppRoute,
+  mode: Schema.Literals(["local", "supabase"]),
+  user: Schema.NullOr(User),
+  /** Why the current session was refused, if it was (e.g. no household profile). */
+  authNotice: Schema.NullOr(Schema.String)
+})
+
+/** Root props, read when the app mounts: route, backend mode and current user. */
+export const appProps = Effect.gen(function*() {
+  const route = yield* Router.currentRoute(AppRoute)
+  const backend = yield* Backend
+  const current = yield* Effect.result(backend.currentUser)
+  const mode: BackendMode = backend.mode
+  return {
+    route,
+    mode,
+    user: current._tag === "Success" ? Option.getOrNull(current.success) : null,
+    authNotice: current._tag === "Failure" ? errorText(current.failure) : null
+  }
+})
+
+export const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute },
+  ChangedUser: { user: Schema.NullOr(User) },
+  ClickedSwitchUser: { userId: Schema.String },
+  ClickedSignOut: {},
+  CompletedAccountAction: {},
+  FailedAccountAction: { error: BackendError }
+})
+
+export class SwitchUser extends Command.Service<SwitchUser>()("auth/SwitchUser", {
+  args: { userId: Schema.String },
+  success: AppMessage
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ userId }) =>
+      backend.signInAs(userId).pipe(
+        Effect.match({
+          onSuccess: () => AppMessage.CompletedAccountAction(),
+          onFailure: (error) => AppMessage.FailedAccountAction({ error })
+        })
+      )
+    )
+  )
+}
+
+export class SignOut extends Command.Service<SignOut>()("auth/SignOut", { success: AppMessage }) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => () =>
+      backend.signOut.pipe(
+        Effect.match({
+          onSuccess: () => AppMessage.CompletedAccountAction(),
+          onFailure: (error) => AppMessage.FailedAccountAction({ error })
+        })
+      )
+    )
+  )
+}
+
+const AppDef = Html.component({
+  name: "App",
+  props: AppProps,
+  model: Schema.Struct({
+    route: AppRoute,
+    user: Schema.NullOr(User),
+    error: Schema.NullOr(BackendError)
+  }),
+  message: AppMessage,
+  queries: {
+    users: { query: ListLocalUsers, args: ({ props }) => (props.mode === "local" ? {} : undefined) }
+  }
+})
+
+const AccountBar = AppDef.fragment((h, user: User) => {
+  const others = AsyncResult.isSuccess(h.queries.users)
+    ? h.queries.users.value.filter((u) => u.id !== user.id)
+    : []
+  return h.nav.class("account-bar").attr("aria-label", "Cuenta").attr("data-testid", "account-bar").children(
+    h.span.children(
+      h.props.mode === "local" ? "Modo local · " : "",
+      "Sesión: ",
+      h.strong.attr("data-testid", "current-user").children(user.name)
+    ),
+    h.div.class("account-bar__users").children(
+      ...others.map((u) =>
+        h.button.key(u.id).class("btn btn--chip").attr("type", "button")
+          .on("click", AppMessage.ClickedSwitchUser({ userId: u.id })).children(`Cambiar a ${u.name}`)
+      ),
+      h.button.class("text-link").attr("type", "button").on("click", AppMessage.ClickedSignOut()).children("Salir")
+    )
+  )
+})
+
+const monthHref = (monthId: string) => AppRoute.Month.href({ params: { monthId } })
+
+const Screen = AppDef.fragment((h, route: AppRoute) =>
+  AppRoute.match(route, {
+    Home: () => HomePage(h, { key: "home" }),
+    SignIn: () => HomePage(h, { key: "home" }),
+    NewMonth: () => NewMonthPage(h, { key: "new-month" }),
+    Month: ({ params }) => MonthPage(h, { key: `month-${params.monthId}`, props: { monthId: params.monthId } }),
+    MonthHistory: ({ params }) =>
+      PlaceholderPage(h, {
+        title: "Historial del mes",
+        backHref: monthHref(params.monthId),
+        description: "Aquí se verá cada cambio del mes, con quién y cuándo, y los botones Deshacer y Restaurar."
+      }),
+    AddExpense: ({ params }) =>
+      PlaceholderPage(h, { title: "Agregar gasto", backHref: monthHref(params.monthId) }),
+    EditExpense: ({ params }) =>
+      PlaceholderPage(h, { title: "Editar gasto", backHref: monthHref(params.monthId) }),
+    AddExtra: ({ params }) => PlaceholderPage(h, { title: "Agregar extra", backHref: monthHref(params.monthId) }),
+    CloseMonth: ({ params }) =>
+      PlaceholderPage(h, { title: "Cerrar mes", backHref: monthHref(params.monthId) }),
+    Compare: ({ params }) =>
+      PlaceholderPage(h, { title: "Contra el mes anterior", backHref: monthHref(params.monthId) }),
+    NotFound: () => PlaceholderPage(h, { title: "Página no encontrada", backHref: AppRoute.Home.href(), description: "Esta dirección no existe." })
+  })
+)
+
+export const AppNoDeps = AppDef.make({
+  init: ($) => ({ route: $.props.route, user: $.props.user, error: null }),
+  update: {
+    ChangedRoute: ($, { route }) => $.evolve({ route }),
+    ChangedUser: ($, { user }) => {
+      const next = $.evolve({ user, error: null })
+      // Signed in on the sign-in URL: go home.
+      return user !== null && $.model.route._tag === "SignIn"
+        ? next.run(AppNavigation.Home.replace().pipe(Command.asNoop))
+        : next
+    },
+    ClickedSwitchUser: ($, { userId }) => $.run(SwitchUser.make({ userId })),
+    ClickedSignOut: ($) => $.run(SignOut.make()),
+    CompletedAccountAction: ($) => $.model,
+    FailedAccountAction: ($, { error }) => $.evolve({ error })
+  },
+  subscriptions: ({ model }) => [
+    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+    Subscription.make(
+      "auth",
+      Stream.unwrap(Backend.useSync((backend) => backend.authChanges)).pipe(
+        Stream.map((user) => AppMessage.ChangedUser({ user: Option.getOrNull(user) }))
+      )
+    )
+  ],
+  head: () => [Head.titleTemplate((title) => (title === "Presupuesto" ? title : `${title} · Presupuesto`)), HtmlHead.lang("es-CR")],
+  view: (h, model) =>
+    h.div.class("app").children(
+      model.user === null
+        ? SignInPage(h, { key: "sign-in", props: { mode: h.props.mode, notice: h.props.authNotice } })
+        : [
+          AccountBar(h, model.user),
+          model.error !== null && h.p.class("alert account-alert").attr("role", "alert").children(errorText(model.error)),
+          // Keyed by user: switching user remounts the screen and its queries.
+          h.div.key(`screen-${model.user.id}`).children(Screen(h, model.route))
+        ]
+    )
+})
+
+export const App = AppNoDeps.pipe(Component.provide([ListLocalUsers.layer, SwitchUser.layer, SignOut.layer]))
