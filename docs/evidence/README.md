@@ -55,7 +55,7 @@ Reproduce: `npm run setup` once, then the command in the row (from the repo root
 | Excluding a base expense | Nuevo mes: excluding a base expense leaves it out of the month | – |
 | Form validation | Nuevo mes validates salary and rate before creating | `phase-1/05-new-month-validation.png` |
 | Switch to Pau; authorship in history; sign out | switching to Pau keeps the data and records who did what | `phase-1/06-switched-to-pau.png` |
-| Placeholder screens for unbuilt buttons; not found | buttons for screens not built yet lead to labelled placeholders | `phase-1/07-placeholder-historial.png` |
+| Not-found page (the phase-1 placeholders were replaced by real screens in phase 3) | an unknown address shows a labelled not-found page | – |
 | PWA manifest, icons, service worker; offline shell | PWA: manifest, icons and service worker are served; the shell opens offline | `phase-1/08-offline-shell.png` |
 | Instalar card fallback instructions | Instalar card: shows the browser prompt path or short instructions | – |
 | Desktop width | desktop width keeps one readable column | `phase-1/09-desktop-month.png` (1280×900) |
