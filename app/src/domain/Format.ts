@@ -90,3 +90,26 @@ export const parseAmount = (input: string): number | undefined => {
   const n = Number(normalized)
   return Number.isFinite(n) ? n : undefined
 }
+
+/**
+ * What a colones field shows while the person types: digits only, dot thousands.
+ * "12000" -> "12.000", "1.2345" -> "12.345", "₡ 5" -> "5", "" -> "".
+ */
+export const typedColones = (input: string): string => {
+  const digits = input.replace(/\D/g, "").replace(/^0+(?=\d)/, "")
+  return groupThousands(digits)
+}
+
+/** Whole colones from a field filled with typedColones, or undefined when empty / not a number. */
+export const parseColones = (input: string): number | undefined => {
+  const digits = input.replace(/\D/g, "")
+  if (digits === "") return undefined
+  const n = Number(digits)
+  return Number.isSafeInteger(n) ? n : undefined
+}
+
+/** A colones amount as the field shows it: 12000 -> "12.000". */
+export const colonesField = (amount: number): string => groupThousands(String(Math.round(amount)))
+
+/** A plain number for an editable field, with a decimal comma: 436 -> "436", 440.5 -> "440,5". */
+export const numberField = (value: number): string => String(value).replace(".", ",")

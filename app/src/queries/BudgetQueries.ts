@@ -7,6 +7,8 @@ import {
   BaseExpense,
   BudgetKeys,
   ComparisonRow,
+  Expense,
+  ExtraIncome,
   HistoryEntry,
   MonthListItem,
   MonthView,
@@ -37,6 +39,32 @@ export class GetMonthView extends Query.Service<GetMonthView>()("budget/GetMonth
 }) {
   static readonly layer = this.toLayer(
     Backend.useSync((backend) => ({ monthId }) => backend.getMonthView(monthId))
+  )
+}
+
+/** One expense (month_expenses row), deleted ones included (the screen says so). */
+export class GetExpense extends Query.Service<GetExpense>()("budget/GetExpense", {
+  args: { expenseId: Schema.String },
+  success: Expense,
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ expenseId }) => backend.getExpense(expenseId))
+  )
+}
+
+/** The month's extra income entries (not deleted). */
+export class ListExtraIncome extends Query.Service<ListExtraIncome>()("budget/ListExtraIncome", {
+  args: { monthId: Schema.String },
+  success: Schema.Array(ExtraIncome),
+  error: BackendError,
+  staleTime: BUDGET_STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ monthId }) => backend.listExtraIncome(monthId))
   )
 }
 

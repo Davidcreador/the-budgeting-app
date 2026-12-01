@@ -65,3 +65,103 @@ export const CheckIcon = <M>(h: Html.H<M>) =>
   h.svg.attr("aria-hidden", "true").attr("width", "14").attr("height", "14").attr("viewBox", "0 0 24 24")
     .attr("fill", "none").attr("stroke", "#FFFFFF").attr("stroke-width", "3.2")
     .attr("stroke-linecap", "round").attr("stroke-linejoin", "round").children(h.path.attr("d", "M5 12.5l4.5 4.5L19 7.5"))
+
+// ---- form pieces (phase 2) ----
+// Generic over the caller's message type: the caller passes the messages (or functions that
+// build them), so these stay plain view functions.
+
+/** A field's error text, linked from the input with aria-describedby. Renders nothing when `text` is false. */
+export const FieldError = <M>(h: Html.H<M>, id: string, text: string | false) =>
+  text !== false && h.span.class("field__error").attr("id", id).children(text)
+
+/** Label + text input + error. `big` is the large colones style of the designs. */
+export const TextField = <M>(h: Html.H<M>, options: {
+  readonly id: string
+  readonly label: string
+  readonly value: string
+  readonly onInput: (value: string) => M
+  readonly error?: string | false | undefined
+  readonly placeholder?: string | undefined
+  readonly inputMode?: "text" | "numeric" | "decimal" | undefined
+  readonly type?: "text" | "date" | undefined
+  readonly big?: boolean | undefined
+  readonly hint?: string | undefined
+  readonly disabled?: boolean | undefined
+}) => {
+  const error = options.error ?? false
+  const hintId = `${options.id}-hint`
+  const errorId = `${options.id}-error`
+  const describedBy = [error !== false ? errorId : undefined, options.hint !== undefined ? hintId : undefined]
+    .filter((x) => x !== undefined).join(" ")
+  return h.div.class("field").children(
+    h.label.class("field__label").attr("for", options.id).children(options.label),
+    h.input.class("input", options.big === true && "input--big").id(options.id).attr("name", options.id)
+      .attr("type", options.type ?? "text")
+      .attr("inputmode", options.inputMode === "text" ? undefined : options.inputMode)
+      .attr("autocomplete", "off")
+      .attr("placeholder", options.placeholder)
+      .attr("aria-invalid", error !== false ? "true" : undefined)
+      .attr("aria-describedby", describedBy === "" ? undefined : describedBy)
+      .disabled(options.disabled === true)
+      .value(options.value)
+      .on("input", ({ value }) => options.onInput(value)),
+    options.hint !== undefined && h.span.class("small muted").attr("id", hintId).children(options.hint),
+    FieldError(h, errorId, error)
+  )
+}
+
+/** Two or more big toggle buttons, one pressed ("¿Cuándo se paga?", "Se paga con"). */
+export const ChoiceGroup = <M>(h: Html.H<M>, options: {
+  readonly label: string
+  readonly testId?: string | undefined
+  readonly choices: ReadonlyArray<{ readonly key: string; readonly label: string; readonly pressed: boolean; readonly onClick: M }>
+  readonly disabled?: boolean | undefined
+}) =>
+  h.div.class("field").attr("role", "group").attr("aria-label", options.label).attr("data-testid", options.testId).children(
+    h.span.class("field__label").attr("aria-hidden", "true").children(options.label),
+    h.div.class("choices").children(
+      ...options.choices.map((c) =>
+        h.button.key(c.key).class("choice").attr("type", "button")
+          .attr("aria-pressed", c.pressed ? "true" : "false")
+          .disabled(options.disabled === true)
+          .on("click", c.onClick).children(c.label)
+      )
+    )
+  )
+
+/** A labelled on/off switch row ("Repetir cada mes", "Pagado"). */
+export const SwitchRow = <M>(h: Html.H<M>, options: {
+  readonly label: string
+  readonly description: string
+  readonly checked: boolean
+  readonly onClick: M
+  readonly disabled?: boolean | undefined
+}) =>
+  h.div.class("switch-row").children(
+    h.div.class("card__grow").children(
+      h.span.class("card__title").children(options.label),
+      h.span.class("small muted").children(options.description)
+    ),
+    h.button.class("switch").attr("type", "button").attr("role", "switch")
+      .attr("aria-checked", options.checked ? "true" : "false")
+      .attr("aria-label", options.label)
+      .disabled(options.disabled === true)
+      .on("click", options.onClick).children(h.span.class("switch__knob"))
+  )
+
+/** The short notice every editing screen shows on a closed month. */
+export const ClosedNotice = <M>(h: Html.H<M>, text = "Mes cerrado: no se puede cambiar. Se puede reabrir desde el mes.") =>
+  h.p.class("notice").attr("role", "status").attr("data-testid", "closed-notice").children(text)
+
+/** A "Guardado" style confirmation next to a button. */
+export const Saved = <M>(h: Html.H<M>, text = "Guardado") =>
+  h.span.class("saved").attr("role", "status").attr("data-testid", "saved").children(text)
+
+/** Small note icon for rows that have a note (decorative; pair it with visually hidden text). */
+export const NoteIcon = <M>(h: Html.H<M>) =>
+  h.svg.attr("aria-hidden", "true").attr("width", "14").attr("height", "14").attr("viewBox", "0 0 24 24")
+    .attr("fill", "none").attr("stroke", "currentColor").attr("stroke-width", "2.2")
+    .attr("stroke-linecap", "round").attr("stroke-linejoin", "round").children(
+      h.path.attr("d", "M5 4h14v12l-4 4H5z"),
+      h.path.attr("d", "M9 9h6M9 13h4")
+    )
