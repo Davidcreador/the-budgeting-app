@@ -33,6 +33,55 @@ import { AppRoute } from "./routes.ts"
 
 const AppNavigation = Router.navigable(AppRoute)
 
+/** The month a route belongs to (its own, or the one "Gastos base" was opened from), if any. */
+export const routeMonthId = (route: AppRoute): string | null =>
+  AppRoute.match(route, {
+    Home: () => null,
+    SignIn: () => null,
+    NewMonth: () => null,
+    Months: () => null,
+    NotFound: () => null,
+    BaseExpenses: ({ search }) => fromMonth(search.mes),
+    NewBaseExpense: ({ search }) => fromMonth(search.mes),
+    EditBaseExpense: ({ search }) => fromMonth(search.mes),
+    MonthHistory: ({ params }) => params.monthId,
+    AddExpense: ({ params }) => params.monthId,
+    EditExpense: ({ params }) => params.monthId,
+    EditExtra: ({ params }) => params.monthId,
+    AddExtra: ({ params }) => params.monthId,
+    RealRate: ({ params }) => params.monthId,
+    EditMonth: ({ params }) => params.monthId,
+    CloseMonth: ({ params }) => params.monthId,
+    Compare: ({ params }) => params.monthId,
+    Month: ({ params }) => params.monthId
+  })
+const fromMonth = (mes: string | undefined): string | null => (mes === undefined || mes === "" || mes === "nuevo" ? null : mes)
+
+export type AppTab = "month" | "history" | "base" | "months"
+
+/** Which tab of the bottom bar a route sits under. */
+export const routeTab = (route: AppRoute): AppTab | null =>
+  AppRoute.match(route, {
+    Home: () => "month" as const,
+    SignIn: () => "month" as const,
+    NewMonth: () => "month" as const,
+    Month: () => "month" as const,
+    AddExpense: () => "month" as const,
+    EditExpense: () => "month" as const,
+    EditExtra: () => "month" as const,
+    AddExtra: () => "month" as const,
+    RealRate: () => "month" as const,
+    EditMonth: () => "month" as const,
+    CloseMonth: () => "month" as const,
+    Compare: () => "month" as const,
+    MonthHistory: () => "history" as const,
+    BaseExpenses: () => "base" as const,
+    NewBaseExpense: () => "base" as const,
+    EditBaseExpense: () => "base" as const,
+    Months: () => "months" as const,
+    NotFound: () => null
+  })
+
 const AppProps = Schema.Struct({
   route: AppRoute,
   mode: Schema.Literals(["local", "supabase"]),
@@ -125,6 +174,8 @@ const AppDef = Html.component({
   props: AppProps,
   model: Schema.Struct({
     route: AppRoute,
+    /** The month last looked at: where the "Mes" and "Historial" tabs go. Null = the latest month. */
+    monthId: Schema.NullOr(Schema.String),
     user: Schema.NullOr(User),
     error: Schema.NullOr(BackendError),
     /** The last change the other person made while this screen was open ("Actualizado"). */
@@ -185,6 +236,46 @@ const OfflineBanner = AppDef.fragment((h, cachedAt: string | null) =>
     h.span.children("Solo lectura: para guardar cambios hace falta conexión. No se guarda nada mientras tanto.")
   ))
 
+const TabIcon = AppDef.fragment((h, tab: AppTab) => {
+  const svg = h.svg.attr("aria-hidden", "true").attr("width", "24").attr("height", "24").attr("viewBox", "0 0 24 24")
+    .attr("fill", "none").attr("stroke", "currentColor").attr("stroke-width", "2").attr("stroke-linecap", "round")
+    .attr("stroke-linejoin", "round")
+  return tab === "month"
+    ? svg.children(h.path.attr("d", "M3 10.5 12 3l9 7.5"), h.path.attr("d", "M5 9.5V20h14V9.5"))
+    : tab === "history"
+    ? svg.children(h.path.attr("d", "M3 12a9 9 0 1 0 3-6.7"), h.path.attr("d", "M3 4v4h4"), h.path.attr("d", "M12 7v5l3 2"))
+    : tab === "base"
+    ? svg.children(h.path.attr("d", "M8 6h13"), h.path.attr("d", "M8 12h13"), h.path.attr("d", "M8 18h13"), h.path.attr("d", "M3.5 6h.01"), h.path.attr("d", "M3.5 12h.01"), h.path.attr("d", "M3.5 18h.01"))
+    : svg.children(h.path.attr("d", "M4 5h16v15H4z"), h.path.attr("d", "M4 10h16"), h.path.attr("d", "M8 3v4"), h.path.attr("d", "M16 3v4"))
+})
+
+/**
+ * The bottom bar: the four places of the app, always one tap away. "Mes" and "Historial" open
+ * the month last looked at (the latest one when none was opened yet).
+ */
+const TabBar = AppDef.fragment((h, route: AppRoute, monthId: string | null) => {
+  const current = routeTab(route)
+  const tabs: ReadonlyArray<{ readonly tab: AppTab; readonly label: string; readonly href: string }> = [
+    { tab: "month", label: "Mes", href: monthId !== null ? AppRoute.Month.href({ params: { monthId } }) : AppRoute.Home.href() },
+    {
+      tab: "history",
+      label: "Historial",
+      href: monthId !== null ? AppRoute.MonthHistory.href({ params: { monthId } }) : AppRoute.Home.href()
+    },
+    { tab: "base", label: "Gastos base", href: AppRoute.BaseExpenses.href({ search: monthId !== null ? { mes: monthId } : {} }) },
+    { tab: "months", label: "Meses", href: AppRoute.Months.href() }
+  ]
+  return h.nav.class("tab-bar").attr("aria-label", "Secciones").attr("data-testid", "tab-bar").children(
+    h.div.class("tab-bar__inner").children(
+      ...tabs.map((t) =>
+        h.a.key(t.tab).class("tab-bar__tab", current === t.tab && "is-current").attr("href", t.href)
+          .attr("aria-current", current === t.tab ? "page" : undefined).attr("data-testid", `tab-${t.tab}`)
+          .children(TabIcon(h, t.tab), h.span.children(t.label))
+      )
+    )
+  )
+})
+
 const Screen = AppDef.fragment((h, route: AppRoute) =>
   AppRoute.match(route, {
     Home: () => HomePage(h, { key: "home" }),
@@ -234,13 +325,15 @@ const Screen = AppDef.fragment((h, route: AppRoute) =>
 export const AppNoDeps = AppDef.make({
   init: ($) => ({
     route: $.props.route,
+    monthId: routeMonthId($.props.route),
     user: $.props.user,
     error: null,
     update: null,
     connection: { online: true, cachedAt: null }
   }),
   update: {
-    ChangedRoute: ($, { route }) => $.evolve({ route }),
+    // "Meses" and the screens outside a month keep the month last looked at.
+    ChangedRoute: ($, { route }) => $.evolve({ route, monthId: routeMonthId(route) ?? $.model.monthId }),
     ChangedUser: ($, { user }) => {
       const next = $.evolve({ user, error: null })
       // Signed in on the sign-in URL: go home.
@@ -298,7 +391,8 @@ export const AppNoDeps = AppDef.make({
           model.update !== null && UpdateNotice(h, model.update),
           model.error !== null && h.p.class("alert account-alert").attr("role", "alert").children(errorText(model.error)),
           // Keyed by user: switching user remounts the screen and its queries.
-          h.div.key(`screen-${model.user.id}`).children(Screen(h, model.route))
+          h.div.key(`screen-${model.user.id}`).children(Screen(h, model.route)),
+          TabBar(h, model.route, model.monthId)
         ]
     )
 })
