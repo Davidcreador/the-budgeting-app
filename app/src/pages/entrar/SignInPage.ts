@@ -3,6 +3,15 @@
 //   supabase mode: email -> magic link (+ 6-digit code from the same email, which works
 //                  inside an installed app where the link would open the browser instead)
 // Signing in changes Backend.authChanges; App listens to that, so this page emits nothing.
+//
+// Supabase sign-in, as a small state machine (model.step):
+//   "email"   -> SubmittedEmailForm (valid address) -> busy -> SucceededSendMagicLink -> "code"
+//   "code"    -> SubmittedCodeForm (6 digits) -> busy -> SucceededSignIn (App takes over)
+//   any step  -> FailedSignIn: the step stays, the reason shows (expired / rate limited / offline)
+//   "code"    -> ClickedChangeEmail -> "email"
+// Privacy: an address that may not sign in gets exactly the same "sent" screen (the Backend
+// treats GoTrue's refusal as sent), so the screen never tells whether an address has access.
+// Tested in SignInPage.test.ts (Story) and e2e/phase-5-supabase.spec.ts (fake Supabase API).
 import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
@@ -11,7 +20,7 @@ import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Alert, Loading, Page, PageHeader } from "#components/Ui"
+import { Alert, FieldError, Loading, Page, PageHeader } from "#components/Ui"
 
 export const SignInMessage = UiSchema.TaggedEnum({
   ClickedLocalUser: { userId: Schema.String },
@@ -21,8 +30,13 @@ export const SignInMessage = UiSchema.TaggedEnum({
   SubmittedCodeForm: {},
   SucceededSignIn: {},
   SucceededSendMagicLink: {},
-  FailedSignIn: { error: BackendError }
+  FailedSignIn: { error: BackendError },
+  ClickedChangeEmail: {}
 })
+
+/** Client-side checks (before anything is sent). */
+export const emailLooksValid = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+export const codeLooksValid = (code: string) => /^\d{6}$/.test(code.replace(/\s/g, ""))
 
 export class SignInLocal extends Command.Service<SignInLocal>()("auth/SignInLocal", {
   args: { userId: Schema.String },
@@ -81,10 +95,12 @@ const SignInDef = Html.component({
     notice: Schema.NullOr(Schema.String)
   }),
   model: Schema.Struct({
+    step: Schema.Literals(["email", "code"]),
     email: Schema.String,
     code: Schema.String,
-    sent: Schema.Boolean,
     busy: Schema.Boolean,
+    /** A field the person must fix (shown next to it); null = none. */
+    fieldError: Schema.NullOr(Schema.Literals(["email", "code"])),
     error: Schema.NullOr(BackendError)
   }),
   message: SignInMessage,
@@ -113,64 +129,88 @@ const LocalChooser = SignInDef.fragment((h) =>
   )
 )
 
-const EmailForms = SignInDef.fragment((h, model: typeof SignInDef.model.Type) => {
-  return h.div.class("stack").children(
-    h.form.class("stack").attr("aria-label", "Entrar con correo").attr("novalidate", "")
-      .on("submit", SignInMessage.SubmittedEmailForm()).children(
+type SignInModel = typeof SignInDef.model.Type
+
+const EmailStep = SignInDef.fragment((h, model: SignInModel) =>
+  h.form.class("stack").attr("aria-label", "Entrar con correo").attr("novalidate", "")
+    .attr("data-testid", "email-step").on("submit", SignInMessage.SubmittedEmailForm()).children(
+      h.p.class("muted").children("Le enviamos un enlace para entrar y un código de 6 dígitos. No hace falta contraseña."),
+      h.div.class("field").children(
+        h.label.class("field__label").attr("for", "email").children("Correo"),
+        h.input.class("input").id("email").attr("name", "email").attr("type", "email").attr("autocomplete", "email")
+          .attr("inputmode", "email").attr("placeholder", "nombre@correo.com")
+          .attr("aria-invalid", model.fieldError === "email" ? "true" : undefined)
+          .attr("aria-describedby", model.fieldError === "email" ? "email-error" : undefined)
+          .disabled(model.busy).value(model.email)
+          .on("input", ({ value }) => SignInMessage.ChangedEmail({ value })),
+        FieldError(h, "email-error", model.fieldError === "email" && "Escriba un correo válido, por ejemplo nombre@correo.com.")
+      ),
+      h.button.class("btn btn--primary btn--block").attr("type", "submit").disabled(model.busy)
+        .children(model.busy ? "Enviando…" : "Enviar enlace")
+    ))
+
+const CodeStep = SignInDef.fragment((h, model: SignInModel) =>
+  h.div.class("stack").attr("data-testid", "code-step").children(
+    h.p.class("notice").attr("role", "status").attr("data-testid", "sent-notice").children(
+      `Si ${model.email.trim()} tiene acceso, le llegó un correo con un enlace y un código de 6 dígitos. ` +
+        "Abra el enlace en este teléfono, o escriba el código aquí."
+    ),
+    h.form.class("stack").attr("aria-label", "Entrar con código").attr("novalidate", "")
+      .on("submit", SignInMessage.SubmittedCodeForm()).children(
         h.div.class("field").children(
-          h.label.class("field__label").attr("for", "email").children("Correo"),
-          h.input.class("input").id("email").attr("type", "email").attr("autocomplete", "email")
-            .attr("inputmode", "email").attr("placeholder", "nombre@correo.com").value(model.email)
-            .on("input", ({ value }) => SignInMessage.ChangedEmail({ value }))
+          h.label.class("field__label").attr("for", "code").children("Código de 6 dígitos"),
+          h.input.class("input input--code").id("code").attr("name", "code").attr("type", "text").attr("inputmode", "numeric")
+            .attr("autocomplete", "one-time-code").attr("maxlength", "6").attr("pattern", "[0-9]*")
+            .attr("aria-invalid", model.fieldError === "code" ? "true" : undefined)
+            .attr("aria-describedby", model.fieldError === "code" ? "code-error" : undefined)
+            .disabled(model.busy).value(model.code)
+            .on("input", ({ value }) => SignInMessage.ChangedCode({ value })),
+          FieldError(h, "code-error", model.fieldError === "code" && "El código tiene 6 dígitos.")
         ),
         h.button.class("btn btn--primary btn--block").attr("type", "submit").disabled(model.busy)
-          .children(model.sent ? "Enviar otro enlace" : "Enviar enlace")
+          .children(model.busy ? "Entrando…" : "Entrar")
       ),
-    model.sent &&
-      h.p.class("notice").attr("role", "status").children(
-        `Le enviamos un enlace a ${model.email}. Ábralo en este teléfono, o escriba aquí el código de 6 dígitos del mismo correo.`
-      ),
-    model.sent &&
-      h.form.class("stack").attr("aria-label", "Entrar con código").attr("novalidate", "")
-        .on("submit", SignInMessage.SubmittedCodeForm()).children(
-          h.div.class("field").children(
-            h.label.class("field__label").attr("for", "code").children("Código del correo"),
-            h.input.class("input").id("code").attr("type", "text").attr("inputmode", "numeric")
-              .attr("autocomplete", "one-time-code").attr("maxlength", "10").value(model.code)
-              .on("input", ({ value }) => SignInMessage.ChangedCode({ value }))
-          ),
-          h.button.class("btn btn--outline btn--block").attr("type", "submit").disabled(model.busy).children("Entrar")
-        )
-  )
-})
+    h.div.class("inline-actions").children(
+      h.button.class("text-link").attr("type", "button").disabled(model.busy)
+        .on("click", SignInMessage.SubmittedEmailForm()).children("Enviar otro correo"),
+      h.button.class("text-link").attr("type", "button").disabled(model.busy)
+        .on("click", SignInMessage.ClickedChangeEmail()).children("Usar otro correo")
+    )
+  ))
 
 export const SignInPageNoDeps = SignInDef.make({
-  init: () => ({ email: "", code: "", sent: false, busy: false, error: null }),
+  init: () => ({ step: "email" as const, email: "", code: "", busy: false, fieldError: null, error: null }),
   update: {
     ClickedLocalUser: ($, { userId }) =>
       $.model.busy ? $.model : $.evolve({ busy: true, error: null }).run(SignInLocal.make({ userId })),
-    ChangedEmail: ($, { value }) => $.evolve({ email: value }),
-    ChangedCode: ($, { value }) => $.evolve({ code: value }),
+    ChangedEmail: ($, { value }) => $.evolve({ email: value, fieldError: null }),
+    ChangedCode: ($, { value }) => $.evolve({ code: value.replace(/\D/g, "").slice(0, 6), fieldError: null }),
     SubmittedEmailForm: ($) =>
-      $.model.busy || !/^\S+@\S+\.\S+$/.test($.model.email.trim())
-        ? $.evolve({ error: new BackendError({ reason: "auth", message: "invalid email" }) })
-        : $.evolve({ busy: true, error: null }).run(SendMagicLink.make({ email: $.model.email.trim() })),
-    SubmittedCodeForm: ($) =>
-      $.model.busy || $.model.code.trim() === ""
+      $.model.busy
         ? $.model
-        : $.evolve({ busy: true, error: null }).run(VerifyEmailCode.make({ email: $.model.email.trim(), code: $.model.code }))
-    ,
+        : !emailLooksValid($.model.email)
+        ? $.evolve({ step: "email", fieldError: "email", error: null })
+        : $.evolve({ busy: true, fieldError: null, error: null }).run(SendMagicLink.make({ email: $.model.email.trim() })),
+    SubmittedCodeForm: ($) =>
+      $.model.busy
+        ? $.model
+        : !codeLooksValid($.model.code)
+        ? $.evolve({ fieldError: "code", error: null })
+        : $.evolve({ busy: true, fieldError: null, error: null }).run(
+          VerifyEmailCode.make({ email: $.model.email.trim(), code: $.model.code })
+        ),
     SucceededSignIn: ($) => $.evolve({ busy: false }),
-    SucceededSendMagicLink: ($) => $.evolve({ busy: false, sent: true }),
-    FailedSignIn: ($, { error }) => $.evolve({ busy: false, error })
+    SucceededSendMagicLink: ($) => $.evolve({ busy: false, step: "code", code: "" }),
+    FailedSignIn: ($, { error }) => $.evolve({ busy: false, error }),
+    ClickedChangeEmail: ($) => $.evolve({ step: "email", code: "", fieldError: null, error: null })
   },
   head: () => [Head.title("Entrar")],
   view: (h, model) =>
     Page(h, "Entrar").children(
       PageHeader(h, { title: "Presupuesto", eyebrow: "Entrar" }),
-      h.props.notice !== null && Alert(h, h.props.notice),
-      h.props.mode === "local" ? LocalChooser(h) : EmailForms(h, model),
-      model.error !== null && Alert(h, errorText(model.error))
+      h.props.notice !== null && h.p.class("alert").attr("role", "alert").attr("data-testid", "auth-notice").children(h.props.notice),
+      h.props.mode === "local" ? LocalChooser(h) : model.step === "email" ? EmailStep(h, model) : CodeStep(h, model),
+      model.error !== null && h.p.class("alert").attr("role", "alert").attr("data-testid", "sign-in-error").children(errorText(model.error))
     )
 })
 

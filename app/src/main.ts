@@ -10,6 +10,7 @@ import { Reactivity } from "effect/reactivity"
 import { App, appProps } from "./App.ts"
 import { backendLayer, chooseBackend } from "./backend/select.ts"
 import { captureInstallPrompt, InstallPrompt } from "./pwa/InstallPrompt.ts"
+import { authRedirectNotice, cleanAuthRedirect } from "./pwa/authRedirect.ts"
 import { registerServiceWorker } from "./pwa/register.ts"
 import { AppRoute } from "./routes.ts"
 
@@ -17,6 +18,9 @@ captureInstallPrompt()
 registerServiceWorker()
 
 const choice = chooseBackend(import.meta.env, window.location.search)
+// Before the router reads the address: a failed magic link leaves GoTrue's error in it.
+const linkNotice = authRedirectNotice(window.location)
+cleanAuthRedirect()
 
 // One Reactivity instance shared by the Backend (which invalidates) and the query cache (which listens).
 const Platform = Layer.mergeAll(
@@ -25,7 +29,7 @@ const Platform = Layer.mergeAll(
   BrowserRouter.layerHash({ routes: AppRoute })
 ).pipe(Layer.provideMerge(Reactivity.layer))
 
-const Main = BrowserHost.mount(App, appProps, document.getElementById("root")!).pipe(Layer.provide(Platform))
+const Main = BrowserHost.mount(App, appProps(linkNotice), document.getElementById("root")!).pipe(Layer.provide(Platform))
 
 Layer.launch(Main).pipe(
   Effect.tapCause((cause) => Effect.logError("Presupuesto failed to start", cause)),

@@ -23,11 +23,14 @@ button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 
-:focus-visible {
+:focus-visible,
+/* Fields always show focus (date / month inputs move focus between their own parts, where
+   :focus-visible does not apply to the input itself). */
+input:focus, input:focus-within, textarea:focus, select:focus {
   outline: 3px solid var(--color-focus);
   outline-offset: 2px;
-  border-radius: 6px;
 }
+:focus-visible { border-radius: 6px; }
 
 .visually-hidden {
   position: absolute !important;

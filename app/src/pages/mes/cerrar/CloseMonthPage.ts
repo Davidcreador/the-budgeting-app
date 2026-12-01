@@ -18,7 +18,7 @@ import { AppRoute } from "../../../routes.ts"
 
 export const CloseMonthMessage = UiSchema.TaggedEnum({
   ClickedConfirm: { close: Schema.Boolean },
-  SucceededCloseMonth: {},
+  SucceededCloseMonth: { closed: Schema.Boolean },
   FailedCloseMonth: { error: BackendError }
 })
 
@@ -31,7 +31,7 @@ export class SetMonthClosed extends Command.Service<SetMonthClosed>()("budget/Se
     Backend.useSync((backend) => ({ monthId, close }) =>
       (close ? backend.closeMonth(monthId) : backend.reopenMonth(monthId)).pipe(
         Effect.match({
-          onSuccess: () => CloseMonthMessage.SucceededCloseMonth(),
+          onSuccess: () => CloseMonthMessage.SucceededCloseMonth({ closed: close }),
           onFailure: (error) => CloseMonthMessage.FailedCloseMonth({ error })
         })
       )
@@ -123,8 +123,15 @@ export const CloseMonthPageNoDeps = CloseDef.make({
   update: {
     ClickedConfirm: ($, { close }) =>
       $.model.busy ? $.model : $.evolve({ busy: true, error: null }).run(SetMonthClosed.make({ monthId: $.props.monthId, close })),
-    SucceededCloseMonth: ($) =>
-      $.evolve({ busy: false }).run(AppNavigation.Month.push({ params: { monthId: $.props.monthId } }).pipe(Command.asNoop)),
+    // The close is done (written and recorded) before anything visual: the Mes screen then plays
+    // the short closing effect (efecto=cierre), which can never delay or undo it.
+    SucceededCloseMonth: ($, { closed }) =>
+      $.evolve({ busy: false }).run(
+        AppNavigation.Month.push({
+          params: { monthId: $.props.monthId },
+          search: closed ? { efecto: "cierre" } : {}
+        }).pipe(Command.asNoop)
+      ),
     FailedCloseMonth: ($, { error }) => $.evolve({ busy: false, error })
   },
   head: ({ queries }) => [

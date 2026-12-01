@@ -4,12 +4,14 @@
 // To add a screen: add its route in routes.ts, write the page under pages/<url folders>/,
 // and replace its PlaceholderPage branch in `view` below (see app/README.md).
 import { Backend, type BackendMode } from "#backend/Backend"
-import { BackendError, User } from "#domain/Budget"
+import { BackendError, HistoryEntry, User } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
+import { time, whenShort } from "#domain/Format"
+import { remoteChangeText } from "#domain/HistoryText"
 import { ListLocalUsers } from "#queries/BudgetQueries"
 import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlHead } from "@effect/ui/html"
-import { Effect, Option, Schema, Stream } from "effect"
+import { Effect, Option, Result, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { HomePage } from "./pages/HomePage.ts"
 import { SignInPage } from "./pages/entrar/SignInPage.ts"
@@ -39,8 +41,11 @@ const AppProps = Schema.Struct({
   authNotice: Schema.NullOr(Schema.String)
 })
 
-/** Root props, read when the app mounts: route, backend mode and current user. */
-export const appProps = Effect.gen(function*() {
+/**
+ * Root props, read when the app mounts: route, backend mode and current user (a stored
+ * Supabase session is restored here). `linkNotice`: a failed magic link (pwa/authRedirect.ts).
+ */
+export const appProps = (linkNotice: string | null = null) => Effect.gen(function*() {
   const route = yield* Router.currentRoute(AppRoute)
   const backend = yield* Backend
   const current = yield* Effect.result(backend.currentUser)
@@ -49,7 +54,7 @@ export const appProps = Effect.gen(function*() {
     route,
     mode,
     user: current._tag === "Success" ? Option.getOrNull(current.success) : null,
-    authNotice: current._tag === "Failure" ? errorText(current.failure) : null
+    authNotice: current._tag === "Failure" ? errorText(current.failure) : linkNotice
   }
 })
 
@@ -59,8 +64,32 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedSwitchUser: { userId: Schema.String },
   ClickedSignOut: {},
   CompletedAccountAction: {},
-  FailedAccountAction: { error: BackendError }
+  FailedAccountAction: { error: BackendError },
+  ReceivedRemoteChange: { changeId: Schema.Number },
+  LoadedRemoteChange: { entry: HistoryEntry },
+  FailedLoadRemoteChange: {},
+  ClickedDismissUpdate: {},
+  ChangedConnection: { online: Schema.Boolean, cachedAt: Schema.NullOr(Schema.String) }
 })
+
+/** The history row of a change the other person made (for the "Actualizado" notice). */
+export class LoadRemoteChange extends Command.Service<LoadRemoteChange>()("budget/LoadRemoteChange", {
+  args: { changeId: Schema.Number },
+  success: AppMessage,
+  // One operation can write several rows: only the last one is shown.
+  mode: "switch"
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ changeId }) =>
+      backend.getChange(changeId).pipe(
+        Effect.match({
+          onSuccess: (entry) => AppMessage.LoadedRemoteChange({ entry }),
+          onFailure: () => AppMessage.FailedLoadRemoteChange()
+        })
+      )
+    )
+  )
+}
 
 export class SwitchUser extends Command.Service<SwitchUser>()("auth/SwitchUser", {
   args: { userId: Schema.String },
@@ -97,7 +126,10 @@ const AppDef = Html.component({
   model: Schema.Struct({
     route: AppRoute,
     user: Schema.NullOr(User),
-    error: Schema.NullOr(BackendError)
+    error: Schema.NullOr(BackendError),
+    /** The last change the other person made while this screen was open ("Actualizado"). */
+    update: Schema.NullOr(HistoryEntry),
+    connection: Schema.Struct({ online: Schema.Boolean, cachedAt: Schema.NullOr(Schema.String) })
   }),
   message: AppMessage,
   queries: {
@@ -125,12 +157,44 @@ const AccountBar = AppDef.fragment((h, user: User) => {
   )
 })
 
+/** Small "Actualizado" line: who changed what, from the history row; links to it in Historial. */
+const UpdateNotice = AppDef.fragment((h, entry: HistoryEntry) => {
+  const { detail, text } = remoteChangeText(entry)
+  return h.div.class("update-notice").attr("role", "status").attr("data-testid", "update-notice").children(
+    h.span.class("update-notice__dot").attr("aria-hidden", "true"),
+    h.span.class("update-notice__text").children(
+      h.strong.children("Actualizado"),
+      ` · ${text}`,
+      detail !== undefined ? h.span.class("update-notice__detail").children(` (${detail})`) : "",
+      h.span.class("update-notice__when").children(` · ${whenShort(entry.changedAt)}`)
+    ),
+    entry.monthId !== null &&
+      h.a.class("update-notice__link").attr("href", AppRoute.MonthHistory.href({
+        params: { monthId: entry.monthId },
+        search: { cambio: String(entry.id) }
+      })).children("Ver"),
+    h.button.class("update-notice__close").attr("type", "button").attr("aria-label", "Cerrar aviso")
+      .on("click", AppMessage.ClickedDismissUpdate()).children("×")
+  )
+})
+
+/** "Sin conexión · datos de 3:41 p. m.": the screen shows the saved copy; nothing can be saved. */
+const OfflineBanner = AppDef.fragment((h, cachedAt: string | null) =>
+  h.div.class("offline-banner").attr("role", "status").attr("data-testid", "offline-banner").children(
+    h.strong.children(cachedAt !== null ? `Sin conexión · datos de ${time(cachedAt)}` : "Sin conexión"),
+    h.span.children("Solo lectura: para guardar cambios hace falta conexión. No se guarda nada mientras tanto.")
+  ))
+
 const Screen = AppDef.fragment((h, route: AppRoute) =>
   AppRoute.match(route, {
     Home: () => HomePage(h, { key: "home" }),
     SignIn: () => HomePage(h, { key: "home" }),
     NewMonth: () => NewMonthPage(h, { key: "new-month" }),
-    Month: ({ params }) => MonthPage(h, { key: `month-${params.monthId}`, props: { monthId: params.monthId } }),
+    Month: ({ params, search }) =>
+      MonthPage(h, {
+        key: `month-${params.monthId}`,
+        props: { monthId: params.monthId, closingEffect: search.efecto === "cierre" }
+      }),
     Months: () => MonthsPage(h, { key: "months" }),
     BaseExpenses: ({ search }) =>
       BaseExpensesPage(h, { key: `base-${search.mes ?? ""}`, props: { fromMonthId: search.mes ?? null } }),
@@ -168,7 +232,13 @@ const Screen = AppDef.fragment((h, route: AppRoute) =>
 )
 
 export const AppNoDeps = AppDef.make({
-  init: ($) => ({ route: $.props.route, user: $.props.user, error: null }),
+  init: ($) => ({
+    route: $.props.route,
+    user: $.props.user,
+    error: null,
+    update: null,
+    connection: { online: true, cachedAt: null }
+  }),
   update: {
     ChangedRoute: ($, { route }) => $.evolve({ route }),
     ChangedUser: ($, { user }) => {
@@ -181,7 +251,14 @@ export const AppNoDeps = AppDef.make({
     ClickedSwitchUser: ($, { userId }) => $.run(SwitchUser.make({ userId })),
     ClickedSignOut: ($) => $.run(SignOut.make()),
     CompletedAccountAction: ($) => $.model,
-    FailedAccountAction: ($, { error }) => $.evolve({ error })
+    FailedAccountAction: ($, { error }) => $.evolve({ error }),
+    ReceivedRemoteChange: ($, { changeId }) => $.run(LoadRemoteChange.make({ changeId })),
+    LoadedRemoteChange: ($, { entry }) =>
+      // Only changes by someone else (the database's author, not this screen's user).
+      entry.changedBy !== null && entry.changedBy !== $.model.user?.id ? $.evolve({ update: entry }) : $.model,
+    FailedLoadRemoteChange: ($) => $.model,
+    ClickedDismissUpdate: ($) => $.evolve({ update: null }),
+    ChangedConnection: ($, connection) => $.evolve({ connection: { online: connection.online, cachedAt: connection.cachedAt } })
   },
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
@@ -189,6 +266,24 @@ export const AppNoDeps = AppDef.make({
       "auth",
       Stream.unwrap(Backend.useSync((backend) => backend.authChanges)).pipe(
         Stream.map((user) => AppMessage.ChangedUser({ user: Option.getOrNull(user) }))
+      )
+    ),
+    // Changes by the other person (realtime): the queries refresh by themselves (Reactivity);
+    // this only feeds the "Actualizado" notice.
+    model.user !== null && Subscription.make(
+      `remote-changes:${model.user.id}`,
+      Stream.unwrap(Backend.useSync((backend) => backend.changes)).pipe(
+        Stream.filterMap((notice) =>
+          notice.source === "remote" && notice.changeId !== undefined && notice.changedBy !== null
+            ? Result.succeed(AppMessage.ReceivedRemoteChange({ changeId: notice.changeId }))
+            : Result.failVoid
+        )
+      )
+    ),
+    Subscription.make(
+      "connection",
+      Stream.unwrap(Backend.useSync((backend) => backend.connection)).pipe(
+        Stream.map((c) => AppMessage.ChangedConnection({ online: c.online, cachedAt: c.cachedAt }))
       )
     )
   ],
@@ -199,6 +294,8 @@ export const AppNoDeps = AppDef.make({
         ? SignInPage(h, { key: "sign-in", props: { mode: h.props.mode, notice: h.props.authNotice } })
         : [
           AccountBar(h, model.user),
+          !model.connection.online && OfflineBanner(h, model.connection.cachedAt),
+          model.update !== null && UpdateNotice(h, model.update),
           model.error !== null && h.p.class("alert account-alert").attr("role", "alert").children(errorText(model.error)),
           // Keyed by user: switching user remounts the screen and its queries.
           h.div.key(`screen-${model.user.id}`).children(Screen(h, model.route))
@@ -206,4 +303,6 @@ export const AppNoDeps = AppDef.make({
     )
 })
 
-export const App = AppNoDeps.pipe(Component.provide([ListLocalUsers.layer, SwitchUser.layer, SignOut.layer]))
+export const App = AppNoDeps.pipe(
+  Component.provide([ListLocalUsers.layer, SwitchUser.layer, SignOut.layer, LoadRemoteChange.layer])
+)

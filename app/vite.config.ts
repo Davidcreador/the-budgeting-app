@@ -44,7 +44,8 @@ export default defineConfig({
         // App shell: HTML, JS, CSS, fonts and icons are precached, so the app opens offline.
         globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
         // PGlite (local/demo mode only) is large: not precached, cached on first use instead.
-        globIgnores: ["**/pglite*", "**/*.wasm", "**/*.data", "**/LocalBackend*", "**/sql-*"],
+        // The shader chunk (WebGPU, several MB) is lazy and decorative: cached on first use only.
+        globIgnores: ["**/pglite*", "**/*.wasm", "**/*.data", "**/LocalBackend*", "**/sql-*", "**/heroShaderGpu*"],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallback: "index.html",
         runtimeCaching: [
@@ -52,6 +53,11 @@ export default defineConfig({
             urlPattern: ({ url }) => /\.(wasm|data)$/.test(url.pathname) || /pglite|LocalBackend|sql-/.test(url.pathname),
             handler: "CacheFirst",
             options: { cacheName: "local-backend", expiration: { maxEntries: 20 } }
+          },
+          {
+            urlPattern: ({ url }) => /heroShaderGpu/.test(url.pathname),
+            handler: "CacheFirst",
+            options: { cacheName: "shaders", expiration: { maxEntries: 4 } }
           }
         ]
       }

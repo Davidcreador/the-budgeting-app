@@ -11,9 +11,11 @@ import { BackendError, type Expense, type ExtraIncome, type MonthSummary, type M
 import { errorText } from "#domain/Errors"
 import { crc, dayMonth, rate, usd, whenShort } from "#domain/Format"
 import { GetMonthComparison, GetMonthView, ListExtraIncome, ListMonths } from "#queries/BudgetQueries"
-import { Command, Component, Head, UiSchema } from "@effect/ui"
+import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
+import { AnimateHero, HeroStatus, moodArgs, PlayCloseEffect } from "#components/HeroShader"
+import { heroMood } from "#components/heroMood"
 import { AsyncResult } from "effect/reactivity"
 import { comparisonSummary } from "#components/Comparison"
 import { InstallCard } from "#components/InstallCard"
@@ -46,7 +48,10 @@ export const MonthPageMessage = UiSchema.TaggedEnum({
   UpdatedNote: { value: Schema.String },
   ClickedSaveNote: {},
   SucceededSaveNote: {},
-  FailedSaveNote: { error: BackendError }
+  FailedSaveNote: { error: BackendError },
+  ChangedHeroShader: { status: HeroStatus },
+  CompletedCloseEffect: {},
+  ChangedConnection: { online: Schema.Boolean }
 })
 
 /** Marks / unmarks one expense paid. Queued per expense so quick double taps apply in order. */
@@ -91,13 +96,25 @@ const MonthPageModel = Schema.Struct({
   noteDraft: Schema.NullOr(Schema.String),
   savingNote: Schema.Boolean,
   noteSaved: Schema.Boolean,
-  noteError: Schema.NullOr(BackendError)
+  noteError: Schema.NullOr(BackendError),
+  /** The card's shader: "unavailable" drops the canvas (the plain green card stays). */
+  heroShader: HeroStatus,
+  /** The one-shot closing effect has played (or had nothing to play). */
+  closeEffectDone: Schema.Boolean,
+  /** Supabase mode without network: read-only (the App shows the "Sin conexión" banner). */
+  offline: Schema.Boolean
 })
 type MonthPageModel = typeof MonthPageModel.Type
 
+const AppNavigation = Router.navigable(AppRoute)
+
 const MonthDef = Html.component({
   name: "MonthPage",
-  props: Schema.Struct({ monthId: Schema.String }),
+  props: Schema.Struct({
+    monthId: Schema.String,
+    /** Just closed ("Sí, cerrar mes"): play the closing effect once. */
+    closingEffect: Schema.optional(Schema.Boolean)
+  }),
   model: MonthPageModel,
   message: MonthPageMessage,
   queries: {
@@ -116,17 +133,13 @@ const noteDirty = (model: MonthPageModel, s: MonthSummary) =>
 // ---- sections ----
 
 const RateLine = MonthDef.fragment((h, s: MonthSummary) => {
-  const closed = s.closedAt !== null
   const subs = s.subsUsd !== null ? ` · subs ${usd(s.subsUsd)}` : ""
-  const realHref = AppRoute.RealRate.href(monthParams(s.monthId))
   if (s.actualRate === null || s.salaryCrcActual === null) {
     return h.div.class("hero__rate").attr("data-testid", "rate-line").children(
       h.span.children(`${usd(s.salaryUsd)} × ₡${rate(s.exchangeRate)} (BAC, plan)${subs}`),
-      h.br,
-      closed
-        ? h.span.children("Tipo de cambio real: no se anotó")
-        : h.a.class("hero__action").attr("href", realHref).attr("data-testid", "real-rate-action")
-          .children("Tipo de cambio real: pendiente hasta el día de pago · Anotar")
+      h.span.children(
+        s.closedAt !== null ? "Tipo de cambio real: no se anotó" : "Tipo de cambio real: pendiente hasta el día de pago"
+      )
     )
   }
   const usingActual = s.remainingRateSource === "actual"
@@ -141,34 +154,65 @@ const RateLine = MonthDef.fragment((h, s: MonthSummary) => {
         h.strong.children(crc(s.salaryCrcActual))
       )
     ),
-    h.span.children(`${usd(s.salaryUsd)} de salario${subs}. "Quedarían" usa el tipo de cambio real.`),
-    !closed && h.a.class("hero__action").attr("href", realHref).attr("data-testid", "real-rate-action")
-      .children("Cambiar o quitar el tipo de cambio real")
+    h.span.children(`${usd(s.salaryUsd)} de salario${subs}. "Quedarían" usa el tipo de cambio real.`)
   )
 })
 
-const Hero = MonthDef.fragment((h, s: MonthSummary) =>
-  h.section.class("hero").attr("aria-label", "Quedarían").attr("data-testid", "hero").children(
-    h.div.class("card__grow").children(
-      h.span.class("hero__label").children(s.remainingRateSource === "actual" ? "Quedarían" : "Quedarían (aprox.)"),
-      h.span.class("hero__amount").attr("data-testid", "remaining").children(crc(s.remaining))
-    ),
-    h.div.class("hero__tiles").children(
-      h.div.class("hero__tile").children(
-        h.span.class("hero__tile-label").children("Salario"),
-        h.span.class("hero__tile-value").attr("data-testid", "salary").children(crc(s.salaryCrc))
+/** The card's living background (WebGPU) and the scrim that keeps the text at 4.5:1 over it. */
+const HeroBackdrop = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) =>
+  model.heroShader === "unavailable"
+    ? h.span.attr("hidden", "")
+    : h.div.class("hero__backdrop").attr("aria-hidden", "true").children(
+      h.canvas.class("hero__canvas").attr("data-testid", "hero-canvas").style({ width: "100%", height: "100%" }).onMount(
+        AnimateHero(moodArgs(heroMood(s.remaining, s.salaryCrc))).pipe(
+          Mount.map((status) => MonthPageMessage.ChangedHeroShader({ status }))
+        )
       ),
-      h.div.class("hero__tile").children(
-        h.span.class("hero__tile-label").children("Total pagos"),
-        h.span.class("hero__tile-value").attr("data-testid", "total-expenses").children(crc(s.totalExpensesSalary))
-      )
-    ),
-    RateLine(h, s),
-    s.closedAt === null &&
-      h.div.class("hero__actions").children(
-        h.a.class("hero__action").attr("href", AppRoute.EditMonth.href(monthParams(s.monthId))).children("Editar mes")
-      )
-  ))
+      h.div.class("hero__scrim")
+    ))
+
+/** One-shot overlay after closing the month (1.5 s; nothing without WebGPU / with reduced motion). */
+const CloseEffect = MonthDef.fragment((h, model: MonthPageModel) =>
+  h.props.closingEffect === true && !model.closeEffectDone
+    ? h.canvas.class("hero__effect").attr("aria-hidden", "true").attr("data-testid", "close-effect")
+      .style({ width: "100%", height: "100%" }).onMount(
+      PlayCloseEffect().pipe(Mount.map(() => MonthPageMessage.CompletedCloseEffect()))
+    )
+    : h.span.attr("hidden", ""))
+
+const Hero = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) => {
+  const locked = s.closedAt !== null || model.offline
+  const mood = heroMood(s.remaining, s.salaryCrc)
+  const realHref = AppRoute.RealRate.href(monthParams(s.monthId))
+  return h.section.class("hero").attr("aria-label", "Quedarían").attr("data-testid", "hero")
+    .attr("data-tone", mood.tone).attr("data-shader", model.heroShader).children(
+      HeroBackdrop(h, model, s),
+      CloseEffect(h, model),
+      h.div.class("card__grow").children(
+        h.span.class("hero__label").children(s.remainingRateSource === "actual" ? "Quedarían" : "Quedarían (aprox.)"),
+        h.span.class("hero__amount").attr("data-testid", "remaining").children(crc(s.remaining))
+      ),
+      h.div.class("hero__tiles").children(
+        h.div.class("hero__tile").children(
+          h.span.class("hero__tile-label").children("Salario"),
+          h.span.class("hero__tile-value").attr("data-testid", "salary").children(crc(s.salaryCrc))
+        ),
+        h.div.class("hero__tile").children(
+          h.span.class("hero__tile-label").children("Total pagos"),
+          h.span.class("hero__tile-value").attr("data-testid", "total-expenses").children(crc(s.totalExpensesSalary))
+        )
+      ),
+      RateLine(h, s),
+      locked
+        ? h.span.attr("hidden", "")
+        : h.div.class("hero__actions").children(
+          h.a.class("hero__action").attr("href", realHref).attr("data-testid", "real-rate-action").children(
+            s.actualRate === null ? "Anotar tipo de cambio real" : "Cambiar tipo de cambio real"
+          ),
+          h.a.class("hero__action").attr("href", AppRoute.EditMonth.href(monthParams(s.monthId))).children("Editar mes")
+        )
+    )
+})
 
 const HistoryCard = MonthDef.fragment((h, view: MonthView) => {
   const { count, lastChangedAt, lastChangedByName } = view.history
@@ -188,32 +232,69 @@ const HistoryCard = MonthDef.fragment((h, view: MonthView) => {
     )
 })
 
-/** "Eliminados (n)": only when something of this month is deleted; opens Historial › Eliminados. */
-const DeletedLink = MonthDef.fragment((h, view: MonthView) =>
-  view.history.deletedCount > 0
-    ? h.a.class("text-link small-link").attr("data-testid", "deleted-link")
-      .attr("href", AppRoute.MonthHistory.href({ params: { monthId: view.summary.monthId }, search: { filtro: "eliminados" } }))
-      .children(`Eliminados (${view.history.deletedCount})`)
-    : h.span.attr("hidden", ""))
+/** One row of the "Más de este mes" list: title, a short detail, chevron. */
+const MoreLink = MonthDef.fragment((h, options: {
+  readonly href: string
+  readonly title: string
+  readonly detail: string
+  readonly testId: string
+  readonly detailTestId?: string | undefined
+}) =>
+  h.a.key(options.testId).class("more-list__item").attr("href", options.href).attr("data-testid", options.testId).children(
+    h.span.class("card__grow").children(
+      h.span.class("card__title").children(options.title),
+      h.span.class("small muted").attr("data-testid", options.detailTestId).children(options.detail)
+    ),
+    ChevronIcon(h)
+  ))
 
-/** Compact "Contra el mes anterior": counts from month_comparison, link to the full screen. */
-const CompareCard = MonthDef.fragment((h, monthId: string) => {
+/**
+ * "Más de este mes": the secondary links in one tidy list, always in the same order:
+ * Contra el mes anterior, Eliminados (only when something is deleted), Gastos base,
+ * Todos los meses. (Previous / next month stay at the top, under the title.)
+ */
+const MoreSection = MonthDef.fragment((h, view: MonthView) => {
+  const monthId = view.summary.monthId
   const months = h.queries.months
   const comparison = h.queries.comparison
   const previous = AsyncResult.isSuccess(months) ? neighbours(months.value, monthId).previous : undefined
-  const detail = !AsyncResult.isSuccess(months) || !AsyncResult.isSuccess(comparison)
+  const compareDetail = !AsyncResult.isSuccess(months) || !AsyncResult.isSuccess(comparison)
     ? "Cargando…"
     : previous === undefined
     ? "Es el primer mes: no hay mes anterior."
     : `Contra ${previous.label}: ${comparisonSummary(comparison.value)}`
-  return h.a.class("link-card").attr("href", AppRoute.Compare.href(monthParams(monthId))).attr("data-testid", "compare-card")
-    .children(
-      h.span.class("card__grow").children(
-        h.span.class("card__title").children("Contra el mes anterior"),
-        h.span.class("small muted").attr("data-testid", "compare-card-detail").children(detail)
-      ),
-      ChevronIcon(h)
+  const deleted = view.history.deletedCount
+  return h.section.class("split").attr("aria-labelledby", "more-title").attr("data-testid", "more-section").children(
+    h.h2.class("section-title").attr("id", "more-title").children("Más de este mes"),
+    h.nav.class("more-list").attr("aria-labelledby", "more-title").children(
+      MoreLink(h, {
+        href: AppRoute.Compare.href(monthParams(monthId)),
+        title: "Contra el mes anterior",
+        detail: compareDetail,
+        testId: "compare-card",
+        detailTestId: "compare-card-detail"
+      }),
+      deleted > 0 &&
+        MoreLink(h, {
+          href: AppRoute.MonthHistory.href({ params: { monthId }, search: { filtro: "eliminados" } }),
+          title: `Eliminados (${deleted})`,
+          detail: deleted === 1 ? "1 gasto o extra eliminado: se puede restaurar." : `${deleted} gastos o extras eliminados: se pueden restaurar.`,
+          testId: "deleted-link"
+        }),
+      MoreLink(h, {
+        href: AppRoute.BaseExpenses.href({ search: { mes: monthId } }),
+        title: "Gastos base",
+        detail: "Lo que se copia en cada mes nuevo.",
+        testId: "base-link"
+      }),
+      MoreLink(h, {
+        href: AppRoute.Months.href(),
+        title: "Todos los meses",
+        detail: "Abiertos y cerrados, con lo que quedaría en cada uno.",
+        testId: "months-link"
+      })
     )
+  )
 })
 
 const RowAmounts = MonthDef.fragment((h, e: Expense) => {
@@ -222,26 +303,29 @@ const RowAmounts = MonthDef.fragment((h, e: Expense) => {
   const planChanged = e.previousAmountCrc !== null && e.previousAmountCrc !== e.amountCrc
   return h.span.class("row__amounts").children(
     planChanged && !realDiffers &&
-      h.span.class("row__old").attr("data-testid", "row-previous").children(
-        h.span.class("visually-hidden").children("antes "),
-        crc(e.previousAmountCrc ?? 0)
-      ),
+      h.span.class("row__old").attr("data-testid", "row-previous").children(crc(e.previousAmountCrc ?? 0)),
     realDiffers &&
       h.span.class("row__plan").attr("data-testid", "row-plan").children(`plan ${crc(e.amountCrc)}`),
-    h.span.class("row__amount").attr("data-testid", "row-amount").children(
-      realDiffers && h.span.class("visually-hidden").children("real "),
-      crc(realDiffers ? e.actualAmountCrc ?? 0 : e.amountCrc)
-    )
+    // The link's aria-label says which is which (ExpenseRow).
+    h.span.class("row__amount").attr("data-testid", "row-amount").children(crc(realDiffers ? e.actualAmountCrc ?? 0 : e.amountCrc))
   )
 })
 
 const ExpenseRow = MonthDef.fragment((h, monthId: string, e: Expense, closed: boolean) => {
   const paid = e.paidAt !== null
-  const shown = e.actualAmountCrc ?? e.amountCrc
   const busy = h.isRunning(TogglePaid, { expenseId: e.id })
   const hasNote = e.note !== null && e.note.trim() !== ""
+  // The link's name repeats what it shows, in the same order (WCAG 2.5.3: the visible text is
+  // part of the name), then explains it: "Agua, ₡48.800 ₡50.000 (antes ₡48.800), pagado. Editar".
+  const realDiffers = paid && e.actualAmountCrc !== null && e.actualAmountCrc !== e.amountCrc
+  const planChanged = !realDiffers && e.previousAmountCrc !== null && e.previousAmountCrc !== e.amountCrc
+  const visible = realDiffers
+    ? `plan ${crc(e.amountCrc)} ${crc(e.actualAmountCrc ?? 0)} (real)`
+    : planChanged
+    ? `${crc(e.previousAmountCrc ?? 0)} ${crc(e.amountCrc)} (antes ${crc(e.previousAmountCrc ?? 0)})`
+    : crc(e.amountCrc)
   const label = [
-    `${e.name}, ${crc(shown)}`,
+    `${e.name}, ${e.fundedBy === "extra" ? "Extra " : ""}${visible}`,
     paid ? "pagado" : undefined,
     e.fundedBy === "extra" ? "con Extra" : undefined,
     hasNote ? "con nota" : undefined
@@ -272,7 +356,7 @@ const ExpenseRow = MonthDef.fragment((h, monthId: string, e: Expense, closed: bo
 
 const Split = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary, period: PayPeriod, all: ReadonlyArray<Expense>) => {
   const titleId = `split-${period.slot}`
-  const closed = s.closedAt !== null
+  const closed = s.closedAt !== null || model.offline
   const expenses = all.filter((e) => e.payPeriodId === period.id)
   const rowError = model.rowError !== null && expenses.some((e) => e.id === model.rowError?.expenseId)
     ? model.rowError.error
@@ -292,7 +376,7 @@ const Split = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary, peri
       ),
       rowError !== null && Alert(h, errorText(rowError)).class("row-alert"),
       h.div.class("rows").children(
-        expenses.length === 0 && h.p.class("muted small row").children("Sin gastos en este pago."),
+        expenses.length === 0 && h.p.class("muted small row").attr("data-testid", "split-empty").children("Sin gastos en este pago."),
         ...expenses.map((e) => ExpenseRow(h, s.monthId, e, closed)),
         !closed && h.a.class("add-link")
           .attr("href", AppRoute.AddExpense.href({ params: { monthId: s.monthId }, search: { slot: period.slot === 30 ? "30" : "15" } }))
@@ -312,7 +396,7 @@ const ExtraEntries = MonthDef.fragment((h, monthId: string) =>
           ...value.map((x) =>
             h.a.key(x.id).class("extra-item").attr("data-testid", "extra-item")
               .attr("href", AppRoute.EditExtra.href({ params: { monthId, extraId: x.id } }))
-              .attr("aria-label", `${x.name}, ${crc(x.amountCrc)}. Editar`).children(
+              .children(
                 h.span.class("card__grow").children(
                   h.span.children(x.name),
                   h.span.class("extra-item__sub").children(
@@ -321,15 +405,16 @@ const ExtraEntries = MonthDef.fragment((h, monthId: string) =>
                   )
                 ),
                 h.span.class("row__amount").children(crc(x.amountCrc)),
+                h.span.class("visually-hidden").children("Editar"),
                 ChevronIcon(h)
               )
           )
         )
   }))
 
-const ExtraCard = MonthDef.fragment((h, view: MonthView) => {
+const ExtraCard = MonthDef.fragment((h, model: MonthPageModel, view: MonthView) => {
   const x = view.extra
-  const closed = view.summary.closedAt !== null
+  const closed = view.summary.closedAt !== null || model.offline
   return Card(h).attr("aria-labelledby", "extra-title").attr("data-testid", "extra-card").children(
     h.div.class("split__head").children(
       h.h2.class("section-title").attr("id", "extra-title").children("Extra del mes"),
@@ -358,7 +443,7 @@ const ExtraCard = MonthDef.fragment((h, view: MonthView) => {
 })
 
 const NotesSection = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) => {
-  const closed = s.closedAt !== null
+  const closed = s.closedAt !== null || model.offline
   const dirty = noteDirty(model, s)
   return h.section.class("split").attr("data-testid", "notes").children(
     h.label.class("section-title").attr("for", "notames").children("Notas del mes"),
@@ -379,8 +464,12 @@ const NotesSection = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummar
   )
 })
 
-const CloseSection = MonthDef.fragment((h, s: MonthSummary) =>
-  h.section.class("split").attr("data-testid", "close-section").children(
+const CloseSection = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) =>
+  model.offline
+    ? h.section.class("split").attr("data-testid", "close-section").children(
+      h.p.class("small muted center").children("Sin conexión: el mes se puede cerrar o reabrir cuando vuelva la conexión.")
+    )
+    : h.section.class("split").attr("data-testid", "close-section").children(
     s.closedAt === null
       ? h.a.class("btn btn--outline btn--block").attr("href", AppRoute.CloseMonth.href(monthParams(s.monthId)))
         .attr("data-testid", "close-action").children("Cerrar mes")
@@ -401,23 +490,27 @@ const MonthContent = MonthDef.fragment((h, model: MonthPageModel, view: MonthVie
     ),
     AsyncResult.isSuccess(h.queries.months) ? MonthNav(h, h.queries.months.value, s.monthId) : h.span.attr("hidden", ""),
     s.closedAt !== null && ClosedNotice(h, "Mes cerrado: no se puede cambiar. Para hacer cambios, reábralo abajo."),
-    Hero(h, s),
+    Hero(h, model, s),
     HistoryCard(h, view),
     ...view.payPeriods.map((p) => Split(h, model, s, p, view.expenses)),
-    h.div.class("month-links").children(
-      DeletedLink(h, view),
-      h.a.class("text-link small-link").attr("data-testid", "base-link")
-        .attr("href", AppRoute.BaseExpenses.href({ search: { mes: s.monthId } })).children("Gastos base")
-    ),
-    CompareCard(h, s.monthId),
-    ExtraCard(h, view),
+    ExtraCard(h, model, view),
     NotesSection(h, model, s),
-    CloseSection(h, s)
+    MoreSection(h, view),
+    CloseSection(h, model, s)
   )
 })
 
 export const MonthPageNoDeps = MonthDef.make({
-  init: () => ({ rowError: null, noteDraft: null, savingNote: false, noteSaved: false, noteError: null }),
+  init: () => ({
+    rowError: null,
+    noteDraft: null,
+    savingNote: false,
+    noteSaved: false,
+    noteError: null,
+    heroShader: "starting" as const,
+    closeEffectDone: false,
+    offline: false
+  }),
   update: {
     ClickedTogglePaid: ($, { expenseId, paid }) =>
       $.evolve({ rowError: null }).run(TogglePaid.make({ expenseId, paid })),
@@ -434,8 +527,23 @@ export const MonthPageNoDeps = MonthDef.make({
     SucceededSaveNote: ($) =>
       $.evolve({ savingNote: false, noteSaved: true, noteDraft: (d) => (d === null ? d : d.trim()) }),
     // The typed text stays in the box (not lost, not shown as saved) with the reason.
-    FailedSaveNote: ($, { error }) => $.evolve({ savingNote: false, noteError: error })
+    FailedSaveNote: ($, { error }) => $.evolve({ savingNote: false, noteError: error }),
+    ChangedHeroShader: ($, { status }) => $.evolve({ heroShader: status }),
+    // Done: drop ?efecto=cierre from the address, so a reload does not replay it.
+    CompletedCloseEffect: ($) =>
+      $.evolve({ closeEffectDone: true }).run(
+        AppNavigation.Month.replace({ params: { monthId: $.props.monthId } }).pipe(Command.asNoop)
+      ),
+    ChangedConnection: ($, { online }) => $.evolve({ offline: !online })
   },
+  subscriptions: () => [
+    Subscription.make(
+      "connection",
+      Stream.unwrap(Backend.useSync((backend) => backend.connection)).pipe(
+        Stream.map((c) => MonthPageMessage.ChangedConnection({ online: c.online }))
+      )
+    )
+  ],
   head: ({ queries }) => [
     Head.title(AsyncResult.isSuccess(queries.view) ? queries.view.value.summary.label : "Mes")
   ],

@@ -297,3 +297,41 @@ export const dayHeading = (iso: string, now: Date = new Date()): string => {
 
 /** The Costa Rica calendar day of an entry, to group the timeline. */
 export const entryDay = (entry: HistoryEntry): string => costaRicaDate(new Date(entry.changedAt))
+
+// ---- "Actualizado" notice (phase 5) ----
+
+const VERB: Readonly<Record<HistoryKind, string>> = {
+  "Agregado": "agregó",
+  "Cambio": "cambió",
+  "Eliminado": "eliminó",
+  "Restaurado": "restauró",
+  "Mes creado": "creó",
+  "Mes cerrado": "cerró",
+  "Mes reabierto": "reabrió",
+  "Deshecho": "deshizo un cambio en"
+}
+
+/**
+ * The short text of the "Actualizado" notice for a change made by the other person, from
+ * the same history row the Historial shows: "Pau cambió Agua", detail "₡8.000 → ₡9.000".
+ */
+export const remoteChangeText = (entry: HistoryEntry): { readonly text: string; readonly detail: string | undefined } => {
+  const kind = historyKind(entry)
+  const who = entry.changedByName ?? "Alguien"
+  const name = entry.tableName === "pay_periods"
+    ? (entry.rowName ?? "un pago").replace("Pago ", "el pago del ")
+    : entry.tableName === "months" && kind === "Cambio"
+    ? `los datos de ${entry.rowName ?? "el mes"}`
+    : entry.rowName ?? "un dato"
+  const first = kind === "Cambio" || kind === "Deshecho"
+    ? describeChange(entry).find((l) => l.text !== "Cambio")
+    : undefined
+  const detail = first === undefined
+    ? entry.rowAmountCrc !== null && (kind === "Agregado" || kind === "Eliminado" || kind === "Restaurado")
+      ? crc(entry.rowAmountCrc)
+      : undefined
+    : first.text !== undefined
+    ? first.text
+    : `${first.label !== undefined ? `${first.label}: ` : ""}${first.before ?? "—"} → ${first.after ?? "—"}`
+  return { text: `${who} ${VERB[kind]} ${name}`, detail }
+}

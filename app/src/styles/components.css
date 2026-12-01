@@ -335,3 +335,49 @@ button.row__check:disabled .row__circle { opacity: 0.55; }
 .chips .btn--chip { padding: 0 var(--space-4); font-size: var(--text-sm); }
 a.btn--outline, a.btn--outline:hover { color: var(--color-ink); }
 .card .text-link { align-self: flex-start; padding: 0; }
+
+/* ---- phase 5: "Quedarían" shader, closing effect ---- */
+/* The plain green card (.hero background) is always painted first; the canvas only adds to it. */
+.hero > .hero__backdrop, .hero > .hero__effect { position: absolute; inset: 0; pointer-events: none; }
+.hero__canvas, .hero__effect { display: block; width: 100%; height: 100%; }
+/* Keeps white and muted text at >= 4.5:1 over any frame of the shader. */
+.hero__scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8, 20, 15, 0.14) 0%, rgba(8, 20, 15, 0.04) 100%); }
+.hero[data-shader="running"] .hero__tile, .hero[data-shader="paused"] .hero__tile { background: rgba(4, 30, 22, 0.38); }
+.hero__actions { display: flex; flex-wrap: wrap; gap: 0 var(--space-6); margin-top: calc(-1 * var(--space-3)); }
+.hero__rate { display: flex; flex-direction: column; gap: var(--space-1); }
+
+/* ---- phase 5: "Más de este mes" ---- */
+.more-list {
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card);
+  display: flex; flex-direction: column; padding: 0 var(--space-6);
+}
+.more-list__item {
+  min-height: 60px; padding: 10px 0; display: flex; align-items: center; gap: var(--space-4);
+  color: var(--color-ink); border-bottom: 1px solid var(--color-divider);
+}
+.more-list__item:last-child { border-bottom: none; }
+.more-list__item:hover { color: var(--color-ink); }
+
+/* ---- phase 5: live update and offline notices ---- */
+.update-notice, .offline-banner {
+  width: calc(100% - 2 * var(--space-7)); max-width: calc(var(--page-max) - 2 * var(--space-7)); margin: var(--space-3) auto 0;
+  border-radius: var(--radius-input); font-size: var(--text-sm);
+}
+.update-notice {
+  display: flex; align-items: center; gap: var(--space-3); padding: 0 0 0 var(--space-5);
+  background: var(--color-surface); border: 1px solid var(--color-border); color: var(--color-ink);
+}
+.update-notice__dot { width: 8px; height: 8px; border-radius: 4px; background: var(--color-accent); flex-shrink: 0; }
+.update-notice__text { flex-grow: 1; min-width: 0; padding: var(--space-3) 0; overflow-wrap: anywhere; }
+.update-notice__detail, .update-notice__when { color: var(--color-muted); }
+.update-notice__link { min-height: var(--touch); display: inline-flex; align-items: center; font-weight: var(--weight-semibold); padding: 0 var(--space-2); }
+.update-notice__close {
+  min-width: var(--touch); min-height: var(--touch); border: none; background: none; color: var(--color-muted);
+  font-size: 20px; line-height: 1; border-radius: var(--radius-input);
+}
+.offline-banner {
+  display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-4) var(--space-6);
+  background: #FBF3E3; border: 1px solid #E3CFA4; color: var(--color-ink);
+}
+.input--code { font-family: var(--font-display); font-size: var(--text-xl); letter-spacing: 0.3em; }
+.update-notice__when { white-space: nowrap; }

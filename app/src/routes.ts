@@ -42,7 +42,11 @@ export const AppRoute = Route.union({
   EditMonth: Route.make("/mes/:monthId/editar", monthParams),
   CloseMonth: Route.make("/mes/:monthId/cerrar", monthParams),
   Compare: Route.make("/mes/:monthId/comparar", monthParams),
-  Month: Route.make("/mes/:monthId", monthParams),
+  /** `efecto=cierre`: the month was just closed; the Mes screen plays the closing effect once. */
+  Month: Route.make("/mes/:monthId", {
+    params: { monthId: Schema.String },
+    search: { efecto: Schema.optional(Schema.Literals(["cierre"])) }
+  }),
   NotFound: Route.make("/*")
 })
 export type AppRoute = typeof AppRoute.Type
