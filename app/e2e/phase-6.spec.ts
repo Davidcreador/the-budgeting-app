@@ -11,11 +11,11 @@ const scrollY = (page: Page) => page.evaluate(() => Math.round(window.scrollY))
 const entryIndex = (page: Page) =>
   page.evaluate(() => (window.history.state as { "@effect/ui"?: { index?: number } } | null)?.["@effect/ui"]?.index)
 
-test("bottom bar: the four places on every screen, the current one marked, Mes and Historial keep the month", async ({ page }) => {
+test("bottom bar: the five places on every screen, the current one marked, Mes and Historial keep the month", async ({ page }) => {
   const errors = collectErrors(page)
   const monthId = await createDecember(page)
   const bar = page.getByTestId("tab-bar")
-  await expect(bar.getByRole("link")).toHaveText(["Mes", "Historial", "Gastos base", "Meses"])
+  await expect(bar.getByRole("link")).toHaveText(["Mes", "Súper", "Historial", "Base", "Meses"])
   await expect(bar.locator("[aria-current=page]")).toHaveText("Mes")
   await shot(page, "01-month-with-tab-bar", false)
 

@@ -45,6 +45,23 @@ test('a trip starts from the usual list, once; ticking stamps who and the totals
   assert.equal((await one(db, `select count(*)::int n from public.changes where table_name like 'grocery%'`)).n, 0);
 });
 
+test('a trip opened before the list had anything takes the list once it has products, and only then', async () => {
+  const db = await freshDb();
+  const id = await as(db, DAVID, trip);
+  assert.deepEqual(await as(db, DAVID, (tx) => items(tx, id)), []);
+  await as(db, PAU, usual);
+  assert.equal(await as(db, PAU, trip), id);
+  assert.equal((await as(db, PAU, (tx) => items(tx, id))).length, 4);
+  // Now it has lines: later additions to the usual list do not join this trip.
+  await as(db, DAVID, (tx) => tx.query(`insert into public.grocery_items (name, sort_order) values ('Café', 9)`));
+  await as(db, DAVID, trip);
+  assert.equal((await as(db, DAVID, (tx) => items(tx, id))).length, 4);
+  // Not even after every line was taken off: removed lines still count as "had lines".
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_trip_items set removed_at = now() where trip_id = $1`, [id]));
+  await as(db, DAVID, trip);
+  assert.deepEqual(await as(db, DAVID, (tx) => items(tx, id)), []);
+});
+
 test('adding: only this time, or also to the usual list; removing from a trip', async () => {
   const db = await freshDb();
   await as(db, DAVID, usual);

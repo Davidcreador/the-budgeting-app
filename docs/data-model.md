@@ -173,6 +173,19 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
 - `month_comparison_preview(period_start, exclude_base_ids)`: `month_comparison` for a month that does
   not exist yet (active base expenses minus exclusions vs the month before `period_start`).
 
+## Groceries ("Súper", migration `20261204000100_groceries.sql`)
+
+- `grocery_items`: the usual list. `price_crc` is an estimate for the whole line; `active = false` removes.
+- `grocery_trips`: a shopping trip; a partial unique index allows one open trip. `paid_crc` and `expense_id`
+  are set when it is finished and noted. A finished trip and its lines cannot change.
+- `grocery_trip_items`: the checklist, copied from the active usual list by `grocery_current_trip()` when the
+  trip starts (or when an open trip is still empty). `checked_by` is stamped by trigger from `auth.uid()`.
+  `item_id` null = added for this trip only. `removed_at` takes a line off the trip.
+- Totals: `grocery_trip_summary` (count, in cart, estimated total, left) and `grocery_list_summary`.
+- `grocery_finish_trip(trip, paid, expense)`: with an expense, sets `paid_at` (if not paid) and
+  `actual_amount_crc = paid` on it, an ordinary audited write refused in a closed month; then closes the trip.
+- Access: household members only (RLS), no deletes. Not written to `changes`, on purpose.
+
 ## Deviations from the spec
 
 - Added `created_by`, `created_at`, `updated_at` to `pay_periods` (consistency, audit).

@@ -16,6 +16,10 @@ import { AsyncResult } from "effect/reactivity"
 import { HomePage } from "./pages/HomePage.ts"
 import { AccountPage } from "./pages/cuenta/AccountPage.ts"
 import { SignInPage } from "./pages/entrar/SignInPage.ts"
+import { GroceriesPage } from "./pages/super/GroceriesPage.ts"
+import { GroceryFinishPage } from "./pages/super/GroceryFinishPage.ts"
+import { GroceryListPage } from "./pages/super/GroceryListPage.ts"
+import { GroceryProductPage } from "./pages/super/GroceryProductPage.ts"
 import { AddExpensePage } from "./pages/mes/agregar/AddExpensePage.ts"
 import { EditMonthPage } from "./pages/mes/editar/EditMonthPage.ts"
 import { ExtraPage } from "./pages/mes/extra/ExtraPage.ts"
@@ -40,6 +44,13 @@ export const routeMonthId = (route: AppRoute): string | null =>
     Home: () => null,
     SignIn: () => null,
     Account: () => null,
+    Groceries: () => null,
+    GroceryAdd: () => null,
+    GroceryTripItem: () => null,
+    GroceryFinish: () => null,
+    GroceryList: () => null,
+    GroceryListNew: () => null,
+    GroceryListItem: () => null,
     NewMonth: () => null,
     Months: () => null,
     NotFound: () => null,
@@ -59,7 +70,7 @@ export const routeMonthId = (route: AppRoute): string | null =>
   })
 const fromMonth = (mes: string | undefined): string | null => (mes === undefined || mes === "" || mes === "nuevo" ? null : mes)
 
-export type AppTab = "month" | "history" | "base" | "months"
+export type AppTab = "month" | "super" | "history" | "base" | "months"
 
 /** Which tab of the bottom bar a route sits under. */
 export const routeTab = (route: AppRoute): AppTab | null =>
@@ -81,6 +92,13 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     NewBaseExpense: () => "base" as const,
     EditBaseExpense: () => "base" as const,
     Months: () => "months" as const,
+    Groceries: () => "super" as const,
+    GroceryAdd: () => "super" as const,
+    GroceryTripItem: () => "super" as const,
+    GroceryFinish: () => "super" as const,
+    GroceryList: () => "super" as const,
+    GroceryListNew: () => "super" as const,
+    GroceryListItem: () => "super" as const,
     Account: () => null,
     NotFound: () => null
   })
@@ -252,6 +270,8 @@ const TabIcon = AppDef.fragment((h, tab: AppTab) => {
     .attr("stroke-linejoin", "round")
   return tab === "month"
     ? svg.children(h.path.attr("d", "M3 10.5 12 3l9 7.5"), h.path.attr("d", "M5 9.5V20h14V9.5"))
+    : tab === "super"
+    ? svg.children(h.path.attr("d", "M3 4h2l2.4 11h10.2L20 7H6.2"), h.path.attr("d", "M9 20h.01"), h.path.attr("d", "M17 20h.01"))
     : tab === "history"
     ? svg.children(h.path.attr("d", "M3 12a9 9 0 1 0 3-6.7"), h.path.attr("d", "M3 4v4h4"), h.path.attr("d", "M12 7v5l3 2"))
     : tab === "base"
@@ -260,19 +280,20 @@ const TabIcon = AppDef.fragment((h, tab: AppTab) => {
 })
 
 /**
- * The bottom bar: the four places of the app, always one tap away. "Mes" and "Historial" open
+ * The bottom bar: the five places of the app, always one tap away. "Mes" and "Historial" open
  * the month last looked at (the latest one when none was opened yet).
  */
 const TabBar = AppDef.fragment((h, route: AppRoute, monthId: string | null) => {
   const current = routeTab(route)
   const tabs: ReadonlyArray<{ readonly tab: AppTab; readonly label: string; readonly href: string }> = [
     { tab: "month", label: "Mes", href: monthId !== null ? AppRoute.Month.href({ params: { monthId } }) : AppRoute.Home.href() },
+    { tab: "super", label: "Súper", href: AppRoute.Groceries.href() },
     {
       tab: "history",
       label: "Historial",
       href: monthId !== null ? AppRoute.MonthHistory.href({ params: { monthId } }) : AppRoute.Home.href()
     },
-    { tab: "base", label: "Gastos base", href: AppRoute.BaseExpenses.href({ search: monthId !== null ? { mes: monthId } : {} }) },
+    { tab: "base", label: "Base", href: AppRoute.BaseExpenses.href({ search: monthId !== null ? { mes: monthId } : {} }) },
     { tab: "months", label: "Meses", href: AppRoute.Months.href() }
   ]
   return h.nav.class("tab-bar").attr("aria-label", "Secciones").attr("data-testid", "tab-bar").children(
@@ -299,6 +320,15 @@ const PasswordOffer = AppDef.fragment((h) =>
 
 const Screen = AppDef.fragment((h, route: AppRoute, user: User) =>
   AppRoute.match(route, {
+    Groceries: () => GroceriesPage(h, { key: "groceries" }),
+    GroceryAdd: () => GroceryProductPage(h, { key: "grocery-trip-new", props: { place: "trip-new", id: null } }),
+    GroceryTripItem: ({ params }) =>
+      GroceryProductPage(h, { key: `grocery-line-${params.lineId}`, props: { place: "trip-edit", id: params.lineId } }),
+    GroceryFinish: () => GroceryFinishPage(h, { key: "grocery-finish" }),
+    GroceryList: () => GroceryListPage(h, { key: "grocery-list" }),
+    GroceryListNew: () => GroceryProductPage(h, { key: "grocery-list-new", props: { place: "list-new", id: null } }),
+    GroceryListItem: ({ params }) =>
+      GroceryProductPage(h, { key: `grocery-item-${params.itemId}`, props: { place: "list-edit", id: params.itemId } }),
     Account: () => AccountPage(h, { key: "account", props: { mode: h.props.mode, userId: user.id, name: user.name, email: user.email } }),
     Home: () => HomePage(h, { key: "home" }),
     SignIn: () => HomePage(h, { key: "home" }),

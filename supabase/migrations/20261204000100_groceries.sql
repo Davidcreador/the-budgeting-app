@@ -168,6 +168,7 @@ where e.deleted_at is null and e.paid_at is null and m.closed_at is null;
 -- ---------------------------------------------------------------------------
 
 -- The open trip; when there is none, a new one starting from the usual list.
+-- (An open trip that is still empty is filled from the list too.)
 create function public.grocery_current_trip() returns uuid
 language plpgsql
 security invoker
@@ -177,15 +178,19 @@ declare
   v_trip uuid;
 begin
   select id into v_trip from public.grocery_trips where finished_at is null;
-  if found then
+  if not found then
+    begin
+      insert into public.grocery_trips default values returning id into v_trip;
+    exception when unique_violation then        -- the other person started it at the same moment
+      select id into v_trip from public.grocery_trips where finished_at is null;
+      return v_trip;
+    end;
+  end if;
+  -- A trip that never had a line takes the usual list as it is now: the first time, the trip
+  -- exists (the screen was opened) before anything was written on the list.
+  if exists (select 1 from public.grocery_trip_items where trip_id = v_trip) then
     return v_trip;
   end if;
-  begin
-    insert into public.grocery_trips default values returning id into v_trip;
-  exception when unique_violation then          -- the other person started it at the same moment
-    select id into v_trip from public.grocery_trips where finished_at is null;
-    return v_trip;
-  end;
   insert into public.grocery_trip_items (trip_id, item_id, name, quantity, price_crc, sort_order)
   select v_trip, g.id, g.name, g.quantity, g.price_crc, g.sort_order
   from public.grocery_items g
