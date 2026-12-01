@@ -6,7 +6,8 @@
 //  - `sqlTruth` runs the same migrations on PGlite in Node and returns what the database
 //    views say, so UI numbers are asserted against the SQL, not against constants.
 import { expect, type Page, test as base } from "@playwright/test"
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
+import { PNG } from "pngjs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { PGlite } from "@electric-sql/pglite"
@@ -15,13 +16,44 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, "..", "..")
 export const EVIDENCE_DIR = path.join(repo, "docs", "evidence", "phase-1")
 
+/**
+ * Two runs can differ by antialiasing noise only (a value of 1 or 2 in a few corner pixels
+ * of rounded borders): then the committed file is kept, so a second run leaves git clean.
+ * Any real change (a larger difference, or more than 0.2 % of the pixels) is written.
+ */
+const sameWithinNoise = async (file: string, next: Buffer): Promise<boolean> => {
+  let previous: Buffer
+  try {
+    previous = await readFile(file)
+  } catch {
+    return false
+  }
+  const a = PNG.sync.read(previous)
+  const b = PNG.sync.read(next)
+  if (a.width !== b.width || a.height !== b.height) return false
+  let differing = 0
+  for (let i = 0; i < a.data.length; i += 4) {
+    const d = Math.max(
+      Math.abs(a.data[i]! - b.data[i]!),
+      Math.abs(a.data[i + 1]! - b.data[i + 1]!),
+      Math.abs(a.data[i + 2]! - b.data[i + 2]!)
+    )
+    if (d > 2) return false
+    if (d > 0) differing++
+  }
+  return differing <= (a.width * a.height) / 500
+}
+
 export const shotIn = (phase: string) => async (page: Page, name: string, fullPage = true) => {
   await page.evaluate(() => document.fonts.ready)
   // No focus ring or hover in committed screenshots: whether a field still has focus when the
   // picture is taken depends on timing, and the pictures must be the same on every run.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.mouse.move(0, 0)
-  await page.screenshot({ path: path.join(repo, "docs", "evidence", phase, `${name}.png`), fullPage })
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  const file = path.join(repo, "docs", "evidence", phase, `${name}.png`)
+  const png = await page.screenshot({ fullPage })
+  if (!(await sameWithinNoise(file, png))) await writeFile(file, png)
 }
 
 export const shot = shotIn("phase-1")
