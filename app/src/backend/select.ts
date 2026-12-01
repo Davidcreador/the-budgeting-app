@@ -7,12 +7,14 @@
 import type { BackendError } from "#domain/Budget"
 import { Effect, Layer } from "effect"
 import type { Reactivity } from "effect/reactivity"
-import type { Backend, BackendMode } from "./Backend.ts"
+import { Backend, type BackendMode, type BackendShape } from "./Backend.ts"
 import { sealInspector } from "./inspector.ts"
 
 export interface BackendChoice {
   readonly mode: BackendMode
   readonly reset: boolean
+  /** Local mode, tests only (?delay=<ms>): every read waits this long, so loading states show. */
+  readonly readDelayMs: number
 }
 
 export const chooseBackend = (env: ImportMetaEnv, search: string): BackendChoice => {
@@ -20,10 +22,28 @@ export const chooseBackend = (env: ImportMetaEnv, search: string): BackendChoice
   const url = env.VITE_SUPABASE_URL ?? ""
   const key = env.VITE_SUPABASE_PUBLISHABLE_KEY ?? ""
   const forceLocal = params.has("local")
+  const mode = url !== "" && key !== "" && !forceLocal ? "supabase" : "local"
+  const delay = Number(params.get("delay") ?? "0")
   return {
-    mode: url !== "" && key !== "" && !forceLocal ? "supabase" : "local",
-    reset: params.has("reset")
+    mode,
+    reset: params.has("reset"),
+    readDelayMs: mode === "local" && Number.isFinite(delay) && delay > 0 ? Math.min(delay, 10_000) : 0
   }
+}
+
+/** Every read (get* / list* / preview* methods and currentUser) waits `ms` first. */
+export const delayReads = (backend: BackendShape, ms: number): BackendShape => {
+  if (ms <= 0) return backend
+  const out: Record<string, unknown> = { ...backend }
+  for (const [name, member] of Object.entries(backend)) {
+    if (!/^(get|list|preview)/.test(name)) continue
+    out[name] = typeof member === "function"
+      ? (...args: ReadonlyArray<unknown>) => Effect.delay((member as (...a: ReadonlyArray<unknown>) => Effect.Effect<unknown>)(...args), ms)
+      : Effect.isEffect(member)
+      ? Effect.delay(member, ms)
+      : member
+  }
+  return out as unknown as BackendShape
 }
 
 const LOCAL_DB = "idb://presupuesto-local"
@@ -55,6 +75,9 @@ export const backendLayer = (
       Effect.gen(function*() {
         if (choice.reset) yield* deleteLocalDatabase
         const [local, sql] = yield* Effect.promise(() => Promise.all([import("./LocalBackend.ts"), import("./sql.ts")]))
-        return local.layer({ sql: sql.sqlSources, dataDir: LOCAL_DB, keyStore: local.localStorageKeyStore, exposeInspector: true })
+        const layer = local.layer({ sql: sql.sqlSources, dataDir: LOCAL_DB, keyStore: local.localStorageKeyStore, exposeInspector: true })
+        return choice.readDelayMs > 0
+          ? Layer.effect(Backend, Backend.useSync((b) => delayReads(b, choice.readDelayMs))).pipe(Layer.provide(layer))
+          : layer
       })
     )

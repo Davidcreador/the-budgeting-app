@@ -459,6 +459,33 @@ describe("LocalBackend live updates", () => {
     expect(invalidations).toBe(2)
   })
 
+  it("a change written by the other person reaches this session through the local realtime path (NOTIFY)", async () => {
+    const { backend, db, reactivity, monthId } = await signedInWithDecember()
+    let invalidations = 0
+    reactivity.registerUnsafe(["budget"], () => invalidations++)
+    const notices = Effect.runFork(Stream.runCollect(Stream.take(backend.changes, 1)))
+    await new Promise((r) => setTimeout(r, 10))
+    // Written outside this Backend, as Pau (the way PostgREST runs a request), not quiet.
+    await db.transaction(async (tx) => {
+      await tx.exec("set local role authenticated")
+      await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [PAU.id])
+      await tx.query("update public.months set note = 'de Pau' where id = $1", [monthId])
+    })
+    const [notice] = await Effect.runPromise(Fiber.join(notices))
+    expect(notice).toMatchObject({ source: "remote", table: "months", monthId, changedBy: PAU.id })
+    expect(invalidations).toBe(1)
+    const entry = await run(backend.getChange(notice!.changeId!))
+    expect(entry).toMatchObject({ changedByName: "Pau", tableName: "months", action: "updated" })
+    // The signed-in user's own writes are not announced twice; a quiet write is not announced.
+    await run(backend.updateMonth(monthId, { note: "de David" }))
+    await db.transaction(async (tx) => {
+      await tx.query("select set_config('presupuesto.quiet', 'on', true)")
+      await tx.query("update public.months set note = 'callado' where id = $1", [monthId])
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(invalidations).toBe(2)
+  })
+
   it("is a valid Layer that needs only Reactivity", async () => {
     const { layer } = await import("./LocalBackend.ts")
     const program = Effect.gen(function*() {

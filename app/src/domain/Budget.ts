@@ -342,6 +342,9 @@ export const BackendErrorReason = Schema.Literals([
   "invalid",       // a rule or constraint rejected the values
   "unsupported",   // not available in this backend / mode
   "auth",          // not signed in, bad code, ...
+  "expired",       // sign-in code or link expired / already used
+  "rate_limited",  // too many sign-in emails / attempts; try again later
+  "offline",       // read-only: no connection, showing the last loaded data; nothing was written
   "network",
   "unknown"
 ])

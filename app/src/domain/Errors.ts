@@ -25,6 +25,12 @@ export const errorText = (error: BackendError): string => {
       return "Esto no se puede hacer aquí."
     case "auth":
       return "No se pudo iniciar sesión. Revise el correo o el código."
+    case "expired":
+      return "El código no es correcto, o el código o el enlace ya venció o ya se usó. Revise el correo más reciente o pida uno nuevo."
+    case "rate_limited":
+      return "Se pidieron demasiados correos seguidos. Espere unos minutos y vuelva a intentarlo."
+    case "offline":
+      return "Sin conexión: está viendo los datos guardados y no se puede guardar nada. No se guardó ningún cambio; inténtelo cuando vuelva la conexión."
     case "network":
       return "Sin conexión. Intente de nuevo cuando tenga internet."
     case "unknown":

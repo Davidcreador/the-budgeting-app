@@ -47,6 +47,21 @@ export interface ChangeNotice {
   readonly source: "self" | "remote"
   readonly table?: string | undefined
   readonly monthId?: string | null | undefined
+  /** Remote notices: the `changes` row that announced it (realtime insert / local NOTIFY). */
+  readonly changeId?: number | undefined
+  /** Remote notices: who made it (`changes.changed_by`); null when written outside any user. */
+  readonly changedBy?: string | null | undefined
+}
+
+/**
+ * Whether the data on screen is live. Supabase mode with the offline cache: `online: false`
+ * means a read failed for lack of network and the screen shows the copy saved at `cachedAt`;
+ * every write is refused (BackendError "offline") until the connection is back. Local mode
+ * is always online.
+ */
+export interface ConnectionState {
+  readonly online: boolean
+  readonly cachedAt: string | null
 }
 
 export interface BackendShape {
@@ -150,6 +165,8 @@ export interface BackendShape {
   readonly getHistorySummary: (monthId: string) => Effect.Effect<HistorySummary, BackendError>
   /** Base expense changes (month_id null), newest first. */
   readonly getBaseHistory: Effect.Effect<ReadonlyArray<HistoryEntry>, BackendError>
+  /** One change_history row by id (the "Actualizado" notice says who changed what). */
+  readonly getChange: (changeId: number) => Effect.Effect<HistoryEntry, BackendError>
   /** undo_change: "Deshacer" / "Restaurar". Returns the id of the change the undo wrote. */
   readonly undoChange: (changeId: number) => Effect.Effect<number, BackendError>
 
@@ -165,6 +182,8 @@ export interface BackendShape {
   // ---- live updates ----
   /** Emits after every data change (own writes and remote ones). Queries refresh via Reactivity anyway. */
   readonly changes: Stream.Stream<ChangeNotice>
+  /** Current connection state first, then every change of it. */
+  readonly connection: Stream.Stream<ConnectionState>
 }
 
 export class Backend extends Context.Service<Backend, BackendShape>()("budget/Backend") {}

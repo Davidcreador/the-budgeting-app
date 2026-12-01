@@ -2,10 +2,13 @@
 // supabase/migrations. It mirrors LocalBackend call for call (same views, same functions,
 // same row mappers in rows.ts), so behaviour proven with LocalBackend carries over.
 //
-// STATUS: NOT YET RUN AGAINST THE LIVE PROJECT. This build machine cannot reach Supabase,
-// so this file is type-checked only. Before relying on it, sign in on a real project and
-// walk through: magic link + 6-digit code, create a month, mark paid, undo, realtime
-// update from a second device. See app/README.md "Supabase mode".
+// STATUS: NOT YET RUN AGAINST THE LIVE PROJECT. This build machine cannot reach Supabase.
+// What is tested here: unit tests with a fake supabase-js client (SupabaseBackend.test.ts:
+// auth errors, session restore, realtime channel lifecycle, offline cache) and an e2e run of
+// the production build against a fake Supabase HTTP API served by Playwright
+// (e2e/phase-5-supabase.spec.ts: sign-in screens, offline read-only month). The real project
+// (Auth emails, RLS through PostgREST, Realtime delivery) is checked with the owner's
+// checklist in docs/SETUP.md.
 //
 // Project settings this code expects:
 //   - Auth: email provider on, public sign-ups OFF (invite-only), the two emails in
@@ -22,10 +25,11 @@ import {
   type MonthPatch,
   type User
 } from "#domain/Budget"
-import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js"
+import { createClient, type RealtimeChannel, type Session, type SupabaseClient } from "@supabase/supabase-js"
 import { Effect, Layer, Option, PubSub, Queue, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
+import { indexedDbSnapshotStore, makeOfflineCache, type SnapshotStore } from "./OfflineCache.ts"
 import {
   type Row,
   toBackendError,
@@ -48,6 +52,32 @@ export interface SupabaseBackendOptions {
   readonly url: string
   readonly publishableKey: string
   readonly now?: (() => Date) | undefined
+  /** Offline copies of the last loaded month (IndexedDB in the browser; memory in tests). */
+  readonly snapshots?: SnapshotStore | undefined
+  /** navigator.onLine (tests pass their own). */
+  readonly browserOnline?: (() => boolean) | undefined
+}
+
+/** The Realtime channel name; one per signed-in session. */
+export const REALTIME_CHANNEL = "budget-changes"
+
+/**
+ * Auth errors (supabase-js AuthError: `status`, `code` = GoTrue's error_code) to BackendError.
+ * Covers the cases the sign-in screen distinguishes; see SignInPage.
+ */
+export const toAuthError = (cause: unknown): BackendError => {
+  if (cause instanceof BackendError) return cause
+  const e = (cause ?? {}) as { readonly status?: unknown; readonly code?: unknown; readonly message?: unknown; readonly name?: unknown }
+  const status = typeof e.status === "number" ? e.status : 0
+  const code = typeof e.code === "string" ? e.code : ""
+  const message = typeof e.message === "string" ? e.message : String(cause)
+  const reason = status === 429 || /rate_limit|rate limit/i.test(`${code} ${message}`) ? "rate_limited"
+    : code === "otp_expired" || /expired|invalid/i.test(message) && /token|otp|link|code/i.test(message) ? "expired"
+    : code === "otp_disabled" || code === "signup_disabled" || code === "user_not_found" || /signups not allowed/i.test(message)
+    ? "not_allowed"
+    : e.name === "AuthRetryableFetchError" || /fetch|network/i.test(message) ? "network"
+    : "auth"
+  return new BackendError({ reason, message: code !== "" ? `${code}: ${message}` : message })
 }
 
 /** The shape every supabase-js builder resolves to. */
@@ -82,37 +112,99 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
 
     const notify = (notice: ChangeNotice) =>
       Effect.andThen(PubSub.publish(changesHub, notice), reactivity.invalidate(BudgetKeys))
+    // Every write: refused while offline (never queued), announced when it worked.
     const write = <A>(table: string, effect: Effect.Effect<A, BackendError>) =>
-      Effect.tap(effect, () => notify({ source: "self", table }))
+      cache.guardWrite.pipe(Effect.andThen(effect), Effect.tap(() => notify({ source: "self", table })))
+
+    const cache = yield* makeOfflineCache({
+      store: options.snapshots ?? indexedDbSnapshotStore(),
+      now,
+      browserOnline: options.browserOnline
+    })
 
     const userOf = (session: Session | null): Effect.Effect<Option.Option<User>, BackendError> =>
       session === null
         ? Effect.succeed(Option.none())
+        : cache.browserOffline()
+        ? Effect.flatMap(cache.rememberedUser(session.user.id), (user) =>
+          Option.isSome(user) ? Effect.succeed(user) : Effect.fail(new BackendError({ reason: "network", message: "offline" })))
         : run<{ id: string; name: string } | null>(() =>
           client.from("profiles").select("id, name").eq("id", session.user.id).maybeSingle()
         ).pipe(
           Effect.flatMap((profile) =>
             profile === null
               ? Effect.fail(new BackendError({ reason: "not_allowed", message: "no household profile for this account" }))
-              : Effect.succeed(Option.some({ id: profile.id, name: profile.name, email: session.user.email ?? null }))
-          )
+              : Effect.succeed({ id: profile.id, name: profile.name, email: session.user.email ?? null })
+          ),
+          Effect.tap(cache.rememberUser),
+          Effect.map(Option.some),
+          // Offline: the session is stored on the phone, the profile is not reachable. Use the
+          // user remembered from the last online read of this same account.
+          Effect.catchIf(cache.isNetwork, (error) =>
+            Effect.flatMap(cache.rememberedUser(session.user.id), (user) => Option.isSome(user) ? Effect.succeed(user) : Effect.fail(error)))
         )
 
     const currentSession = run(() => client.auth.getSession().then(({ data, error }) => ({ data: data.session, error })))
 
-    // Realtime: every insert into public.changes (RLS applies) is a change somewhere.
-    const channel = client
-      .channel("budget-changes")
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "changes" }, (payload) => {
-        const row = payload.new as Row
-        Effect.runFork(notify({
-          source: "remote",
-          table: typeof row.table_name === "string" ? row.table_name : undefined,
-          monthId: typeof row.month_id === "string" ? row.month_id : null
-        }))
+    // ---- Realtime ----
+    // Every insert into public.changes is a change somewhere (RLS applies to Realtime, so the
+    // channel must carry the user's JWT: supabase-js passes it with realtime.setAuth on
+    // INITIAL_SESSION / SIGNED_IN / TOKEN_REFRESHED). The channel lives only while signed in:
+    // opened on a session, removed on SIGNED_OUT and when the Layer closes. realtime-js rejoins
+    // by itself after CHANNEL_ERROR / TIMED_OUT / a dropped socket; every SUBSCRIBED refreshes
+    // the queries once, so changes missed while disconnected show up.
+    let signedInUserId: string | null = null
+    let channel: RealtimeChannel | null = null
+
+    const onChangeInserted = (payload: { readonly new: unknown }) => {
+      const row = (payload.new ?? {}) as Row
+      const changedBy = typeof row.changed_by === "string" ? row.changed_by : null
+      // Our own writes were announced already by `write`.
+      if (changedBy !== null && changedBy === signedInUserId) return
+      Effect.runFork(notify({
+        source: "remote",
+        table: typeof row.table_name === "string" ? row.table_name : undefined,
+        monthId: typeof row.month_id === "string" ? row.month_id : null,
+        changeId: typeof row.id === "number" ? row.id : row.id === undefined || row.id === null ? undefined : Number(row.id),
+        changedBy
+      }))
+    }
+    const openChannel = () => {
+      if (channel !== null) return
+      channel = client
+        .channel(REALTIME_CHANNEL)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "changes" }, onChangeInserted)
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") Effect.runFork(reactivity.invalidate(BudgetKeys))
+        })
+    }
+    const closeChannel = () => {
+      const current = channel
+      channel = null
+      if (current !== null) void client.removeChannel(current)
+    }
+    const authListener = client.auth.onAuthStateChange((event, session) => {
+      if (session !== null && event !== "SIGNED_OUT") {
+        if (signedInUserId !== null && signedInUserId !== session.user.id) closeChannel()
+        signedInUserId = session.user.id
+        openChannel()
+      } else {
+        signedInUserId = null
+        closeChannel()
+      }
+    })
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        authListener.data.subscription.unsubscribe()
+        closeChannel()
       })
-    channel.subscribe()
-    yield* Effect.addFinalizer(() => Effect.promise(() => client.removeChannel(channel)))
+    )
+    // Back online (browser event): refresh, which also leaves the offline state.
+    if (typeof globalThis.addEventListener === "function") {
+      const onOnline = () => Effect.runFork(Effect.andThen(cache.retry, reactivity.invalidate(BudgetKeys)))
+      globalThis.addEventListener("online", onOnline)
+      yield* Effect.addFinalizer(() => Effect.sync(() => globalThis.removeEventListener("online", onOnline)))
+    }
 
     const update = (table: string, id: string, columns: Record<string, unknown>, guard?: (q: any) => any) =>
       write(
@@ -190,13 +282,31 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       ),
       localUsers: Effect.succeed([]),
       signInAs: () => Effect.fail(new BackendError({ reason: "unsupported", message: "local users only in local mode" })),
+      // An address that may not sign in (not invited / not allowlisted: GoTrue answers
+      // "Signups not allowed for otp") is treated exactly like a sent email, so the screen
+      // never tells whether an address has an account.
       sendMagicLink: (email, redirectTo) =>
-        run(() =>
-          client.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: redirectTo, shouldCreateUser: false } })
-        ).pipe(Effect.asVoid, Effect.mapError((e) => (e.reason === "unknown" ? new BackendError({ reason: "auth", message: e.message }) : e))),
+        Effect.tryPromise({
+          try: async () => {
+            const { error } = await client.auth.signInWithOtp({
+              email: email.trim(),
+              options: { emailRedirectTo: redirectTo, shouldCreateUser: false }
+            })
+            if (error !== null) throw error
+          },
+          catch: toAuthError
+        }).pipe(Effect.catchIf((e) => e.reason === "not_allowed", () => Effect.void)),
       verifyEmailCode: (email, code) =>
-        run(() => client.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "email" })).pipe(
-          Effect.mapError((e) => new BackendError({ reason: "auth", message: e.message })),
+        Effect.tryPromise({
+          try: async () => {
+            const { data, error } = await client.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "email" })
+            if (error !== null) throw error
+            return data
+          },
+          catch: toAuthError
+        }).pipe(
+          // A wrong code and an unknown address read the same: "expired or not valid".
+          Effect.mapError((e) => (e.reason === "not_allowed" ? new BackendError({ reason: "expired", message: e.message }) : e)),
           Effect.flatMap((data) => userOf(data.session)),
           Effect.flatMap((user) =>
             Option.match(user, {
@@ -206,23 +316,33 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
           ),
           Effect.tap(() => reactivity.invalidate(BudgetKeys))
         ),
-      signOut: run(() => client.auth.signOut()).pipe(Effect.asVoid),
+      // Local scope: works offline too (the session is removed from this device; other devices stay signed in).
+      signOut: run(() => client.auth.signOut({ scope: "local" })).pipe(
+        Effect.asVoid,
+        Effect.ensuring(Effect.andThen(cache.forget, Effect.sync(closeChannel)))
+      ),
 
       // ---- months ----
-      listMonths: run<ReadonlyArray<Row>>(() =>
-        client.from("month_summary").select("id:month_id, label, period_start, closed_at, remaining")
-          .order("period_start", { ascending: false })
-      ).pipe(Effect.map((rows) => rows.map(toMonthListItem))),
+      listMonths: cache.cached(
+        "months",
+        run<ReadonlyArray<Row>>(() =>
+          client.from("month_summary").select("id:month_id, label, period_start, closed_at, remaining")
+            .order("period_start", { ascending: false })
+        ).pipe(Effect.map((rows) => rows.map(toMonthListItem)))
+      ),
       getMonthSummary: monthSummary,
       getPayPeriods: payPeriods,
       getMonthView: (monthId) =>
-        Effect.all({
-          summary: monthSummary(monthId),
-          payPeriods: payPeriods(monthId),
-          expenses: expenses(monthId, false),
-          extra: extraBalance(monthId),
-          history: historySummary(monthId)
-        }, { concurrency: "unbounded" }),
+        cache.cached(
+          `month-view:${monthId}`,
+          Effect.all({
+            summary: monthSummary(monthId),
+            payPeriods: payPeriods(monthId),
+            expenses: expenses(monthId, false),
+            extra: extraBalance(monthId),
+            history: historySummary(monthId)
+          }, { concurrency: "unbounded" })
+        ),
       createMonthFromBase: (input) =>
         write(
           "months",
@@ -281,12 +401,12 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         ),
       updateExpense: (expenseId, patch: ExpensePatch) => update("expenses", expenseId, toColumns(patch)),
       saveExpense: (expenseId, edit) =>
-        Effect.flatMap(getExpense(expenseId), (current) => {
+        Effect.flatMap(Effect.andThen(cache.guardWrite, getExpense(expenseId)), (current) => {
           const columns = expenseEditColumns(current, edit, nowIso())
           return Object.keys(columns).length === 0 ? Effect.void : update("expenses", expenseId, columns)
         }),
       setExpensePaid: (expenseId, paid, actualAmountCrc) =>
-        Effect.flatMap(getExpense(expenseId), (current) => {
+        Effect.flatMap(Effect.andThen(cache.guardWrite, getExpense(expenseId)), (current) => {
           if (!paid) {
             return current.paidAt === null ? Effect.void : update("expenses", expenseId, { paid_at: null })
           }
@@ -303,11 +423,14 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       // ---- extra income ----
       getExtraBalance: extraBalance,
       listExtraIncome: (monthId, opts) =>
-        run<ReadonlyArray<Row>>(() => {
-          let q = client.from("extra_income").select("*").eq("month_id", monthId)
-          if (opts?.includeDeleted !== true) q = q.is("deleted_at", null)
-          return q.order("created_at")
-        }).pipe(Effect.map((rows) => rows.map(toExtraIncome))),
+        cache.cached(
+          `extras:${monthId}:${opts?.includeDeleted === true ? "all" : "live"}`,
+          run<ReadonlyArray<Row>>(() => {
+            let q = client.from("extra_income").select("*").eq("month_id", monthId)
+            if (opts?.includeDeleted !== true) q = q.is("deleted_at", null)
+            return q.order("created_at")
+          }).pipe(Effect.map((rows) => rows.map(toExtraIncome)))
+        ),
       addExtraIncome: (input) =>
         write(
           "extra_income",
@@ -384,10 +507,15 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
 
       // ---- history ----
       getMonthHistory: (monthId) =>
-        run<ReadonlyArray<Row>>(() => client.rpc("month_history", { p_month_id: monthId })).pipe(
-          Effect.map((rows) => rows.map(toHistoryEntry))
+        cache.cached(
+          `history:${monthId}`,
+          run<ReadonlyArray<Row>>(() => client.rpc("month_history", { p_month_id: monthId })).pipe(
+            Effect.map((rows) => rows.map(toHistoryEntry))
+          )
         ),
       getHistorySummary: historySummary,
+      getChange: (changeId) =>
+        run<Row>(() => client.from("change_history").select("*").eq("id", changeId).single()).pipe(Effect.map(toHistoryEntry)),
       getBaseHistory: run<ReadonlyArray<Row>>(() =>
         client
           .from("change_history")
@@ -401,8 +529,11 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
 
       // ---- comparison ----
       getMonthComparison: (monthId) =>
-        run<ReadonlyArray<Row>>(() => client.rpc("month_comparison", { p_month_id: monthId })).pipe(
-          Effect.map((rows) => rows.map(toComparisonRow))
+        cache.cached(
+          `comparison:${monthId}`,
+          run<ReadonlyArray<Row>>(() => client.rpc("month_comparison", { p_month_id: monthId })).pipe(
+            Effect.map((rows) => rows.map(toComparisonRow))
+          )
         ),
       previewMonthComparison: (periodStart, excludeBaseIds) =>
         run<ReadonlyArray<Row>>(() =>
@@ -410,7 +541,8 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         ).pipe(Effect.map((rows) => rows.map(toComparisonRow))),
 
       // ---- live updates ----
-      changes: Stream.fromPubSub(changesHub)
+      changes: Stream.fromPubSub(changesHub),
+      connection: cache.connection
     }
     return service
   })

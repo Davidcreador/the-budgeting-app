@@ -18,7 +18,7 @@ import {
   type User
 } from "#domain/Budget"
 import { PGlite, type Transaction } from "@electric-sql/pglite"
-import { Effect, Layer, Option, PubSub, Stream, SubscriptionRef } from "effect"
+import { Context, Effect, Layer, Option, PubSub, Stream, SubscriptionRef } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
 import {
@@ -93,6 +93,13 @@ export interface LocalBackendOptions {
 export interface LocalInspector {
   readonly sql: (query: string, params?: ReadonlyArray<unknown>) => Promise<ReadonlyArray<Record<string, unknown>>>
   readonly call: (method: string, ...args: ReadonlyArray<unknown>) => Promise<unknown>
+  /**
+   * A Backend method run as ANOTHER local user (by name, "David" / "Pau") without switching the
+   * signed-in user and without the app's own refresh: the open screens hear about it only
+   * through the local realtime path (the NOTIFY on public.changes), as with a write made on
+   * the other person's phone. Used to prove live updates end to end.
+   */
+  readonly callAs: (userName: string, method: string, ...args: ReadonlyArray<unknown>) => Promise<unknown>
 }
 
 const USER_KEY = "presupuesto.localUser"
@@ -102,6 +109,35 @@ const SETUP_META = `
   create table if not exists local_meta.applied_migrations (name text primary key, applied_at timestamptz not null default now());
   create table if not exists local_meta.flags (name text primary key);
 `
+
+/**
+ * Local stand-in for Supabase Realtime (which streams inserts into public.changes, see
+ * migration 20261201000900_realtime.sql): an AFTER INSERT trigger on public.changes that
+ * NOTIFYs the new row's id, table, month and author. Installed by LocalBackend only (this is
+ * not a migration: Supabase has the real thing). A session can opt out with the
+ * transaction-local setting presupuesto.quiet = 'on' (the inspector's raw sql does, so tests
+ * can still simulate a change the screen has NOT heard about yet).
+ */
+export const LOCAL_REALTIME_CHANNEL = "presupuesto_changes"
+const SETUP_REALTIME = `
+  create or replace function local_meta.notify_change() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+  begin
+    if coalesce(current_setting('presupuesto.quiet', true), '') <> 'on' then
+      perform pg_notify('${LOCAL_REALTIME_CHANNEL}', json_build_object(
+        'id', new.id, 'table_name', new.table_name, 'month_id', new.month_id, 'changed_by', new.changed_by)::text);
+    end if;
+    return null;
+  end $$;
+  drop trigger if exists zz_local_realtime on public.changes;
+  create trigger zz_local_realtime after insert on public.changes
+    for each row execute function local_meta.notify_change();
+`
+
+/** Who a Backend call acts as, when it is not the signed-in user (inspector `callAs`). */
+const ActingUser = Context.Reference<Option.Option<User>>("budget/LocalBackend/ActingUser", {
+  defaultValue: () => Option.none()
+})
 
 /** Opens (and if needed creates / migrates) the local database. */
 export const openLocalDatabase = async (options: Pick<LocalBackendOptions, "sql" | "dataDir">): Promise<PGlite> => {
@@ -141,6 +177,7 @@ export const openLocalDatabase = async (options: Pick<LocalBackendOptions, "sql"
       await tx.query("insert into local_meta.flags (name) values ('seeded')")
     })
   }
+  await db.exec(SETUP_REALTIME)
   return db
 }
 
@@ -198,7 +235,9 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
 
     /** Runs fn in a transaction as the signed-in user (role authenticated + JWT subject). */
     const asUser = <A>(fn: (tx: Tx) => Promise<A>): Effect.Effect<A, BackendError> =>
-      Effect.flatMap(SubscriptionRef.get(userRef), (user) =>
+      Effect.flatMap(
+        Effect.flatMap(ActingUser.useSync((u) => u), (acting) => Option.isSome(acting) ? Effect.succeed(acting) : SubscriptionRef.get(userRef)),
+        (user) =>
         Option.isNone(user)
           ? Effect.fail(new BackendError({ reason: "auth", message: "not signed in" }))
           : promise(() =>
@@ -212,9 +251,39 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
     const notify = (notice: ChangeNotice) =>
       Effect.andThen(PubSub.publish(changesHub, notice), reactivity.invalidate(BudgetKeys))
 
-    /** A write: runs as the user, then tells every query and listener. */
+    /**
+     * A write: runs as the user, then tells every query and listener. A write made as another
+     * user (inspector callAs) is announced only by the realtime NOTIFY, like a remote one.
+     */
     const write = <A>(table: string, fn: (tx: Tx) => Promise<A>): Effect.Effect<A, BackendError> =>
-      Effect.tap(asUser(fn), () => notify({ source: "self", table }))
+      Effect.tap(asUser(fn), () =>
+        Effect.flatMap(ActingUser.useSync((u) => u), (acting) => Option.isSome(acting) ? Effect.void : notify({ source: "self", table })))
+
+    // Local realtime: every insert into public.changes NOTIFYs (SETUP_REALTIME). A change by
+    // someone other than the signed-in user is a remote change: refresh and tell listeners.
+    // The signed-in user's own writes were already announced by `write`.
+    const onNotify = (payload: string) => {
+      let row: { id?: unknown; table_name?: unknown; month_id?: unknown; changed_by?: unknown }
+      try {
+        row = JSON.parse(payload)
+      } catch {
+        return
+      }
+      Effect.runFork(Effect.gen(function*() {
+        const me = yield* SubscriptionRef.get(userRef)
+        const changedBy = typeof row.changed_by === "string" ? row.changed_by : null
+        if (Option.isSome(me) && changedBy === me.value.id) return
+        yield* notify({
+          source: "remote",
+          table: typeof row.table_name === "string" ? row.table_name : undefined,
+          monthId: typeof row.month_id === "string" ? row.month_id : null,
+          changeId: typeof row.id === "number" ? row.id : Number(row.id),
+          changedBy
+        })
+      }))
+    }
+    // Lives as long as the database (closed with the Layer's scope, which drops the listener).
+    yield* Effect.promise(() => db.listen(LOCAL_REALTIME_CHANNEL, onNotify))
 
     const nowIso = () => now().toISOString()
 
@@ -462,6 +531,9 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
             .then((rows) => rows.map(toHistoryEntry))
         ),
       getHistorySummary: (monthId) => asUser((tx) => historySummary(tx, monthId)),
+      getChange: (changeId) =>
+        asUser((tx) => jsonOne(tx, "select to_jsonb(h) as j from public.change_history h where h.id = $1", [changeId]))
+          .pipe(Effect.map(toHistoryEntry)),
       getBaseHistory: asUser((tx) =>
         json(
           tx,
@@ -487,16 +559,33 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         ),
 
       // ---- live updates ----
-      changes: Stream.fromPubSub(changesHub)
+      changes: Stream.fromPubSub(changesHub),
+      connection: Stream.make({ online: true, cachedAt: null })
     }
     if (options.exposeInspector === true) {
+      const effectOf = (method: string, args: ReadonlyArray<unknown>) => {
+        const member = (service as unknown as Record<string, unknown>)[method]
+        const effect = typeof member === "function" ? member(...args) : member
+        return Effect.isEffect(effect) ? (effect as Effect.Effect<unknown, BackendError>) : undefined
+      }
       const inspector: LocalInspector = {
-        sql: async (query, params = []) => (await db.query<Record<string, unknown>>(query, params as Array<unknown>)).rows,
+        // Quiet: a raw write here is NOT announced (a change the screen has not heard about yet).
+        sql: (query, params = []) =>
+          db.transaction(async (tx) => {
+            await tx.query("select set_config('presupuesto.quiet', 'on', true)")
+            return (await tx.query<Record<string, unknown>>(query, params as Array<unknown>)).rows
+          }),
         call: (method, ...args) => {
-          const member = (service as unknown as Record<string, unknown>)[method]
-          const effect = typeof member === "function" ? member(...args) : member
-          if (!Effect.isEffect(effect)) return Promise.reject(new Error(`not a Backend method: ${method}`))
-          return Effect.runPromise(effect as Effect.Effect<unknown, BackendError>)
+          const effect = effectOf(method, args)
+          return effect === undefined ? Promise.reject(new Error(`not a Backend method: ${method}`)) : Effect.runPromise(effect)
+        },
+        callAs: async (userName, method, ...args) => {
+          const local = LOCAL_USERS.find((u) => u.name === userName)
+          const user = local === undefined ? Option.none() : await readUser(local.id)
+          if (Option.isNone(user)) throw new Error(`no local user ${userName}`)
+          const effect = effectOf(method, args)
+          if (effect === undefined) throw new Error(`not a Backend method: ${method}`)
+          return Effect.runPromise(effect.pipe(Effect.provideService(ActingUser, user)))
         }
       }
       exposeInspector(inspector, "local")
