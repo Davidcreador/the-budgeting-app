@@ -8,6 +8,7 @@ import {
   type BaseExpense,
   type ComparisonRow,
   type Expense,
+  type ExpenseEdit,
   type ExtraBalance,
   type ExtraIncome,
   type HistoryEntry,
@@ -178,6 +179,30 @@ export const toColumns = (patch: Readonly<Record<string, unknown>>): Record<stri
     out[column] = value
   }
   return out
+}
+
+/**
+ * The columns of the single UPDATE behind Backend.saveExpense, given the current row.
+ * Only fields that differ from the current row are written, so history shows real changes.
+ *   - paid false -> true: paid_at = now (and the real amount, if any)
+ *   - paid true -> false: paid_at = null; the database clears the real amount itself
+ *   - still paid: only the real amount, if it changed
+ */
+export const expenseEditColumns = (current: Expense, edit: ExpenseEdit, nowIso: string): Record<string, unknown> => {
+  const { paid, actualAmountCrc, ...patch } = edit
+  const changed: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined && (current as unknown as Record<string, unknown>)[key] !== value) changed[key] = value
+  }
+  const columns = toColumns(changed)
+  const wasPaid = current.paidAt !== null
+  const willBePaid = paid ?? wasPaid
+  if (willBePaid && !wasPaid) columns.paid_at = nowIso
+  if (!willBePaid && wasPaid) columns.paid_at = null
+  if (willBePaid && actualAmountCrc !== undefined && actualAmountCrc !== current.actualAmountCrc) {
+    columns.actual_amount_crc = actualAmountCrc
+  }
+  return columns
 }
 
 // ---- errors ----

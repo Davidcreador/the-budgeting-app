@@ -16,12 +16,14 @@ import type {
   BaseExpensePatch,
   ComparisonRow,
   Expense,
+  ExpenseEdit,
   ExpensePatch,
   ExtraBalance,
   ExtraIncome,
   ExtraIncomePatch,
   HistoryEntry,
   HistorySummary,
+  MonthDetailsInput,
   MonthListItem,
   MonthPatch,
   MonthSummary,
@@ -77,6 +79,8 @@ export interface BackendShape {
   readonly closeMonth: (monthId: string) => Effect.Effect<void, BackendError>
   readonly reopenMonth: (monthId: string) => Effect.Effect<void, BackendError>
   readonly updatePayDate: (payPeriodId: string, payDate: string) => Effect.Effect<void, BackendError>
+  /** "Editar mes": label, salary, planned rate, rate date, subs and both pay dates in one transaction. */
+  readonly updateMonthDetails: (monthId: string, input: MonthDetailsInput) => Effect.Effect<void, BackendError>
 
   // ---- expenses ----
   readonly listExpenses: (
@@ -87,6 +91,12 @@ export interface BackendShape {
   /** add_expense: with repeatMonthly also creates and links a base expense. Returns the expense id. */
   readonly addExpense: (input: NewExpenseInput) => Effect.Effect<string, BackendError>
   readonly updateExpense: (expenseId: string, patch: ExpensePatch) => Effect.Effect<void, BackendError>
+  /**
+   * "Editar gasto": fields, paid state and real amount in ONE update (all or nothing).
+   * Marking paid stamps paid_at now; unmarking clears the real amount (database rule).
+   * Nothing to change = no write.
+   */
+  readonly saveExpense: (expenseId: string, edit: ExpenseEdit) => Effect.Effect<void, BackendError>
   /**
    * Mark paid (with an optional real amount) or unpaid. Unpaid clears the real amount
    * (database rule, recorded in history).

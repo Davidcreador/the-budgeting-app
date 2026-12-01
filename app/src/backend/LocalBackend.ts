@@ -26,6 +26,7 @@ import {
   toBackendError,
   toBaseExpense,
   toColumns,
+  expenseEditColumns,
   toComparisonRow,
   toExpense,
   toExtraBalance,
@@ -70,6 +71,25 @@ export interface LocalBackendOptions {
   readonly keyStore?: KeyStore | undefined
   /** Clock for paid_at / closed_at / deleted_at (tests can fix it). */
   readonly now?: (() => Date) | undefined
+  /**
+   * Browser local mode only: put a small inspection hook on `window.__presupuestoLocal`
+   * (see LocalInspector) so the e2e tests can read database state and call Backend methods.
+   */
+  readonly exposeInspector?: boolean | undefined
+}
+
+/**
+ * `window.__presupuestoLocal` in local mode (never in Supabase mode). Used by the e2e tests
+ * to assert on database state behind the screen:
+ *   - `sql(query, params)`: runs SQL as the database owner and returns the rows (read state;
+ *     a write here bypasses the app, which is how a test simulates "someone else changed it").
+ *   - `call(method, ...args)`: runs a Backend method as the signed-in user, like the app does
+ *     (the app refreshes).
+ * The data is the local demo database in this browser only; it exposes nothing remote.
+ */
+export interface LocalInspector {
+  readonly sql: (query: string, params?: ReadonlyArray<unknown>) => Promise<ReadonlyArray<Record<string, unknown>>>
+  readonly call: (method: string, ...args: ReadonlyArray<unknown>) => Promise<unknown>
 }
 
 const USER_KEY = "presupuesto.localUser"
@@ -304,6 +324,19 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         write("months", (tx) => updateById(tx, "months", monthId, { closed_at: null }, "and closed_at is not null")),
       updatePayDate: (payPeriodId, payDate) =>
         write("pay_periods", (tx) => updateById(tx, "pay_periods", payPeriodId, { pay_date: payDate })),
+      updateMonthDetails: (monthId, input) =>
+        write("months", async (tx) => {
+          await tx.query("select public.update_month_details($1, $2, $3, $4, $5, $6, $7, $8)", [
+            monthId,
+            input.label,
+            input.salaryUsd,
+            input.exchangeRate,
+            input.rateDate,
+            input.subsUsd,
+            input.payDate30,
+            input.payDate15
+          ])
+        }),
 
       // ---- expenses ----
       listExpenses: (monthId, opts) => asUser((tx) => expenses(tx, monthId, opts?.includeDeleted === true)),
@@ -322,6 +355,14 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
           ])),
       updateExpense: (expenseId, patch: ExpensePatch) =>
         write("expenses", (tx) => updateById(tx, "expenses", expenseId, toColumns(patch))),
+      saveExpense: (expenseId, edit) =>
+        write("expenses", async (tx) => {
+          const current = toExpense(
+            await jsonOne(tx, "select to_jsonb(e) as j from public.month_expenses e where e.id = $1", [expenseId])
+          )
+          const columns = expenseEditColumns(current, edit, nowIso())
+          if (Object.keys(columns).length > 0) await updateById(tx, "expenses", expenseId, columns)
+        }),
       setExpensePaid: (expenseId, paid, actualAmountCrc) =>
         write("expenses", async (tx) => {
           const current = toExpense(
@@ -417,6 +458,18 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
 
       // ---- live updates ----
       changes: Stream.fromPubSub(changesHub)
+    }
+    if (options.exposeInspector === true) {
+      const inspector: LocalInspector = {
+        sql: async (query, params = []) => (await db.query<Record<string, unknown>>(query, params as Array<unknown>)).rows,
+        call: (method, ...args) => {
+          const member = (service as unknown as Record<string, unknown>)[method]
+          const effect = typeof member === "function" ? member(...args) : member
+          if (!Effect.isEffect(effect)) return Promise.reject(new Error(`not a Backend method: ${method}`))
+          return Effect.runPromise(effect as Effect.Effect<unknown, BackendError>)
+        }
+      }
+      ;(globalThis as { __presupuestoLocal?: LocalInspector }).__presupuestoLocal = inspector
     }
     return service
   })

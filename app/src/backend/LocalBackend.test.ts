@@ -235,6 +235,78 @@ describe("LocalBackend expenses", () => {
   })
 })
 
+describe("LocalBackend Editar gasto / Editar mes (one write each)", () => {
+  it("saveExpense writes fields, paid and real amount in one change, only what changed", async () => {
+    const { backend, db, monthId } = await signedInWithDecember()
+    const view = await run(backend.getMonthView(monthId))
+    const cel = expenseNamed(view, "Cel David")
+    const [, p15] = view.payPeriods
+    const lastChange = async () =>
+      (await db.query<{ n: number }>("select count(*)::int as n from public.changes where row_id = $1", [cel.id])).rows[0]!.n
+
+    const before = await lastChange()
+    await run(backend.saveExpense(cel.id, {
+      name: "Cel David", // unchanged: not written
+      amountCrc: 13_000,
+      fundedBy: "extra",
+      note: "plan nuevo",
+      payPeriodId: p15!.id,
+      paid: true,
+      actualAmountCrc: 12_500
+    }))
+    let e = await run(backend.getExpense(cel.id))
+    expect([e.amountCrc, e.previousAmountCrc, e.fundedBy, e.note, e.slot, e.actualAmountCrc]).toEqual(
+      [13_000, cel.amountCrc, "extra", "plan nuevo", 15, 12_500]
+    )
+    expect(e.paidAt).not.toBeNull()
+    expect(await lastChange()).toBe(before + 1)
+    const [entry] = (await run(backend.getMonthHistory(monthId))).filter((h) => h.rowId === cel.id)
+    expect(entry!.fields.map((f) => f.field).sort()).toEqual(
+      ["actual_amount_crc", "amount_crc", "funded_by", "note", "paid_at", "pay_period_id"]
+    )
+
+    // Nothing changed: no write at all.
+    await run(backend.saveExpense(cel.id, { name: "Cel David", amountCrc: 13_000, paid: true, actualAmountCrc: 12_500 }))
+    expect(await lastChange()).toBe(before + 1)
+
+    // Unmarking paid clears the real amount (database rule), in one change.
+    await run(backend.saveExpense(cel.id, { paid: false, actualAmountCrc: 12_500 }))
+    e = await run(backend.getExpense(cel.id))
+    expect([e.paidAt, e.actualAmountCrc]).toEqual([null, null])
+    expect(await lastChange()).toBe(before + 2)
+
+    // All or nothing: a refused value keeps every other field as it was.
+    expect((await fail(backend.saveExpense(cel.id, { note: "no se guarda", amountCrc: -5 }))).reason).toBe("invalid")
+    expect((await run(backend.getExpense(cel.id))).note).toBe("plan nuevo")
+  })
+
+  it("updateMonthDetails saves header and pay dates together; refused on a closed month", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    await run(backend.updateMonthDetails(monthId, {
+      label: "Diciembre 2026",
+      salaryUsd: 4000,
+      exchangeRate: 440,
+      rateDate: "2026-11-29",
+      subsUsd: 150,
+      payDate30: "2026-11-28",
+      payDate15: "2026-12-14"
+    }))
+    const s = await run(backend.getMonthSummary(monthId))
+    expect([s.salaryUsd, s.exchangeRate, s.rateDate, s.subsUsd, s.salaryCrcPlanned]).toEqual(
+      [4000, 440, "2026-11-29", 150, 1_760_000]
+    )
+    expect((await run(backend.getPayPeriods(monthId))).map((p) => p.payDate)).toEqual(["2026-11-28", "2026-12-14"])
+
+    await run(backend.closeMonth(monthId))
+    const refused = await fail(backend.updateMonthDetails(monthId, {
+      label: "Diciembre 2026", salaryUsd: 1, exchangeRate: 1, rateDate: null, subsUsd: null,
+      payDate30: "2026-11-30", payDate15: "2026-12-15"
+    }))
+    expect(refused.reason).toBe("closed")
+    expect((await run(backend.getMonthSummary(monthId))).salaryUsd).toBe(4000)
+  })
+})
+
 describe("LocalBackend extra income", () => {
   it("adds, edits, deletes and restores extra income; balance comes from extra_balance", async () => {
     const { backend, monthId } = await signedInWithDecember()

@@ -31,6 +31,7 @@ import {
   toBackendError,
   toBaseExpense,
   toColumns,
+  expenseEditColumns,
   toComparisonRow,
   toExpense,
   toExtraBalance,
@@ -236,6 +237,22 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       closeMonth: (monthId) => update("months", monthId, { closed_at: nowIso() }, (q) => q.is("closed_at", null)),
       reopenMonth: (monthId) => update("months", monthId, { closed_at: null }, (q) => q.not("closed_at", "is", null)),
       updatePayDate: (payPeriodId, payDate) => update("pay_periods", payPeriodId, { pay_date: payDate }),
+      updateMonthDetails: (monthId, input) =>
+        write(
+          "months",
+          run<unknown>(() =>
+            client.rpc("update_month_details", {
+              p_month_id: monthId,
+              p_label: input.label,
+              p_salary_usd: input.salaryUsd,
+              p_exchange_rate: input.exchangeRate,
+              p_rate_date: input.rateDate,
+              p_subs_usd: input.subsUsd,
+              p_pay_date_30: input.payDate30,
+              p_pay_date_15: input.payDate15
+            })
+          ).pipe(Effect.asVoid)
+        ),
 
       // ---- expenses ----
       listExpenses: (monthId, opts) => expenses(monthId, opts?.includeDeleted === true),
@@ -255,6 +272,11 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
           )
         ),
       updateExpense: (expenseId, patch: ExpensePatch) => update("expenses", expenseId, toColumns(patch)),
+      saveExpense: (expenseId, edit) =>
+        Effect.flatMap(getExpense(expenseId), (current) => {
+          const columns = expenseEditColumns(current, edit, nowIso())
+          return Object.keys(columns).length === 0 ? Effect.void : update("expenses", expenseId, columns)
+        }),
       setExpensePaid: (expenseId, paid, actualAmountCrc) =>
         Effect.flatMap(getExpense(expenseId), (current) => {
           if (!paid) {

@@ -233,6 +233,31 @@ export const ExpensePatch = Schema.Struct({
 })
 export type ExpensePatch = typeof ExpensePatch.Type
 
+/**
+ * "Editar gasto" saves everything in ONE update: the fields of ExpensePatch plus the paid
+ * state and the real amount. `paid: false` clears the real amount (database rule).
+ */
+export const ExpenseEdit = Schema.Struct({
+  ...ExpensePatch.fields,
+  paid: Schema.optionalKey(Schema.Boolean),
+  /** Real amount (null = same as planned). Ignored when `paid` is false. */
+  actualAmountCrc: Schema.optionalKey(Schema.NullOr(Schema.Number))
+})
+export type ExpenseEdit = typeof ExpenseEdit.Type
+
+/** "Editar mes": the month header and both pay dates, saved together (update_month_details). */
+export const MonthDetailsInput = Schema.Struct({
+  label: Schema.String,
+  salaryUsd: Schema.Number,
+  exchangeRate: Schema.Number,
+  rateDate: Schema.NullOr(IsoDate),
+  /** Informational only, never in totals. */
+  subsUsd: Schema.NullOr(Schema.Number),
+  payDate30: IsoDate,
+  payDate15: IsoDate
+})
+export type MonthDetailsInput = typeof MonthDetailsInput.Type
+
 export const NewExtraIncomeInput = Schema.Struct({
   monthId: Schema.String,
   name: Schema.String,

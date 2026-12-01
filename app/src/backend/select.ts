@@ -52,6 +52,6 @@ export const backendLayer = (
       Effect.gen(function*() {
         if (choice.reset) yield* deleteLocalDatabase
         const [local, sql] = yield* Effect.promise(() => Promise.all([import("./LocalBackend.ts"), import("./sql.ts")]))
-        return local.layer({ sql: sql.sqlSources, dataDir: LOCAL_DB, keyStore: local.localStorageKeyStore })
+        return local.layer({ sql: sql.sqlSources, dataDir: LOCAL_DB, keyStore: local.localStorageKeyStore, exposeInspector: true })
       })
     )
