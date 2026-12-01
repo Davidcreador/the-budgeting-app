@@ -130,7 +130,47 @@ describe("SupabaseBackend auth (fake supabase-js client)", () => {
     expect(invalidations()).toBeGreaterThan(before)
   })
 
+  it("password: a wrong password and an unknown address both read 'auth'; a good one signs in and refreshes", async () => {
+    const password = (email: string, pw: string) =>
+      email === "david@example.test" && pw === "una clave larga"
+        ? { session: session() }
+        : { name: "AuthApiError", message: "Invalid login credentials", status: 400, code: "invalid_credentials" }
+    const { backend, fake, invalidations } = await harness({ session: null, password })
+    expect((await failure(backend.signInWithPassword("david@example.test", "otra"))).reason).toBe("auth")
+    expect((await failure(backend.signInWithPassword("nadie@example.test", "una clave larga"))).reason).toBe("auth")
+    const before = invalidations()
+    // The address is trimmed, the password is not.
+    expect(await run(backend.signInWithPassword(" david@example.test ", "una clave larga"))).toMatchObject({ name: "David" })
+    expect(invalidations()).toBeGreaterThan(before)
+    expect(Option.isSome(await run(backend.currentUser))).toBe(true)
+    fake.network.down = true
+    expect((await failure(backend.signInWithPassword("david@example.test", "una clave larga"))).reason).toBe("network")
+  })
+
+  it("hasPassword and setPassword: offered until one is set; a weak one is 'invalid'; nothing is sent offline", async () => {
+    const updateUser = (attributes: { readonly password?: string }) =>
+      attributes.password === "12345678"
+        ? { name: "AuthWeakPasswordError", message: "Password is too weak", status: 422, code: "weak_password" }
+        : null
+    const { backend, fake, online } = await harness({ updateUser })
+    expect(await run(backend.hasPassword)).toBe(false)
+    expect((await failure(backend.setPassword("12345678"))).reason).toBe("invalid")
+    expect(await run(backend.hasPassword)).toBe(false)
+    await run(backend.setPassword("una clave larga"))
+    expect(fake.updateUserCalls.at(-1)).toEqual({ password: "una clave larga", data: { has_password: true } })
+    expect(await run(backend.hasPassword)).toBe(true)
+    online.value = false
+    const calls = fake.updateUserCalls.length
+    expect((await failure(backend.setPassword("otra clave larga"))).reason).toBe("offline")
+    expect(fake.updateUserCalls).toHaveLength(calls)
+    // Signed out: nothing to offer.
+    const signedOut = await harness({ session: null })
+    expect(await run(signedOut.backend.hasPassword)).toBe(true)
+  })
+
   it("toAuthError maps GoTrue errors", () => {
+    expect(toAuthError({ code: "weak_password", message: "Password is too weak" }).reason).toBe("invalid")
+    expect(toAuthError({ code: "invalid_credentials", message: "Invalid login credentials", status: 400 }).reason).toBe("auth")
     expect(toAuthError({ status: 429, message: "x" }).reason).toBe("rate_limited")
     expect(toAuthError({ code: "otp_expired", message: "Email link is invalid or has expired" }).reason).toBe("expired")
     expect(toAuthError({ code: "otp_disabled", message: "Signups not allowed for otp" }).reason).toBe("not_allowed")

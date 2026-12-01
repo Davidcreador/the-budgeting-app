@@ -8,12 +8,13 @@ import { BackendError, HistoryEntry, User } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { time, whenShort } from "#domain/Format"
 import { remoteChangeText } from "#domain/HistoryText"
-import { ListLocalUsers } from "#queries/BudgetQueries"
+import { HasPassword, ListLocalUsers } from "#queries/BudgetQueries"
 import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlHead } from "@effect/ui/html"
 import { Effect, Option, Result, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { HomePage } from "./pages/HomePage.ts"
+import { AccountPage } from "./pages/cuenta/AccountPage.ts"
 import { SignInPage } from "./pages/entrar/SignInPage.ts"
 import { AddExpensePage } from "./pages/mes/agregar/AddExpensePage.ts"
 import { EditMonthPage } from "./pages/mes/editar/EditMonthPage.ts"
@@ -38,6 +39,7 @@ export const routeMonthId = (route: AppRoute): string | null =>
   AppRoute.match(route, {
     Home: () => null,
     SignIn: () => null,
+    Account: () => null,
     NewMonth: () => null,
     Months: () => null,
     NotFound: () => null,
@@ -79,6 +81,7 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     NewBaseExpense: () => "base" as const,
     EditBaseExpense: () => "base" as const,
     Months: () => "months" as const,
+    Account: () => null,
     NotFound: () => null
   })
 
@@ -184,7 +187,12 @@ const AppDef = Html.component({
   }),
   message: AppMessage,
   queries: {
-    users: { query: ListLocalUsers, args: ({ props }) => (props.mode === "local" ? {} : undefined) }
+    users: { query: ListLocalUsers, args: ({ props }) => (props.mode === "local" ? {} : undefined) },
+    // Keyed by the signed-in person, so it is asked again after every sign-in.
+    hasPassword: {
+      query: HasPassword,
+      args: ({ model, props }) => (props.mode === "supabase" && model.user !== null ? { userId: model.user.id } : undefined)
+    }
   }
 })
 
@@ -203,6 +211,8 @@ const AccountBar = AppDef.fragment((h, user: User) => {
         h.button.key(u.id).class("btn btn--chip").attr("type", "button")
           .on("click", AppMessage.ClickedSwitchUser({ userId: u.id })).children(`Cambiar a ${u.name}`)
       ),
+      h.props.mode === "supabase" &&
+        h.a.class("text-link").attr("href", AppRoute.Account.href()).attr("data-testid", "account-link").children("Cuenta"),
       h.button.class("text-link").attr("type", "button").on("click", AppMessage.ClickedSignOut()).children("Salir")
     )
   )
@@ -276,8 +286,20 @@ const TabBar = AppDef.fragment((h, route: AppRoute, monthId: string | null) => {
   )
 })
 
-const Screen = AppDef.fragment((h, route: AppRoute) =>
+/** Signed in by email and no password yet: offer to create one, so the email step is not needed again. */
+const PasswordOffer = AppDef.fragment((h) =>
+  h.div.class("update-notice").attr("role", "status").attr("data-testid", "password-offer").children(
+    h.span.class("update-notice__dot").attr("aria-hidden", "true"),
+    h.span.class("update-notice__text").children(
+      h.strong.children("Cree una contraseña"),
+      " para entrar la próxima vez sin esperar un correo."
+    ),
+    h.a.class("update-notice__link").attr("href", AppRoute.Account.href()).children("Crear")
+  ))
+
+const Screen = AppDef.fragment((h, route: AppRoute, user: User) =>
   AppRoute.match(route, {
+    Account: () => AccountPage(h, { key: "account", props: { mode: h.props.mode, userId: user.id, name: user.name, email: user.email } }),
     Home: () => HomePage(h, { key: "home" }),
     SignIn: () => HomePage(h, { key: "home" }),
     NewMonth: () => NewMonthPage(h, { key: "new-month" }),
@@ -391,12 +413,14 @@ export const AppNoDeps = AppDef.make({
           model.update !== null && UpdateNotice(h, model.update),
           model.error !== null && h.p.class("alert account-alert").attr("role", "alert").children(errorText(model.error)),
           // Keyed by user: switching user remounts the screen and its queries.
-          h.div.key(`screen-${model.user.id}`).children(Screen(h, model.route)),
+          AsyncResult.isSuccess(h.queries.hasPassword) && !h.queries.hasPassword.value && model.route._tag !== "Account" &&
+            PasswordOffer(h),
+          h.div.key(`screen-${model.user.id}`).children(Screen(h, model.route, model.user)),
           TabBar(h, model.route, model.monthId)
         ]
     )
 })
 
 export const App = AppNoDeps.pipe(
-  Component.provide([ListLocalUsers.layer, SwitchUser.layer, SignOut.layer, LoadRemoteChange.layer])
+  Component.provide([ListLocalUsers.layer, HasPassword.layer, SwitchUser.layer, SignOut.layer, LoadRemoteChange.layer])
 )

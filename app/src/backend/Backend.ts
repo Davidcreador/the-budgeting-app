@@ -80,6 +80,15 @@ export interface BackendShape {
   readonly sendMagicLink: (email: string, redirectTo: string) => Effect.Effect<void, BackendError>
   /** Supabase mode only: sign in with the 6-digit code from the email (works inside an installed PWA). */
   readonly verifyEmailCode: (email: string, code: string) => Effect.Effect<User, BackendError>
+  /** Supabase mode only: sign in with the email and the password the person chose. */
+  readonly signInWithPassword: (email: string, password: string) => Effect.Effect<User, BackendError>
+  /** Supabase mode only: set (or change) the signed-in person's password. */
+  readonly setPassword: (password: string) => Effect.Effect<void, BackendError>
+  /**
+   * Whether the signed-in account has chosen a password (so the app can offer to create one).
+   * True when signed out and in local mode: there is nothing to offer.
+   */
+  readonly hasPassword: Effect.Effect<boolean, BackendError>
   readonly signOut: Effect.Effect<void, BackendError>
 
   // ---- months ----

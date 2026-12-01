@@ -352,6 +352,11 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         Effect.fail(new BackendError({ reason: "unsupported", message: "magic links need Supabase" })),
       verifyEmailCode: () =>
         Effect.fail(new BackendError({ reason: "unsupported", message: "email codes need Supabase" })),
+      signInWithPassword: () =>
+        Effect.fail(new BackendError({ reason: "unsupported", message: "passwords need Supabase" })),
+      setPassword: () =>
+        Effect.fail(new BackendError({ reason: "unsupported", message: "passwords need Supabase" })),
+      hasPassword: Effect.succeed(true),
       signOut: Effect.gen(function*() {
         keyStore.set(USER_KEY, null)
         yield* SubscriptionRef.set(userRef, Option.none())

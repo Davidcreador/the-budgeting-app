@@ -7,7 +7,7 @@
 import AxeBuilder from "@axe-core/playwright"
 import type { Page } from "@playwright/test"
 import { collectErrors, colones, expect, shotIn, test } from "./fixtures.ts"
-import { DAVID, type FakeSupabase, fakeJwt, installFakeSupabase, loadFakeData } from "./fake-supabase.ts"
+import { DAVID, FAKE_PASSWORD, type FakeSupabase, fakeJwt, installFakeSupabase, loadFakeData } from "./fake-supabase.ts"
 
 const shot = shotIn("phase-5")
 let data: Awaited<ReturnType<typeof loadFakeData>>
@@ -19,7 +19,12 @@ test.beforeAll(async () => {
 const axeViolations = async (page: Page) =>
   (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()).violations.map((v) => v.id)
 
+/** The email way in ("Primera vez u olvidé la contraseña"), from the password step or the email step. */
 const requestCode = async (page: Page, email: string) => {
+  // Wait for the sign-in screen itself before asking which step it shows.
+  await expect(page.getByTestId("password-step").or(page.getByTestId("email-step")).or(page.getByTestId("code-step"))).toBeVisible()
+  const useEmail = page.getByTestId("use-email")
+  if (await useEmail.isVisible()) await useEmail.click()
   await page.getByRole("textbox", { name: "Correo", exact: true }).fill(email)
   await page.getByRole("button", { name: "Enviar enlace" }).click()
 }
@@ -37,6 +42,9 @@ test("sign-in (fake Supabase API): email, neutral 'sent' screen, 6-digit code, e
   const fake = await installFakeSupabase(page, data)
   await page.goto("./")
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Presupuesto")
+  // The first screen is email + password; the email way is one tap away.
+  await expect(page.getByTestId("password-step")).toBeVisible()
+  await page.getByTestId("use-email").click()
   await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible()
   expect(await axeViolations(page)).toEqual([])
   await shot(page, "10-sign-in-email", false)
@@ -90,12 +98,12 @@ test("sign-in (fake Supabase API): email, neutral 'sent' screen, 6-digit code, e
   await expect(page.getByTestId("current-user")).toHaveText("David")
   await shot(page, "14-supabase-month-after-reload", false)
 
-  // Sign out: back to the email step; a reload stays signed out.
+  // Sign out: back to the sign-in screen; a reload stays signed out.
   await page.getByRole("button", { name: "Salir" }).click()
-  await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible()
+  await expect(page.getByTestId("password-step")).toBeVisible()
   await expect.poll(() => fake.requests).toContain("POST /auth/v1/logout")
   await page.reload()
-  await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible()
+  await expect(page.getByTestId("password-step")).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -183,10 +191,98 @@ test("invite link (fake Supabase API): the session in the address signs in, the 
 
   // A token that is not one: the sign-in screen, not "Página no encontrada".
   await page.getByRole("button", { name: "Salir" }).click()
-  await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible()
+  await expect(page.getByTestId("password-step")).toBeVisible()
   await page.goto("about:blank")
   await page.goto("./#access_token=nope&refresh_token=nope&type=invite")
-  await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible()
+  await expect(page.getByTestId("password-step")).toBeVisible()
   expect(page.url()).toMatch(/#\/$/)
+  expect(errors).toEqual([])
+})
+
+test("password sign-in (fake Supabase API): wrong password, right one, session kept on reload, no email needed", async ({ page }) => {
+  const errors = collectErrors(page)
+  const fake = await installFakeSupabase(page, data)
+  await page.goto("./")
+  const email = page.getByRole("textbox", { name: "Correo", exact: true })
+  const password = page.getByLabel("Contraseña", { exact: true })
+  await expect(password).toHaveAttribute("autocomplete", "current-password")
+  await expect(email).toHaveAttribute("autocomplete", "username")
+  expect(await axeViolations(page)).toEqual([])
+  await shot(page, "18-sign-in-password", false)
+
+  // Nothing is sent until both fields are filled.
+  await page.getByRole("button", { name: "Entrar" }).click()
+  await expect(page.getByText("Escriba un correo válido, por ejemplo nombre@correo.com.")).toBeVisible()
+  await email.fill(DAVID.email)
+  await page.getByRole("button", { name: "Entrar" }).click()
+  await expect(page.getByText("Escriba su contraseña.")).toBeVisible()
+  expect(fake.requests.filter((r) => r.includes("/auth/v1/token"))).toEqual([])
+
+  // A wrong password and an address without access read the same.
+  await password.fill("no es esta")
+  await page.getByRole("button", { name: "Entrar" }).click()
+  const wrong = page.getByTestId("sign-in-error")
+  await expect(wrong).toHaveText(/^El correo o la contraseña no son correctos\./)
+  const wrongText = await wrong.textContent()
+  await email.fill("nadie@example.test")
+  await password.fill(FAKE_PASSWORD)
+  await page.getByRole("button", { name: "Entrar" }).click()
+  await expect(wrong).toHaveText(wrongText!)
+
+  // The right one: signed in, no email was asked for.
+  await email.fill(DAVID.email)
+  await password.fill(FAKE_PASSWORD)
+  await page.getByRole("button", { name: "Entrar" }).click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
+  await expect(page.getByTestId("current-user")).toHaveText("David")
+  expect(fake.requests.filter((r) => r.includes("/auth/v1/otp"))).toEqual([])
+  await expect(page.getByTestId("password-offer")).toHaveCount(0)
+
+  // The session is kept by the device: reload, and a new visit, stay signed in.
+  await page.reload()
+  await expect(page.getByTestId("current-user")).toHaveText("David")
+  await page.goto("about:blank")
+  await page.goto("./")
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
+  expect(errors).toEqual([])
+})
+
+test("signed in by email without a password: the app offers to create one, and it then works for sign-in", async ({ page }) => {
+  const errors = collectErrors(page)
+  const fake = await installFakeSupabase(page, data)
+  fake.hasPassword = false
+  await signIn(page)
+  const offer = page.getByTestId("password-offer")
+  await expect(offer).toContainText("Cree una contraseña")
+  await offer.getByRole("link", { name: "Crear" }).click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Cuenta")
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText("Crear contraseña")
+  await expect(page.getByTestId("account-email")).toHaveText(`Entra con ${DAVID.email}.`)
+  const field = page.getByLabel("Contraseña nueva")
+  await expect(field).toHaveAttribute("autocomplete", "new-password")
+
+  // Too short: said next to the field, nothing sent.
+  await field.fill("corta")
+  await page.getByRole("button", { name: "Guardar contraseña" }).click()
+  await expect(page.getByText("La contraseña debe tener al menos 8 caracteres.")).toBeVisible()
+  expect(fake.requests.filter((r) => r === "PUT /auth/v1/user")).toEqual([])
+  expect(await axeViolations(page)).toEqual([])
+  await shot(page, "19-account-create-password", false)
+
+  await field.fill("otra clave larga")
+  await page.getByRole("button", { name: "Guardar contraseña" }).click()
+  await expect(page.getByTestId("saved")).toContainText("Contraseña guardada")
+  expect(fake.password).toBe("otra clave larga")
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText("Cambiar contraseña")
+
+  // The offer is gone, and the new password signs in.
+  await page.getByRole("link", { name: "Volver" }).click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
+  await expect(offer).toHaveCount(0)
+  await page.getByRole("button", { name: "Salir" }).click()
+  await page.getByRole("textbox", { name: "Correo", exact: true }).fill(DAVID.email)
+  await page.getByLabel("Contraseña", { exact: true }).fill("otra clave larga")
+  await page.getByRole("button", { name: "Entrar" }).click()
+  await expect(page.getByTestId("current-user")).toHaveText("David")
   expect(errors).toEqual([])
 })

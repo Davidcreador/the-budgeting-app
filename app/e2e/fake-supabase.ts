@@ -76,21 +76,28 @@ export interface FakeSupabase {
   readonly writes: Array<string>
   /** Every request path, in order. */
   readonly requests: Array<string>
+  /** The account's password (email + password sign-in). */
+  password: string
+  /** Whether the account has chosen a password (user_metadata.has_password). */
+  hasPassword: boolean
 }
+
+export const FAKE_PASSWORD = "una clave larga"
 
 const WRITE_RPCS = new Set([
   "create_month_from_base", "update_month_details", "add_expense", "update_base_expense", "make_expense_repeat", "undo_change"
 ])
 
 export const installFakeSupabase = async (page: Page, data: Record<string, ReadonlyArray<Row>>): Promise<FakeSupabase> => {
-  const state: FakeSupabase = { networkDown: false, writes: [], requests: [] }
-  const user = {
+  const state: FakeSupabase = { networkDown: false, writes: [], requests: [], password: FAKE_PASSWORD, hasPassword: true }
+  const user = () => ({
     id: DAVID.id, aud: "authenticated", role: "authenticated", email: DAVID.email,
-    app_metadata: { provider: "email" }, user_metadata: {}, created_at: "2026-11-01T00:00:00Z"
-  }
+    app_metadata: { provider: "email" }, user_metadata: state.hasPassword ? { has_password: true } : {},
+    created_at: "2026-11-01T00:00:00Z"
+  })
   const session = () => ({
     access_token: fakeJwt(DAVID.id), token_type: "bearer", expires_in: 3600 * 24 * 365 * 50,
-    expires_at: 4102444800, refresh_token: "fake-refresh", user
+    expires_at: 4102444800, refresh_token: "fake-refresh", user: user()
   })
   const json = (route: Route, status: number, body: unknown, headers: Record<string, string> = {}) =>
     route.fulfill({
@@ -110,7 +117,7 @@ export const installFakeSupabase = async (page: Page, data: Record<string, Reado
         headers: {
           "access-control-allow-origin": "*",
           "access-control-allow-headers": "*",
-          "access-control-allow-methods": "GET,POST,PATCH,HEAD,DELETE,OPTIONS"
+          "access-control-allow-methods": "GET,POST,PUT,PATCH,HEAD,DELETE,OPTIONS"
         }
       })
     }
@@ -135,8 +142,26 @@ export const installFakeSupabase = async (page: Page, data: Record<string, Reado
         : json(route, 403, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" })
     }
     if (p === "/auth/v1/logout") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
-    if (p === "/auth/v1/user") return json(route, 200, user)
-    if (p === "/auth/v1/token") return json(route, 200, session())
+    if (p === "/auth/v1/user") {
+      if (request.method() === "PUT") {
+        const body = request.postDataJSON() as { password?: string; data?: { has_password?: boolean } }
+        if (body.password !== undefined && body.password.length < 6) {
+          return json(route, 422, { code: 422, error_code: "weak_password", msg: "Password should be at least 6 characters" })
+        }
+        if (body.password !== undefined) state.password = body.password
+        if (body.data?.has_password === true) state.hasPassword = true
+      }
+      return json(route, 200, user())
+    }
+    if (p === "/auth/v1/token") {
+      if (url.searchParams.get("grant_type") === "password") {
+        const { email, password } = request.postDataJSON() as { email: string; password: string }
+        return email === DAVID.email && password === state.password
+          ? json(route, 200, session())
+          : json(route, 400, { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" })
+      }
+      return json(route, 200, session())
+    }
 
     // ---- PostgREST ----
     if (p.startsWith("/rest/v1/rpc/")) {

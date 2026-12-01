@@ -275,6 +275,21 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
   `Cerrar mes` replace their entry. A new form page: use `Leave.make({ to: AppRoute.X.href(...) })` and
   provide `Leave.layer`.
 
+### Phase 7 additions (sign-in)
+
+- **Password first** (`pages/entrar/SignInPage.ts`): steps `password` (default) → `email` → `code`. A failed
+  email link (`props.notice`) starts on `email`. Backend: `signInWithPassword`, `setPassword`
+  (`updateUser({ password, data: { has_password: true } })`), `hasPassword` (reads that flag from the
+  session's user metadata; true when signed out or in local mode).
+- **Cuenta** (`pages/cuenta/AccountPage.ts`, route `Account` = `#/cuenta`, linked from the account bar):
+  create or change the password. `App` shows the `password-offer` notice while `hasPassword` is false.
+  The `HasPassword` query takes `{ userId }` only so it is asked again for each signed-in person.
+- **Why not the link**: Supabase's PKCE link only completes in the browser that asked for it, and mail
+  apps open links elsewhere (and scanners use them up). The 6-digit code needs `{{ .Token }}` in the Magic
+  Link email template (`docs/SETUP.md` step 6).
+- The session is supabase-js's (`persistSession`, refresh tokens); the backend also asks the browser to keep
+  its storage (`navigator.storage.persist()`).
+
 ## Gotchas (Effect UI and friends)
 
 - `staleTime` is required on every `Query.Service`.

@@ -77,6 +77,7 @@ export const toAuthError = (cause: unknown): BackendError => {
   const code = typeof e.code === "string" ? e.code : ""
   const message = typeof e.message === "string" ? e.message : String(cause)
   const reason = status === 429 || /rate_limit|rate limit/i.test(`${code} ${message}`) ? "rate_limited"
+    : code === "weak_password" ? "invalid"
     : code === "otp_expired" || /expired|invalid/i.test(message) && /token|otp|link|code/i.test(message) ? "expired"
     : code === "otp_disabled" || code === "signup_disabled" || code === "user_not_found" || /signups not allowed/i.test(message)
     ? "not_allowed"
@@ -188,8 +189,17 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       channel = null
       if (current !== null) void client.removeChannel(current)
     }
+    // The session lives in this browser's storage. Ask the browser not to evict it under
+    // storage pressure (best effort; installed apps usually get it without asking).
+    let askedToPersist = false
+    const keepStorage = () => {
+      if (askedToPersist) return
+      askedToPersist = true
+      void globalThis.navigator?.storage?.persist?.().catch(() => false)
+    }
     const authListener = client.auth.onAuthStateChange((event, session) => {
       if (session !== null && event !== "SIGNED_OUT") {
+        keepStorage()
         if (signedInUserId !== null && signedInUserId !== session.user.id) closeChannel()
         signedInUserId = session.user.id
         openChannel()
@@ -321,6 +331,48 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
           ),
           Effect.tap(() => reactivity.invalidate(BudgetKeys))
         ),
+      // A wrong password and an unknown address read the same ("auth"): the screen says
+      // "correo o contraseña incorrectos" for both.
+      signInWithPassword: (email, password) =>
+        Effect.tryPromise({
+          try: async () => {
+            const { data, error } = await client.auth.signInWithPassword({ email: email.trim(), password })
+            if (error !== null) throw error
+            return data
+          },
+          catch: toAuthError
+        }).pipe(
+          Effect.mapError((e) => (e.reason === "not_allowed" || e.reason === "expired" ? new BackendError({ reason: "auth", message: e.message }) : e)),
+          Effect.flatMap((data) => userOf(data.session)),
+          Effect.flatMap((user) =>
+            Option.match(user, {
+              onNone: () => Effect.fail(new BackendError({ reason: "auth", message: "no session after signInWithPassword" })),
+              onSome: Effect.succeed
+            })
+          ),
+          Effect.tap(() => reactivity.invalidate(BudgetKeys))
+        ),
+      // has_password in the user's own metadata: only tells the app whether to offer "Crear contraseña".
+      setPassword: (password) =>
+        Effect.andThen(
+          cache.guardWrite,
+          Effect.tryPromise({
+            try: async () => {
+              const { error } = await client.auth.updateUser({ password, data: { has_password: true } })
+              // "same_password": it already is that password, which is what was asked for.
+              if (error !== null && (error as { code?: unknown }).code !== "same_password") throw error
+              if (error !== null) {
+                const again = await client.auth.updateUser({ data: { has_password: true } })
+                if (again.error !== null) throw again.error
+              }
+            },
+            catch: toAuthError
+          })
+        ).pipe(Effect.tap(() => reactivity.invalidate(BudgetKeys))),
+      hasPassword: Effect.map(
+        currentSession,
+        (session) => session === null || (session.user.user_metadata as { has_password?: unknown } | undefined)?.has_password === true
+      ),
       // Local scope: works offline too (the session is removed from this device; other devices stay signed in).
       signOut: run(() => client.auth.signOut({ scope: "local" })).pipe(
         Effect.asVoid,
