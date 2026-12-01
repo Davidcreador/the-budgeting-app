@@ -45,11 +45,14 @@ src/
   main.ts            entry: platform Layers only (backend, Reactivity, hash router, install prompt), SW registration
   App.ts             root: route + signed-in user, sign-in guard, account bar, route -> page
   routes.ts          AppRoute (hash routes: #/, #/nuevo-mes, #/mes/:monthId, #/mes/:monthId/historial, ...)
-  domain/            Schemas and pure functions (Budget.ts types/errors, Format.ts ₡/$ formatting, Errors.ts Spanish messages)
+  domain/            Schemas and pure functions (Budget.ts types/errors, Format.ts ₡/$ formatting, Errors.ts Spanish
+                     messages, HistoryText.ts Spanish text for history entries)
   backend/           Backend service, LocalBackend, SupabaseBackend, rows.ts, sql.ts, select.ts (+ LocalBackend.test.ts)
   queries/           Query.Service definitions over the Backend (BudgetQueries.ts)
-  components/        shared view functions (Ui.ts) and small components (InstallCard.ts)
+  components/        shared view functions (Ui.ts, ChangeList.ts) and small components (InstallCard.ts)
   pages/             one file per route, folders mirror the URL: HomePage.ts (#/), mes/MonthPage.ts,
+                     mes/agregar/AddExpensePage.ts, mes/gasto/EditExpensePage.ts, mes/extra/ExtraPage.ts
+                     (add + edit extra), mes/tipo-de-cambio/RealRatePage.ts, mes/editar/EditMonthPage.ts,
                      nuevo-mes/NewMonthPage.ts, entrar/SignInPage.ts, PlaceholderPage.ts
   pwa/               install prompt service, service worker registration
   styles/            tokens.css (design tokens), base.css (layout), components.css (shared classes), fonts.css
@@ -85,9 +88,43 @@ imports elsewhere, with `.ts` extensions.
 5. e2e: a test in `app/e2e/`, screenshot with `shot(page, "<nn>-<slug>")` into `docs/evidence/<phase>/`,
    a row in `docs/evidence/README.md`.
 
-`MonthPage` currently has no messages (`message: Schema.Never`); the paid toggle, notes editing and close
-action add a `MonthPageMessage` enum and Commands there. The paid indicator in each row is a `span` today;
-make it the `<button aria-pressed>` from the design when adding the toggle.
+### Phase 2 additions (the month, day to day)
+
+- Routes: `EditExtra` (`#/mes/:id/extra/:extraId`), `RealRate` (`#/mes/:id/tipo-de-cambio`), `EditMonth`
+  (`#/mes/:id/editar`). Still placeholders: `MonthHistory`, `CloseMonth`, `Compare` (agent 3).
+- Backend: `saveExpense(id, ExpenseEdit)` (fields + paid + real amount in ONE update; only changed fields are
+  written; the column logic is shared in `rows.ts › expenseEditColumns`) and `updateMonthDetails(id, input)`
+  (RPC `update_month_details`, migration `20261202000100`). Use them instead of chaining several writes, so a
+  refused save never leaves a half-saved state.
+- Queries: `GetExpense` (includes deleted rows), `ListExtraIncome` (not deleted).
+- `MonthPage` now has `MonthPageMessage` with `TogglePaid` (mode `queue`, `group: ["expenseId"]`; the button is
+  disabled while `h.isRunning(TogglePaid, { expenseId })`) and `SaveMonthNote`. Its view helpers are
+  `MonthDef.fragment`s; add the close action (agent 3) the same way. Test ids used by e2e: `expense-row`
+  (+ `data-expense-id`), `toggle-paid`, `split-left`, `split-paid-count`, `row-amount`, `row-plan`,
+  `row-previous`, `row-note`, `row-extra`, `extra-*`, `real-rate-action`, `rate-planned`, `rate-actual`,
+  `notes`, `saved`, `closed-notice` (the "Mes cerrado" notice), `closed-month` (the "Mes cerrado por …" line).
+- Shared view functions in `Ui.ts`: `TextField` (label + input + error + hint, `big` for the ₡ style),
+  `ChoiceGroup` (big `aria-pressed` buttons), `SwitchRow` (`role="switch"`), `FieldError`, `ClosedNotice`,
+  `Saved`, `NoteIcon`. They are generic over the message type: pass the message (or `(value) => message`),
+  so they need no `fragment`. `ChangeList` renders history entries described by `HistoryText.describeChange`
+  (old value in `<s>` → new, then "who · when"): reuse both on the Historial screen.
+- Money fields: `typedColones` (on input: digits only, dot thousands), `parseColones` (to a number),
+  `colonesField` (number → field text). Rates/USD fields use `parseAmount` / `numberField` (decimal comma).
+- Edit forms seed their Model from a query `onChange` message until the person touches a field
+  (`touched` flag). Don't seed only "when the form is null": a cached, stale value is served first and the
+  fresh one arrives right after (Query serves stale entries at once while refetching).
+- Closed month: wrap a form's fields in `<fieldset class="plain" disabled>` and hide save/delete buttons; show
+  `ClosedNotice`.
+- Delete confirmations are in-page (`.confirm` block with "No, volver" / "Sí, eliminar"), never `confirm()`.
+
+### LocalBackend inspector (e2e)
+
+In local mode `window.__presupuestoLocal` has `sql(query, params)` (runs as the database owner: read state,
+or simulate a change made elsewhere that the screen has not heard about) and `call(method, ...args)` (a
+Backend method as the signed-in user; the app refreshes). Helpers `localSql` / `localCall` in
+`e2e/fixtures.ts`, plus `createDecember(page, who)` and `shotIn("phase-N")`. Never in Supabase mode.
+Note: PGlite uses relaxed durability, so a `sql(...)` write may not be flushed before a `page.reload()`;
+avoid reloading right after one (use `call(...)` or navigate inside the app instead).
 
 ## Gotchas (Effect UI and friends)
 
@@ -105,3 +142,6 @@ make it the `<button aria-pressed>` from the design when adding the toggle.
 - PGlite logs one `ErrnoError` page error the first time it creates its IndexedDB store; harmless (the
   e2e helper `collectErrors` ignores exactly that one).
 - `<input type="month">`/`type="date"` render in the browser's UI locale (English in this Chrome).
+- `getByLabel("X")` in Playwright also matches a `<main>`/`<form>` with `aria-label="X"`; when a field label
+  equals the page title use `getByRole("textbox", { name })`.
+- `page.goto` to a URL that differs only in the hash does not reload the app (hash navigation).

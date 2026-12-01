@@ -60,6 +60,37 @@ Reproduce: `npm run setup` once, then the command in the row (from the repo root
 | Instalar card fallback instructions | Instalar card: shows the browser prompt path or short instructions | – |
 | Desktop width | desktop width keeps one readable column | `phase-1/09-desktop-month.png` (1280×900) |
 
+## Phase 2: the month, day to day
+
+Database and Backend additions:
+
+| Feature | Test file › test name | Screenshot | Command |
+| --- | --- | --- | --- |
+| `update_month_details`: header + both pay dates in one transaction, only real changes recorded | `supabase/tests/month-details.test.mjs` › update_month_details saves the header and both pay dates in one go, recording only real changes | – | `npm test` |
+| `update_month_details` is atomic; refused on a closed month, unknown month, anon | `supabase/tests/month-details.test.mjs` › update_month_details is atomic and respects closed months, RLS and privileges | – | `npm test` |
+| `saveExpense`: fields + paid + real amount in one write, only changed fields, all or nothing | `app/src/backend/LocalBackend.test.ts` › saveExpense writes fields, paid and real amount in one change, only what changed | – | `npm run test:app` |
+| `updateMonthDetails` through the Backend; refused when closed | `app/src/backend/LocalBackend.test.ts` › updateMonthDetails saves header and pay dates together; refused on a closed month | – | `npm run test:app` |
+
+Screens (e2e in `app/e2e/phase-2.spec.ts`, command `npm run test:e2e`; each test starts from a fresh local
+database and checks the screen against the SQL views / change history read through the LocalBackend
+inspector):
+
+| # | Feature | Test name | Screenshot |
+| --- | --- | --- | --- |
+| 1 | Agregar gasto: split preselected from "Agregar gasto" of that split, real split dates, Spanish validation next to fields, ₡ typed with dot thousands, saves and returns to Mes with the row; Quedarían = `month_summary`; history `created` by David | Agregar gasto: preselected split, Spanish validation, typed thousands, saves and shows the row | `phase-2/01-add-expense-validation.png`, `phase-2/02-add-expense-filled.png`, `phase-2/03-month-after-add.png` |
+| 1 | "Repetir cada mes" creates and links the base expense (created by Pau) | Agregar gasto with "Repetir cada mes" also creates the base expense, recorded under Pau | – |
+| 1, 3 | Paid with Extra: Quedarían unchanged, Extra "Usado" up by the amount (`extra_balance`), "Extra" tag on the row | an expense paid with Extra leaves Quedarían unchanged and raises Extra Usado | `phase-2/04-extra-funded-row.png` |
+| 3 | Paid circle = `<button aria-pressed>` (≥44px), toggles in place; "Falta por pagar" and "n de m pagados" equal `pay_period_summary`; both changes in history; the row link is separate | Mes: the paid circle toggles paid in place and the split totals follow the SQL view | `phase-2/05-month-paid-toggle.png` |
+| 2, 3 | Editar gasto prefilled; Pagado + Monto real (disabled until paid); one save = one history entry; Mes row shows real prominent + "plan"; note indicator; "Cambios de este gasto" with old value crossed out, who, when; "Ver todo" → history route; unmarking paid clears the real amount (form and DB); crossed-out previous planned amount on the row | Editar gasto: prefilled, paid with a real amount, history list, and the Mes row shows plan and real | `phase-2/06-month-row-plan-and-real.png`, `phase-2/07-edit-expense-with-history.png` |
+| 2 | Move to the other split, switch to Extra (Quedarían and Usado follow the views) | Editar gasto: moving to the other split and switching to Extra | – |
+| 2 | Eliminar gasto: in-page confirmation (no browser dialog), cancel keeps it, confirm soft-deletes (`deleted_at`, history `deleted`), totals follow; a deleted expense's URL says so | Eliminar gasto asks in the page first, then soft-deletes (kept in history) | `phase-2/08-delete-confirmation.png` |
+| 4 | Agregar extra (date defaults to today in Costa Rica), Extra card (carried in, received, used, available = `extra_balance`), list with empty state, edit and soft-delete of an entry; never in Quedarían | Agregar extra: defaults to today, updates the Extra card from extra_balance; edit and delete an entry | `phase-2/09-add-extra.png`, `phase-2/10-extra-card.png` |
+| 5 | Notas del mes: explicit "Guardar nota", visible "Nota guardada", saved in `months.note`, recorded in history, survives reload | Notas del mes: explicit Guardar nota with a visible confirmation, saved and recorded | `phase-2/11-month-note-saved.png` |
+| 6 | Tipo de cambio real: entry with date and salary preview (`salary_crc`), hero shows plan and real rate with salary at each, Quedarían follows the real rate (`remaining_rate_source = actual`), change, clear | Tipo de cambio real: enter it, Quedarían follows it, then change and clear it | `phase-2/12-real-rate-form.png`, `phase-2/13-month-with-real-rate.png` |
+| 6 | Editar mes: salary USD, planned rate, pay dates, subs (informational) saved together | Editar mes: salary, planned rate, pay dates and subs saved together | `phase-2/14-edit-month.png` |
+| 7 | Closed month (closed through the Backend): notice; paid toggles, add links, Agregar extra, notes, real-rate and Editar mes actions disabled or hidden; every editing screen shows the notice with disabled fields and no save/delete | a closed month disables every control of these screens, with a notice | `phase-2/15-closed-month.png`, `phase-2/16-closed-edit-expense.png` |
+| 8 | Refused writes (month closed behind the screen): reason in Spanish next to the action; paid toggle stays off; Editar gasto keeps the typed values and nothing is saved (DB unchanged); the note stays in the box, not marked saved | a write the database refuses shows the reason in Spanish and keeps the screen as it was | `phase-2/17-refused-paid-toggle.png`, `phase-2/18-refused-save.png` |
+
 ## Not proven here
 
 - **SupabaseBackend against the live project** (magic link, 6-digit code, RLS through PostgREST,
@@ -70,3 +101,10 @@ Reproduce: `npm run setup` once, then the command in the row (from the repo root
   only the instructions fallback is tested. **Install on a real phone** (Android/iPhone) not tested.
 - **Offline read of the last loaded month in Supabase mode**: only the offline app shell (with
   LocalBackend data in IndexedDB) is proven.
+- **Phase 2 screens in Supabase mode**: `saveExpense` / `updateMonthDetails` / the `update_month_details` RPC
+  through supabase-js are type-checked only; the SQL function is covered by the database tests.
+- **Loading states** ("Cargando…" for the month, the extras list and "Cambios de este gasto") exist in the
+  code but are not asserted: on LocalBackend the data arrives too fast to catch them reliably.
+- **Empty split** ("Sin gastos en este pago.") is in the code but not exercised by a test.
+- **A real two-device conflict**: the refused-write tests simulate "closed elsewhere" with a direct SQL write
+  in the same browser; realtime delivery between devices is not tested here.
