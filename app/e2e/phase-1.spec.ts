@@ -124,10 +124,8 @@ test("buttons for screens not built yet lead to labelled placeholders", async ({
   const monthUrl = page.url()
 
   const cases: ReadonlyArray<readonly [() => Promise<void>, string]> = [
+    // (Agregar gasto, Editar gasto and Agregar extra are real screens since phase 2: e2e/phase-2.spec.ts.)
     [() => page.getByTestId("history-card").click(), "Historial del mes"],
-    [() => page.getByTestId("split-30").getByRole("link", { name: "Agregar gasto" }).click(), "Agregar gasto"],
-    [() => page.getByRole("link", { name: /^Hanna/ }).click(), "Editar gasto"],
-    [() => page.getByRole("link", { name: "Agregar extra" }).click(), "Agregar extra"],
     [() => page.getByRole("link", { name: "Cerrar mes" }).click(), "Cerrar mes"]
   ]
   for (const [open, title] of cases) {

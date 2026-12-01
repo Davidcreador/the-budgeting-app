@@ -1,6 +1,8 @@
 // Shared e2e helpers.
 //  - `app` opens the app in local mode on a fresh database (new context = new IndexedDB).
-//  - `shot` saves a phone-sized screenshot under docs/evidence/phase-1/.
+//  - `shot` saves a phone-sized screenshot under docs/evidence/phase-1/ (`shotIn(phase)` for others).
+//  - `localSql` / `localCall` use LocalBackend's inspector (window.__presupuestoLocal) to read
+//    the in-browser database behind the screen, or call a Backend method as the signed-in user.
 //  - `sqlTruth` runs the same migrations on PGlite in Node and returns what the database
 //    views say, so UI numbers are asserted against the SQL, not against constants.
 import { expect, type Page, test as base } from "@playwright/test"
@@ -13,9 +15,38 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, "..", "..")
 export const EVIDENCE_DIR = path.join(repo, "docs", "evidence", "phase-1")
 
-export const shot = async (page: Page, name: string, fullPage = true) => {
+export const shotIn = (phase: string) => async (page: Page, name: string, fullPage = true) => {
   await page.evaluate(() => document.fonts.ready)
-  await page.screenshot({ path: path.join(EVIDENCE_DIR, `${name}.png`), fullPage })
+  await page.screenshot({ path: path.join(repo, "docs", "evidence", phase, `${name}.png`), fullPage })
+}
+
+export const shot = shotIn("phase-1")
+
+/** SQL against the browser's local database (as the owner: bypasses RLS and the app). */
+export const localSql = async <R = Record<string, unknown>>(page: Page, query: string, params: ReadonlyArray<unknown> = []) =>
+  (await page.evaluate(
+    ([q, p]) => (window as unknown as { __presupuestoLocal: { sql: (q: string, p: ReadonlyArray<unknown>) => Promise<unknown> } })
+      .__presupuestoLocal.sql(q, p),
+    [query, params] as const
+  )) as ReadonlyArray<R>
+
+/** A Backend method run as the signed-in user, like the app does (the app refreshes). */
+export const localCall = async (page: Page, method: string, ...args: ReadonlyArray<unknown>) =>
+  page.evaluate(
+    ([m, a]) => (window as unknown as { __presupuestoLocal: { call: (m: string, ...a: ReadonlyArray<unknown>) => Promise<unknown> } })
+      .__presupuestoLocal.call(m, ...a),
+    [method, args] as const
+  )
+
+/** Signs in as `who`, creates Diciembre 2026 (3975 × 436) and returns its id. */
+export const createDecember = async (page: Page, who: "David" | "Pau" = "David") => {
+  await signInAs(page, who)
+  await createMonth(page, { month: "2026-12", salary: "3975", rate: "436" })
+  await page.getByRole("button", { name: "Crear mes" }).click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
+  const id = /#\/mes\/([0-9a-f-]{36})$/.exec(page.url())?.[1]
+  if (id === undefined) throw new Error(`no month id in ${page.url()}`)
+  return id
 }
 
 /** Errors the page throws. PGlite logs one harmless ErrnoError while creating a new IndexedDB store. */
@@ -90,7 +121,8 @@ export const sqlTruth = async (input: { periodStart: string; salary: number; rat
 }
 
 /** "₡1.733.100" the way the app formats colones. */
-export const colones = (n: number) => `₡${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`
+export const colones = (n: number) =>
+  `${n < 0 ? "-" : ""}₡${String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`
 
 export const test = base
 export { expect }
