@@ -206,7 +206,7 @@ the real SQL views on PGlite in Node; Realtime is not available there):
 | Offline: after one online load, browser offline + every request to the project refused, reload (service worker shell) → "Sin conexión · datos de 3:41 p. m." banner, the month from IndexedDB, signed in as David; paid circles, add links, real-rate, notes and close disabled or hidden; Agregar gasto reached by address refuses the save with the Spanish "Sin conexión…" reason and **no write request is made**; back online the banner goes; axe clean | offline (network failure simulated): the last loaded month opens read-only with 'Sin conexión · datos de …' and writes are refused, never queued | `phase-5/16-offline-month.png`, `phase-5/17-offline-write-refused.png` |
 
 Deployment and owner setup (documents and config, not executed here): `docs/SETUP.md`,
-`app/wrangler.toml`, `app/public/_headers`, `app/.nvmrc`. The build copies `_headers` into `dist/`
+`app/public/_headers`, `app/.nvmrc`. The build copies `_headers` into `dist/`
 (checked by `npm run build`); nothing was deployed.
 
 ## Live Supabase project
