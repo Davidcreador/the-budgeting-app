@@ -1,0 +1,134 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { freshDb, closeAll, as, asAnon, one, rows, rejects, createDecember, expenseId, DAVID, PAU, STRANGER } from './harness.mjs';
+
+after(closeAll);
+
+const usual = (tx) =>
+  tx.query(`insert into public.grocery_items (name, quantity, price_crc, sort_order) values
+    ('Arroz', '2 kg', 3200, 1), ('Frijoles', '1 kg', 1900, 2), ('Huevos', 'cartón de 30', 4500, 3), ('Sal', null, null, 4)`);
+const trip = async (tx) => (await one(tx, 'select public.grocery_current_trip() as id')).id;
+const summary = (tx, id) =>
+  one(tx, `select item_count::int n, checked_count::int c, total_estimated::int total, in_cart::int cart, left_to_buy::int "left"
+           from public.grocery_trip_summary where trip_id = $1`, [id]);
+const items = (tx, id) =>
+  rows(tx, `select name, quantity, price_crc::int price, item_id is not null as usual, checked_at is not null as checked, checked_by
+            from public.grocery_trip_items where trip_id = $1 and removed_at is null order by sort_order, created_at`, [id]);
+
+test('a trip starts from the usual list, once; ticking stamps who and the totals follow', async () => {
+  const db = await freshDb();
+  await as(db, DAVID, usual);
+  const id = await as(db, DAVID, trip);
+  assert.equal(await as(db, PAU, trip), id, 'the other person gets the same open trip');
+  assert.deepEqual((await as(db, PAU, (tx) => items(tx, id))).map((i) => [i.name, i.quantity, i.price, i.usual]), [
+    ['Arroz', '2 kg', 3200, true], ['Frijoles', '1 kg', 1900, true], ['Huevos', 'cartón de 30', 4500, true], ['Sal', null, null, true],
+  ]);
+  assert.deepEqual(await as(db, DAVID, (tx) => summary(tx, id)), { n: 4, c: 0, total: 9600, cart: 0, left: 9600 });
+
+  // Pau ticks two; a forged checked_by is ignored.
+  await as(db, PAU, (tx) => tx.query(
+    `update public.grocery_trip_items set checked_at = now(), checked_by = $2 where trip_id = $1 and name in ('Arroz', 'Sal')`, [id, DAVID]));
+  const after = await as(db, DAVID, (tx) => items(tx, id));
+  assert.deepEqual(after.filter((i) => i.checked).map((i) => [i.name, i.checked_by]), [['Arroz', PAU], ['Sal', PAU]]);
+  assert.deepEqual(await as(db, DAVID, (tx) => summary(tx, id)), { n: 4, c: 2, total: 9600, cart: 3200, left: 6400 });
+
+  // Unticking clears who.
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_trip_items set checked_at = null where trip_id = $1 and name = 'Sal'`, [id]));
+  assert.equal((await as(db, DAVID, (tx) => items(tx, id))).find((i) => i.name === 'Sal').checked_by, null);
+
+  // Changing the usual list does not touch the trip in progress.
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_items set price_crc = 9999, active = false where name = 'Frijoles'`));
+  assert.equal((await as(db, DAVID, (tx) => items(tx, id))).find((i) => i.name === 'Frijoles').price, 1900);
+  assert.deepEqual(await one(db, 'select item_count::int n, total_estimated::int total from public.grocery_list_summary'), { n: 3, total: 7700 });
+
+  // Nothing of this is in the budget's history.
+  assert.equal((await one(db, `select count(*)::int n from public.changes where table_name like 'grocery%'`)).n, 0);
+});
+
+test('adding: only this time, or also to the usual list; removing from a trip', async () => {
+  const db = await freshDb();
+  await as(db, DAVID, usual);
+  const id = await as(db, DAVID, trip);
+  await as(db, PAU, (tx) => tx.query(`select public.grocery_add_to_trip(' Queque ', ' ', 9000, false)`));
+  await as(db, PAU, (tx) => tx.query(`select public.grocery_add_to_trip('Aguacates', '4', 2400, true)`));
+  const list = await as(db, DAVID, (tx) => items(tx, id));
+  assert.deepEqual(list.slice(-2).map((i) => [i.name, i.quantity, i.price, i.usual]), [['Queque', null, 9000, false], ['Aguacates', '4', 2400, true]]);
+  assert.deepEqual(await rows(db, `select name from public.grocery_items where active order by sort_order`),
+    [{ name: 'Arroz' }, { name: 'Frijoles' }, { name: 'Huevos' }, { name: 'Sal' }, { name: 'Aguacates' }]);
+
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_trip_items set removed_at = now() where trip_id = $1 and name = 'Huevos'`, [id]));
+  assert.deepEqual(await as(db, DAVID, (tx) => summary(tx, id)), { n: 5, c: 0, total: 16500, cart: 0, left: 16500 });
+  await rejects(as(db, DAVID, (tx) => tx.query(`select public.grocery_add_to_trip('  ', null, null, false)`)), /violates check constraint/);
+});
+
+test('finishing: noted on an expense (paid with the real amount, audited), then the next trip starts over', async () => {
+  const db = await freshDb();
+  await as(db, DAVID, usual);
+  const month = await as(db, DAVID, createDecember);
+  const comida = await as(db, DAVID, (tx) => expenseId(tx, month, 'Comida', 30));
+  const id = await as(db, DAVID, trip);
+  await as(db, DAVID, (tx) => tx.query(`select public.grocery_add_to_trip('Queque', null, 9000, false)`));
+  await as(db, DAVID, (tx) => tx.query(`select public.grocery_add_to_trip('Aguacates', '4', 2400, true)`));
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_trip_items set checked_at = now() where trip_id = $1 and name <> 'Sal'`, [id]));
+
+  // The targets: unpaid expenses of open months, food first when asked that way.
+  const targets = await as(db, PAU, (tx) => rows(tx,
+    `select name, slot, amount_crc::int amount, is_food from public.grocery_expense_targets order by is_food desc, pay_date, sort_order limit 2`));
+  assert.deepEqual(targets, [{ name: 'Comida', slot: 30, amount: 130000, is_food: true }, { name: 'Comida', slot: 15, amount: 130000, is_food: true }]);
+
+  // An expense needs the amount.
+  await rejects(as(db, PAU, (tx) => tx.query(`select public.grocery_finish_trip($1, null, $2)`, [id, comida])), /amount paid is needed/);
+  const before = (await one(db, 'select coalesce(max(id), 0)::int n from public.changes')).n;
+  await as(db, PAU, (tx) => tx.query(`select public.grocery_finish_trip($1, 53850, $2)`, [id, comida]));
+
+  const e = await one(db, 'select amount_crc::int plan, actual_amount_crc::int actual, paid_at is not null paid from public.expenses where id = $1', [comida]);
+  assert.deepEqual(e, { plan: 130000, actual: 53850, paid: true });
+  assert.deepEqual(await rows(db, 'select table_name, action, changed_by from public.changes where id > $1', [before]),
+    [{ table_name: 'expenses', action: 'updated', changed_by: PAU }]);
+  const done = await one(db, 'select finished_at is not null finished, finished_by, paid_crc::int paid, expense_id from public.grocery_trips where id = $1', [id]);
+  assert.deepEqual(done, { finished: true, finished_by: PAU, paid: 53850, expense_id: comida });
+  assert.equal((await one(db, `select count(*)::int n from public.grocery_expense_targets where expense_id = $1`, [comida])).n, 0);
+
+  // A finished trip is frozen.
+  await rejects(as(db, DAVID, (tx) => tx.query(`update public.grocery_trip_items set checked_at = null where trip_id = $1`, [id])), /shopping trip is finished/);
+  await rejects(as(db, DAVID, (tx) => tx.query(`update public.grocery_trips set paid_crc = 1 where id = $1`, [id])), /shopping trip is finished/);
+  await rejects(as(db, DAVID, (tx) => tx.query(`select public.grocery_finish_trip($1, 1, null)`, [id])), /shopping trip is finished/);
+
+  // The next trip: the usual list again (with the product added "always"), nothing ticked, no one-off.
+  const next = await as(db, DAVID, trip);
+  assert.notEqual(next, id);
+  assert.deepEqual((await as(db, DAVID, (tx) => items(tx, next))).map((i) => [i.name, i.checked]),
+    [['Arroz', false], ['Frijoles', false], ['Huevos', false], ['Sal', false], ['Aguacates', false]]);
+});
+
+test('finishing without noting it changes nothing in the budget; a closed month refuses the note and the trip stays open', async () => {
+  const db = await freshDb();
+  await as(db, DAVID, usual);
+  const month = await as(db, DAVID, createDecember);
+  const comida = await as(db, DAVID, (tx) => expenseId(tx, month, 'Comida', 30));
+  const id = await as(db, DAVID, trip);
+  await as(db, DAVID, (tx) => tx.query('update public.months set closed_at = now() where id = $1', [month]));
+  await rejects(as(db, DAVID, (tx) => tx.query(`select public.grocery_finish_trip($1, 50000, $2)`, [id, comida])), /is closed/);
+  assert.equal((await one(db, 'select finished_at from public.grocery_trips where id = $1', [id])).finished_at, null);
+
+  const before = (await one(db, 'select max(id)::int n from public.changes')).n;
+  await as(db, DAVID, (tx) => tx.query(`select public.grocery_finish_trip($1, 50000, null)`, [id]));
+  assert.equal((await one(db, 'select max(id)::int n from public.changes')).n, before);
+  assert.deepEqual(await one(db, 'select paid_crc::int paid, expense_id from public.grocery_trips where id = $1', [id]), { paid: 50000, expense_id: null });
+});
+
+test('only household members: a stranger and a signed-out client see and change nothing', async () => {
+  const db = await freshDb();
+  await as(db, DAVID, usual);
+  const id = await as(db, DAVID, trip);
+  await db.query(`insert into auth.users (id, email) values ($1, 'stranger@example.com')`, [STRANGER]);
+  const seen = await as(db, STRANGER, (tx) => one(tx,
+    `select (select count(*)::int from public.grocery_items) a, (select count(*)::int from public.grocery_trips) b,
+            (select count(*)::int from public.grocery_trip_items) c, (select count(*)::int from public.grocery_trip_summary) d`));
+  assert.deepEqual(seen, { a: 0, b: 0, c: 0, d: 0 });
+  await rejects(as(db, STRANGER, (tx) => tx.query(`insert into public.grocery_items (name) values ('x')`)), /row-level security/);
+  await rejects(as(db, STRANGER, (tx) => tx.query(`select public.grocery_current_trip()`)), /row-level security/);
+  await rejects(asAnon(db, (tx) => tx.query('select * from public.grocery_trip_items')), /permission denied/);
+  await rejects(asAnon(db, (tx) => tx.query('select public.grocery_current_trip()')), /permission denied/);
+  await rejects(as(db, DAVID, (tx) => tx.query('delete from public.grocery_trip_items where trip_id = $1', [id])), /permission denied/);
+});
