@@ -1,0 +1,96 @@
+// Shared e2e helpers.
+//  - `app` opens the app in local mode on a fresh database (new context = new IndexedDB).
+//  - `shot` saves a phone-sized screenshot under docs/evidence/phase-1/.
+//  - `sqlTruth` runs the same migrations on PGlite in Node and returns what the database
+//    views say, so UI numbers are asserted against the SQL, not against constants.
+import { expect, type Page, test as base } from "@playwright/test"
+import { readdir, readFile } from "node:fs/promises"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { PGlite } from "@electric-sql/pglite"
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const repo = path.resolve(here, "..", "..")
+export const EVIDENCE_DIR = path.join(repo, "docs", "evidence", "phase-1")
+
+export const shot = async (page: Page, name: string, fullPage = true) => {
+  await page.evaluate(() => document.fonts.ready)
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, `${name}.png`), fullPage })
+}
+
+/** Errors the page throws. PGlite logs one harmless ErrnoError while creating a new IndexedDB store. */
+export const collectErrors = (page: Page): Array<string> => {
+  const errors: Array<string> = []
+  page.on("pageerror", (e) => {
+    if (e.name !== "ErrnoError") errors.push(`${e.name}: ${e.message}`)
+  })
+  return errors
+}
+
+export const signInAs = async (page: Page, name: "David" | "Pau") => {
+  await page.goto("./?local=1")
+  await page.getByTestId(`sign-in-${name}`).click()
+  await expect(page.getByTestId("current-user")).toHaveText(name)
+}
+
+export const createMonth = async (page: Page, options: { month: string; salary: string; rate: string }) => {
+  await page.getByRole("link", { name: "Nuevo mes" }).first().click()
+  await expect(page.getByRole("heading", { name: "Nuevo mes" })).toBeVisible()
+  await page.getByLabel("Mes", { exact: true }).fill(options.month)
+  await page.getByLabel("Salario (USD)").fill(options.salary)
+  await page.getByLabel("Tipo de cambio BAC").fill(options.rate)
+  await expect(page.getByTestId("base-checklist").getByRole("checkbox")).toHaveCount(12)
+}
+
+export interface SqlTruth {
+  readonly salaryCrc: number
+  readonly totalExpensesSalary: number
+  readonly remaining: number
+  readonly splits: ReadonlyArray<{ readonly slot: number; readonly totalPlanned: number; readonly leftToPay: number }>
+}
+
+/** The database's own numbers for a month created from the seeded base (migrations + seed, as David). */
+export const sqlTruth = async (input: { periodStart: string; salary: number; rate: number }): Promise<SqlTruth> => {
+  const db = new PGlite()
+  try {
+    await db.exec(await readFile(path.join(repo, "supabase/tests/supabase-stubs.sql"), "utf8"))
+    const dir = path.join(repo, "supabase/migrations")
+    for (const f of (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort()) {
+      await db.exec(await readFile(path.join(dir, f), "utf8"))
+    }
+    await db.exec(await readFile(path.join(repo, "supabase/seed.sql"), "utf8"))
+    const david = "00000000-0000-4000-8000-00000000da71"
+    await db.exec(`insert into public.allowed_emails (email, name) values ('david@local.test', 'David')`)
+    await db.query(`insert into auth.users (id, email) values ($1, 'david@local.test')`, [david])
+    return await db.transaction(async (tx) => {
+      await tx.exec("set local role authenticated")
+      await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [david])
+      const id = (await tx.query<{ id: string }>(
+        `select public.create_month_from_base('x', $1::date, $2, $3, null, ($1::date - 1), ($1::date + 14)) as id`,
+        [input.periodStart, input.salary, input.rate]
+      )).rows[0]!.id
+      const s = (await tx.query<{ salary_crc: number; total: number; remaining: number }>(
+        "select salary_crc::float8 as salary_crc, total_expenses_salary::float8 as total, remaining::float8 as remaining from public.month_summary where month_id = $1",
+        [id]
+      )).rows[0]!
+      const splits = (await tx.query<{ slot: number; total: number; left: number }>(
+        "select slot, total_planned::float8 as total, left_to_pay::float8 as left from public.pay_period_summary where month_id = $1 order by sort_order",
+        [id]
+      )).rows
+      return {
+        salaryCrc: s.salary_crc,
+        totalExpensesSalary: s.total,
+        remaining: s.remaining,
+        splits: splits.map((r) => ({ slot: r.slot, totalPlanned: r.total, leftToPay: r.left }))
+      }
+    })
+  } finally {
+    await db.close()
+  }
+}
+
+/** "₡1.733.100" the way the app formats colones. */
+export const colones = (n: number) => `₡${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`
+
+export const test = base
+export { expect }

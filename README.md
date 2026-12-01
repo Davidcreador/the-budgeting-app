@@ -17,8 +17,13 @@ A two-person (David and Pau) installable web app that replaces the paper noteboo
 ## Layout
 
 - `supabase/` database migrations, seed data and database tests
-- `app/` the web app (not started yet)
-- `docs/` data model and decisions
+- `app/` the web app (see `app/README.md` for commands and structure)
+- `docs/` data model, decisions and `docs/evidence/` (test-backed proof per feature)
 
 Build plan and roadmap: https://claude.ai/artifact/NtT1WHYcL5iJ9YHpPYTKQp
 Screen designs: https://claude.ai/artifact/L1YBbjHG6QRtFAETdLvCHX
+
+## Commands
+
+`npm run setup` (install), `npm test` (database), `npm run test:app` (backend contract),
+`npm run test:e2e` (Playwright on the built app), `npm run build`.
