@@ -138,6 +138,14 @@ from public.grocery_trips t
 left join public.grocery_trip_items i on i.trip_id = t.id and i.removed_at is null
 group by t.id;
 
+-- The checklist as the screen reads it: the items still on the trip, with who ticked each.
+create view public.grocery_trip_list with (security_invoker = true) as
+select i.id, i.trip_id, i.item_id, i.name, i.quantity, i.price_crc, i.checked_at, i.checked_by,
+       p.name as checked_by_name, i.sort_order, i.created_at
+from public.grocery_trip_items i
+left join public.profiles p on p.id = i.checked_by
+where i.removed_at is null;
+
 create view public.grocery_list_summary with (security_invoker = true) as
 select count(*)                                as item_count,
        coalesce(sum(price_crc), 0)::bigint     as total_estimated
@@ -255,11 +263,13 @@ $$;
 -- Privileges and row level security: household members only, no deletes.
 -- ---------------------------------------------------------------------------
 revoke all on public.grocery_items, public.grocery_trips, public.grocery_trip_items,
-              public.grocery_trip_summary, public.grocery_list_summary, public.grocery_expense_targets
+              public.grocery_trip_summary, public.grocery_trip_list, public.grocery_list_summary,
+              public.grocery_expense_targets
   from public, anon, authenticated;
 grant select, insert, update on public.grocery_items, public.grocery_trips, public.grocery_trip_items
   to authenticated;
-grant select on public.grocery_trip_summary, public.grocery_list_summary, public.grocery_expense_targets
+grant select on public.grocery_trip_summary, public.grocery_trip_list, public.grocery_list_summary,
+                public.grocery_expense_targets
   to authenticated;
 
 alter table public.grocery_items      enable row level security;

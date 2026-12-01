@@ -139,6 +139,18 @@ export const makeOfflineCache = (options: OfflineCacheOptions) =>
         )
       })
 
+    /** A small value kept on the device for the signed-in person (e.g. ticks waiting to be sent). */
+    const keep = (name: string, value: unknown): Effect.Effect<void> =>
+      Effect.suspend(() => userId === null
+        ? Effect.void
+        : promise(() => options.store.set(`${userId}:${name}`, { value, savedAt: now().toISOString() })))
+    const kept = <A>(name: string): Effect.Effect<A | undefined> =>
+      Effect.suspend(() => userId === null
+        ? Effect.succeed(undefined)
+        : Effect.map(promise(() => options.store.get(`${userId}:${name}`)), (snapshot) => snapshot?.value as A | undefined))
+    /** True when the last read failed for lack of network, or the browser says it is offline. */
+    const offlineNow: Effect.Effect<boolean> = Effect.map(SubscriptionRef.get(state), (s) => !s.online || !browserOnline())
+
     /** Before any write: refused while offline (never queued). */
     const guardWrite: Effect.Effect<void, BackendError> = Effect.flatMap(SubscriptionRef.get(state), (s) =>
       s.online && browserOnline()
@@ -162,6 +174,9 @@ export const makeOfflineCache = (options: OfflineCacheOptions) =>
       rememberUser,
       rememberedUser,
       guardWrite,
+      keep,
+      kept,
+      offlineNow,
       forget,
       retry,
       isNetwork,

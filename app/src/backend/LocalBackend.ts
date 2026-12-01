@@ -38,6 +38,7 @@ import {
   toMonthSummary,
   toPayPeriod
 } from "./rows.ts"
+import { groceryColumns, toGroceryList, toGroceryTarget, toGroceryTrip } from "./groceryRows.ts"
 import { exposeInspector } from "./inspector.ts"
 import type { SqlSources } from "./sql.ts"
 
@@ -562,6 +563,63 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
             [...excludeBaseIds]
           ]).then((rows) => rows.map(toComparisonRow))
         ),
+
+      // ---- groceries ----
+      // Not `write`: opening the screen may create the trip, and a read must not announce a change.
+      getGroceryTrip: asUser(async (tx) => {
+        const id = await scalar<string>(tx, "select public.grocery_current_trip() as v")
+        const summary = await jsonOne(tx, "select to_jsonb(s) as j from public.grocery_trip_summary s where s.trip_id = $1", [id])
+        const items = await json(
+          tx,
+          "select to_jsonb(i) as j from public.grocery_trip_list i where i.trip_id = $1 order by i.sort_order, i.created_at",
+          [id]
+        )
+        return toGroceryTrip(summary, items)
+      }),
+      getGroceryList: asUser(async (tx) =>
+        toGroceryList(
+          await json(tx, "select to_jsonb(g) as j from public.grocery_items g where g.active order by g.sort_order, g.created_at"),
+          (await json(tx, "select to_jsonb(s) as j from public.grocery_list_summary s"))[0]
+        )
+      ),
+      setGroceryChecked: (tripItemId, checked) =>
+        write("grocery_trip_items", (tx) =>
+          updateById(tx, "grocery_trip_items", tripItemId, { checked_at: checked ? nowIso() : null })),
+      addGroceryToTrip: (input, always) => {
+        const c = groceryColumns(input)
+        return write("grocery_trip_items", (tx) =>
+          scalar<string>(tx, "select public.grocery_add_to_trip($1, $2, $3, $4) as v", [c.name, c.quantity, c.price_crc, always]))
+      },
+      updateGroceryTripItem: (tripItemId, input) =>
+        write("grocery_trip_items", (tx) => updateById(tx, "grocery_trip_items", tripItemId, groceryColumns(input))),
+      removeGroceryTripItem: (tripItemId) =>
+        write("grocery_trip_items", (tx) =>
+          updateById(tx, "grocery_trip_items", tripItemId, { removed_at: nowIso() }, "and removed_at is null")),
+      addGroceryItem: (input) => {
+        const c = groceryColumns(input)
+        return write("grocery_items", (tx) =>
+          scalar<string>(
+            tx,
+            `insert into public.grocery_items (name, quantity, price_crc, sort_order)
+             values ($1, $2, $3, coalesce((select max(sort_order) + 1 from public.grocery_items), 1)) returning id as v`,
+            [c.name, c.quantity, c.price_crc]
+          ))
+      },
+      updateGroceryItem: (itemId, input) =>
+        write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, groceryColumns(input))),
+      setGroceryItemActive: (itemId, active) =>
+        write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, { active })),
+      listGroceryTargets: asUser((tx) =>
+        json(
+          tx,
+          `select to_jsonb(t) as j from public.grocery_expense_targets t
+           order by t.is_food desc, t.period_start, t.pay_date, t.sort_order`
+        ).then((rows) => rows.map(toGroceryTarget))
+      ),
+      finishGroceryTrip: (tripId, paidCrc, expenseId) =>
+        write("grocery_trips", async (tx) => {
+          await tx.query("select public.grocery_finish_trip($1, $2, $3)", [tripId, paidCrc, expenseId])
+        }),
 
       // ---- live updates ----
       changes: Stream.fromPubSub(changesHub),

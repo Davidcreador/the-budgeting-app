@@ -198,7 +198,15 @@ export const makeFakeSupabase = (options: FakeSupabaseOptions) => {
     open: () => channels.filter((c) => !c.removed),
     /** A row inserted into public.changes, as Realtime delivers it to every open channel. */
     insertChange: (row: Record<string, unknown>) => {
-      for (const c of channels) if (!c.removed) for (const b of c.bindings) b.callback({ new: row })
+      for (const c of channels) {
+        if (!c.removed) for (const b of c.bindings) if ((b.filter as { table?: string }).table === "changes") b.callback({ new: row })
+      }
+    },
+    /** Any change to a grocery table, as Realtime delivers it to the bindings on that table. */
+    changeTable: (table: string, row: Record<string, unknown> = {}) => {
+      for (const c of channels) {
+        if (!c.removed) for (const b of c.bindings) if ((b.filter as { table?: string }).table === table) b.callback({ new: row })
+      }
     },
     /** Realtime status for every open channel (e.g. "CHANNEL_ERROR", then "SUBSCRIBED" after a rejoin). */
     status: (status: string) => {

@@ -38,6 +38,7 @@ import type {
   PayPeriod,
   User
 } from "#domain/Budget"
+import type { GroceryList, GroceryProductInput, GroceryTarget, GroceryTrip } from "#domain/Groceries"
 import { Context, type Effect, type Option, type Stream } from "effect"
 
 export type BackendMode = "local" | "supabase"
@@ -187,6 +188,38 @@ export interface BackendShape {
     periodStart: string,
     excludeBaseIds: ReadonlyArray<string>
   ) => Effect.Effect<ReadonlyArray<ComparisonRow>, BackendError>
+
+  // ---- groceries ("Súper") ----
+  /** The open shopping trip; when there is none, a new one starting from the usual list. */
+  readonly getGroceryTrip: Effect.Effect<GroceryTrip, BackendError>
+  /** The usual list (active products) with its totals. */
+  readonly getGroceryList: Effect.Effect<GroceryList, BackendError>
+  /**
+   * Tick / untick a line of the trip. Supabase mode without signal: the tick is kept on the
+   * device, shown at once, and sent when the connection is back (the one write that is queued).
+   */
+  readonly setGroceryChecked: (tripItemId: string, checked: boolean) => Effect.Effect<void, BackendError>
+  /** Adds a product to the open trip; `always` also adds it to the usual list. Returns the line's id. */
+  readonly addGroceryToTrip: (input: GroceryProductInput, always: boolean) => Effect.Effect<string, BackendError>
+  readonly updateGroceryTripItem: (tripItemId: string, input: GroceryProductInput) => Effect.Effect<void, BackendError>
+  /** Takes a line off this trip only (the usual list is not touched). */
+  readonly removeGroceryTripItem: (tripItemId: string) => Effect.Effect<void, BackendError>
+  /** Adds a product to the usual list (not to the trip in progress). */
+  readonly addGroceryItem: (input: GroceryProductInput) => Effect.Effect<string, BackendError>
+  readonly updateGroceryItem: (itemId: string, input: GroceryProductInput) => Effect.Effect<void, BackendError>
+  /** Removes a product from the usual list (active false) or brings it back. */
+  readonly setGroceryItemActive: (itemId: string, active: boolean) => Effect.Effect<void, BackendError>
+  /** The unpaid expenses of open months a trip can be noted on, food first. */
+  readonly listGroceryTargets: Effect.Effect<ReadonlyArray<GroceryTarget>, BackendError>
+  /**
+   * Finishes the trip. With `expenseId`, that expense becomes paid with `paidCrc` as its real
+   * amount (recorded in the month's history like any expense change).
+   */
+  readonly finishGroceryTrip: (
+    tripId: string,
+    paidCrc: number | null,
+    expenseId: string | null
+  ) => Effect.Effect<void, BackendError>
 
   // ---- live updates ----
   /** Emits after every data change (own writes and remote ones). Queries refresh via Reactivity anyway. */
