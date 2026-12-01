@@ -17,16 +17,24 @@ test('month_summary for the seeded December example', async () => {
   // 30th: 420000+100000+48800+12000+54000+27000+130000+40000+30000 = 861800; 15th: 195000
   assert.equal(s.total_expenses_salary, 1056800);
   assert.equal(s.remaining, 676300);
+  assert.equal(s.remaining_rate_source, 'planned');
+  assert.equal(Number(s.remaining_rate), 436);
+  assert.equal(s.salary_crc, 1733100);
 
   await as(db, DAVID, (tx) => tx.query(`update public.months set actual_rate = 440.5, subs_usd = 30 where id = $1`, [id]));
   const s2 = await as(db, DAVID, (tx) => summary(tx, id));
   assert.equal(s2.salary_crc_actual, 1750988);       // round(3975 * 440.5 = 1750987.5)
-  assert.equal(s2.remaining, 676300);                // remaining uses the planned rate; subs_usd ignored
+  assert.equal(s2.salary_crc_planned, 1733100);      // planned stays available
+  // Once the real rate is known, remaining uses it (product decision, migration 20261201000100);
+  // subs_usd is still ignored.
+  assert.equal(s2.remaining_rate_source, 'actual');
+  assert.equal(s2.salary_crc, 1750988);
+  assert.equal(s2.remaining, 1750988 - 1056800);
 
   // soft-deleted expenses do not count
   const agua = await as(db, DAVID, (tx) => expenseId(tx, id, 'Agua'));
   await as(db, DAVID, (tx) => tx.query('update public.expenses set deleted_at = now() where id = $1', [agua]));
-  assert.equal((await as(db, DAVID, (tx) => summary(tx, id))).remaining, 676300 + 48800);
+  assert.equal((await as(db, DAVID, (tx) => summary(tx, id))).remaining, 1750988 - 1056800 + 48800);
 });
 
 test('extra income and extra-funded expenses never affect remaining', async () => {

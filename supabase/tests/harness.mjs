@@ -54,7 +54,9 @@ async function buildTemplate() {
     }
   }
   await db.exec(await readFile(path.join(supabaseDir, 'seed.sql'), 'utf8'));
-  // Two household members; profiles are created by the auth.users trigger.
+  // Two household members; profiles are created by the auth.users trigger, only for
+  // allowlisted emails (case-insensitive). Test data only: the real list ships empty.
+  await db.exec(`insert into public.allowed_emails (email) values ('David@Example.com'), ('pau@example.com')`);
   await db.query(
     `insert into auth.users (id, email, raw_user_meta_data) values
        ($1, 'david@example.com', '{"name": "David"}'),

@@ -30,3 +30,13 @@ insert into public.base_expenses (name, default_amount_crc, period_slot, sort_or
 -- );
 --
 -- month_summary then shows salary_crc_planned = 3975 * 436 = 1733100.
+
+-- ---------------------------------------------------------------------------
+-- Email allowlist (second lock behind invite-only sign-up). Ships EMPTY on purpose:
+-- only allowlisted emails get a profile, i.e. access. The owner runs this ONCE in the
+-- Supabase SQL editor, with the two real addresses, BEFORE inviting the users:
+--
+-- insert into public.allowed_emails (email, name) values
+--   ('<EMAIL_DE_DAVID>', 'David'),
+--   ('<EMAIL_DE_PAU>',   'Pau');
+-- ---------------------------------------------------------------------------

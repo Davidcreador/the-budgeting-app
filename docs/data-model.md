@@ -7,15 +7,20 @@ Colones are whole numbers (`bigint`); USD and rates are `numeric`. Ids are `gen_
 ## Tables
 
 - `profiles`: one row per household member (id = `auth.users.id`, name). Created by a trigger
-  on `auth.users` at first sign-in; name from `raw_user_meta_data.name`/`full_name`, else the email local part.
+  on `auth.users` at first sign-in, **only if the email is in `allowed_emails`** (case-insensitive);
+  name from `allowed_emails.name`, else `raw_user_meta_data.name`/`full_name`, else the email local part.
 - `months`: a budget month. `period_start` is the first day of the month (unique). Salary in USD,
   planned BAC compra rate, optional actual rate, informational `subs_usd`, close stamp.
 - `pay_periods`: the two expense splits of a month, `slot` 30 or 15, one each per month.
 - `base_expenses`: the template copied into new months. Deactivate with `active = false`.
-- `expenses`: a month's expenses in a split. Planned `amount_crc`; real `actual_amount_crc` when
-  paid (never overwrites planned); `funded_by` salary or extra; optional link to a base expense; soft delete.
+- `expenses`: a month's expenses in a split. Planned `amount_crc`; real `actual_amount_crc` only
+  while paid (never overwrites planned); `funded_by` salary or extra; optional link to a base expense;
+  `base_synced` (trigger-maintained, see propagation); soft delete.
 - `extra_income`: income outside the salary for a month; soft delete.
 - `changes`: append-only history of every insert/update/delete on the five budgeting tables.
+  `undo_of` links a change made by `undo_change` to the change it undid.
+- `allowed_emails`: the email allowlist (second lock behind invite-only sign-up). Not reachable
+  through the API at all.
 
 All tables also have `created_at`/`updated_at` and, where it makes sense, `created_by`.
 
@@ -41,18 +46,38 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
 - **Timestamps/authorship**: `updated_at` moves only when something changed; `created_by` is set
   from `auth.uid()` on insert (client values ignored when signed in) and never changes;
   `created_at` never changes.
+- **Real amount only when paid**: `actual_amount_crc` on an unpaid expense is rejected (trigger
+  `t25_actual_when_paid` with a clear message, plus CHECK `expenses_actual_only_when_paid`).
+  Unmarking paid (`paid_at` → null) clears `actual_amount_crc` in the same update, so the audit row
+  of that update holds the old real amount in `before` and "Deshacer" brings both back. Unmarking
+  while also sending a *different* real amount is rejected as contradictory.
 - **Access (RLS on every table)**: an authenticated user with a `profiles` row can select, insert
   and update all budgeting tables (shared household budget). Everyone else (no profile, anon) gets
   nothing. Profiles: members read all, each updates only their own `name`.
-- **Sign-up must be invite-only** (Supabase Auth settings, not SQL): every auth user gets a profile
-  and therefore full access. Disable public sign-ups and invite only David's and Pau's emails.
+- **Sign-up must be invite-only** (Supabase Auth settings, not SQL). Disable public sign-ups and
+  invite only David's and Pau's emails.
+- **Email allowlist (second lock)**: `handle_new_auth_user` creates a profile only for an email in
+  `allowed_emails` (compared lower-cased and trimmed; a unique index on `lower(btrim(email))` keeps one
+  entry per address). Without a profile, RLS gives an auth user nothing. The table has no privileges
+  for `anon`/`authenticated` and RLS with no policies, so nobody can read or write it through the API.
+  It ships **empty**. The owner runs this once in the SQL editor, before inviting the users:
+
+  ```sql
+  insert into public.allowed_emails (email, name) values ('<david-email>', 'David'), ('<pau-email>', 'Pau');
+  ```
+
+  If a user was invited before their email was allowlisted, they have no profile; create it with
+  `insert into public.profiles (id, name) select id, '<Name>' from auth.users where lower(email) = lower('<email>');`
 
 ## Calculations (views/functions, security invoker, nothing stored)
 
 - `month_summary`: `salary_crc_planned = round(salary_usd * exchange_rate)`;
   `salary_crc_actual = round(salary_usd * actual_rate)` (null until set);
   `total_expenses_salary` = planned amounts of non-deleted salary-funded expenses;
-  `remaining` ("Quedarían") = planned salary − that total. Extra income and extra-funded expenses never enter it.
+  `salary_crc = round(salary_usd * coalesce(actual_rate, exchange_rate))`;
+  `remaining` ("Quedarían") = `salary_crc` − that total, i.e. it uses the **real rate once it is set**,
+  the planned rate until then; `remaining_rate_source` says which (`'actual'`/`'planned'`) and
+  `remaining_rate` is the rate used. Extra income and extra-funded expenses never enter it.
 - `pay_period_summary` per split: `total_planned` (all non-deleted), `total_planned_salary`,
   `total_paid` = Σ coalesce(actual, planned) of paid rows, `left_to_pay` = Σ planned of unpaid rows.
 - `extra_balance` per month, ordered by `period_start`: `received` (extra income), `used`
@@ -67,10 +92,53 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
   expense's name or default amount updates linked, non-deleted expenses in open months with
   `period_start >= p_from` (default: first day of today's month in America/Costa_Rica).
   Never touches past or closed months, `actual_amount_crc` or `paid_at`. The propagated updates
-  are audited under the editing user.
+  are audited under the editing user. **Skips, in each month, expenses that are already paid
+  (`paid_at` not null) or were edited by hand** (`base_synced = false`).
+  *How "edited by hand" is known*: `expenses.base_synced` is maintained by the BEFORE trigger
+  `t15_base_synced` (security definer, so it always sees the base row; client values are ignored).
+  On insert and whenever `name`, `amount_crc` or `base_expense_id` change, it is set to
+  "name and planned amount equal the base expense's current name and default amount". Copies made by
+  `create_month_from_base` start synced; a propagated update copies the already-updated base so it
+  stays synced; a hand edit that makes either field differ clears it; editing back to exactly the base
+  values sets it again. Ad-hoc expenses (no base) are never synced.
+  *Why a stored flag rather than comparing with the previous base values inside the propagation
+  trigger*: the stateless comparison only knows the base value just before *this* edit, so a month
+  that missed an earlier propagation (closed or paid at the time) would later look hand-edited, and a
+  manual `apply_base_expense_change` call has no previous values at all. The flag records the fact at
+  the moment of the hand edit, is visible to the UI (e.g. to mark "editado a mano"), and is cheap to
+  query. It is not affected by notes, paid or other columns.
   *Why a trigger*: the rule must always hold, so it should not depend on the frontend remembering
   to call a function; it runs in the same transaction as the base edit. The function stays callable
   for a manual re-sync (e.g. with the trigger disabled for an admin backfill).
+
+## Undo (`undo_change`) and history (`change_history`, `month_history`)
+
+- `undo_change(p_change_id bigint) returns bigint` (security invoker: RLS, privileges and the
+  closed-month guards apply; undoing anything in a closed month is rejected until it is reopened).
+  The revert is a normal write, so the audit trigger records it, with `changes.undo_of = p_change_id`
+  (passed through the transaction-local setting `budget.undo_of`, cleared before returning). Returns
+  the id of that new `changes` row.
+  - `updated`: writes back the `before` values of **only the fields that change modified**, and
+    **refuses** (`serialization_failure`, message names the fields) when any of those fields has been
+    changed again since (current value ≠ that change's `after`), because that would clobber a newer
+    edit. Fields changed by other changes are kept. Bookkeeping/derived columns are never written
+    back: `id`, `created_at`, `created_by`, `updated_at`, `closed_by` (stamped by the close guard),
+    `base_synced` (trigger). Undoing a close reopens; undoing a reopen closes again.
+    Values are compared after re-serialising the recorded JSON in the current session, so timestamps
+    compare equal whatever the session time zone.
+  - `deleted` → restores (`deleted_at = null`); `restored` → soft-deletes again; `created` →
+    soft-deletes (`expenses`, `extra_income`) or deactivates (`base_expenses`, `active = false`).
+    Each refuses if the row is already in the target state, so the same delete is not undone twice.
+  - Not supported (raises `feature_not_supported`): `created`/`deleted` of `months` and `pay_periods`
+    (a month is not removed by undo; they cannot be deleted through the API anyway).
+  - Undo of an undo is a redo.
+- `change_history` (view, security invoker): one row per change with `row_name` (name / label /
+  "Pago 30", from the recorded JSON so it survives renames and deletes), `fields` = only the changed
+  fields as `[{field, before, after}]` (jsonb values; bookkeeping columns left out; for `created`,
+  every non-null field with `before = null`), `changed_by_name`, `changed_at`, `undo_of`, `undone_by`.
+- `month_history(p_month_id)`: those rows for one month, newest first (`changed_at desc, id desc`).
+  Base expense edits have `month_id = null` and appear only in `change_history`; the expense updates
+  they propagate appear in each affected month.
 
 ## Deviations from the spec
 
@@ -79,6 +147,8 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
 - `base_expenses` FK from expenses is `on delete restrict` (history keeps its link).
 - `changes.month_id` has no FK to `months`, on purpose: history must outlive the rows.
 - A closed month rejects *every* update except reopening, including no-op updates.
+- Added `expenses.base_synced` and `changes.undo_of` (migrations `20261201000200`, `20261201000500`).
+- The test harness allowlists its two test emails before creating the test users (test data only).
 - Test stub `auth.uid()` uses `nullif(..., '')` because an unset GUC reads as `''` after a
   transaction, which would not cast to uuid. Supabase's real `auth.uid()` does the same.
 
@@ -87,20 +157,16 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
 1. "Current month" for base-expense propagation is the calendar month in Costa Rica. Diciembre's
    first payment is on 30 Nov, so on 30 Nov a still-open Noviembre also counts as current, and on
    31 Dec an open Diciembre still gets updated. Should "current" be the earliest open month instead?
-2. Propagation overwrites a month's planned amount even if it was edited by hand in that month,
-   and also for already-paid expenses (actual amount kept). Should hand-edited or paid ones be skipped?
+2. ~~Should hand-edited or paid ones be skipped?~~ Decided: skipped (see propagation).
 3. Deactivating a base expense or changing its slot is not propagated to existing months.
 4. Extra income is attributed by `month_id`, not by `received_on`. `used` counts planned extra-funded
    expenses even before they are paid. OK?
-5. `remaining` uses the planned rate; `salary_crc_actual` is shown separately. Should `remaining`
-   switch to the actual rate once it is known?
-6. `actual_amount_crc` is allowed without `paid_at`. Enforce "actual only when paid"?
+5. ~~Should `remaining` switch to the actual rate?~~ Decided: yes, once `actual_rate` is set.
+6. ~~Enforce "actual only when paid"?~~ Decided: enforced; unmarking paid clears it (recorded).
 7. `month_comparison` does not match a base-linked expense with an ad-hoc one of the same name,
    and does not report name-only changes. With no previous month everything is `added`.
-8. The README promises undo. Soft delete/restore exists, and `changes.before` holds what is needed
-   for a general undo, but there is no undo function yet.
-9. Hardening option: an allowlist table of emails checked in the profile trigger, as a second line
-   behind invite-only sign-up.
+8. ~~No undo function yet.~~ Done: `undo_change`.
+9. ~~Allowlist?~~ Done: `allowed_emails` (empty until the owner adds the two emails).
 
 ## Test coverage and limits
 
