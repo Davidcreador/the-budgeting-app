@@ -199,7 +199,9 @@ Notes:
 
 - The build reads `../vendor/*.tgz` (Effect UI) and `../supabase/*.sql` (the local demo
   database), so the whole repository must be cloned (Pages does), with `app` as root directory.
-- `app/.nvmrc` also says Node 22. `app/wrangler.toml` names the project and the output directory.
+- `app/.nvmrc` also says Node 22. There is deliberately no `app/wrangler.toml`: with one, Pages reads build
+  variables from that file and ignores the ones set on the project, and the app silently builds in local
+  (demo) mode.
 - Routing uses `#/...` addresses, so no rewrite rules (`_redirects`) are needed: every page is `index.html`.
 - `app/public/_headers` (copied to `dist/_headers`) makes the service worker (`sw.js`,
   `workbox-*.js`), `manifest.webmanifest` and `index.html` always revalidate (`no-cache`), so an
@@ -213,7 +215,7 @@ Notes:
 cd app
 VITE_SUPABASE_URL=https://<project-ref>.supabase.co VITE_SUPABASE_PUBLISHABLE_KEY=<publishable key> npm run build
 npx wrangler login
-npx wrangler pages deploy        # uses app/wrangler.toml (project "presupuesto", output dist)
+npx wrangler pages deploy dist --project-name <your-project>
 ```
 
 After the first deploy, add the `pages.dev` address to Supabase's Site URL / Redirect URLs (step 6.5).

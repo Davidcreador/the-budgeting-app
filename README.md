@@ -53,9 +53,15 @@ From the repository root:
 Without Supabase settings the app runs fully in the browser (LocalBackend) with two built-in users,
 David and Pau. That is what the tests, screenshots and demo use.
 
-## Not connected yet
+## Connection status
 
-The Supabase project, Cloudflare Pages and real phones were not reachable from the build machine.
-The Supabase code path is tested against a fake supabase-js client and a fake Supabase HTTP API,
-not against a live project. `docs/SETUP.md` lists the steps to connect them and a checklist of
-what to verify; `docs/evidence/README.md` › "Not proven here" lists every gap.
+**Supabase: database live** (project `vtvidtokmmpvktvzcnvx`, 1 Dec 2026). All 15 migrations are applied
+(each recorded statement matches its file in `supabase/migrations/` byte for byte, versions equal the
+file names) and the 12 base expenses are seeded. Checked on the real project: the month, undo, history,
+closed-month and allowlist rules as a signed-in member, nothing readable by a non-member or a signed-out
+client, `changes` in the realtime publication. Details: `docs/evidence/README.md` › "Live Supabase project".
+
+Still to do (`docs/SETUP.md`): allowlist the two emails and invite them, turn off public sign-ups, set
+the email template and redirect URLs, deploy to Cloudflare Pages, install on the phones. A real sign-in
+(email, link, code), realtime between two devices and offline on a phone are not proven yet;
+`docs/evidence/README.md` › "Not proven here" lists every gap.
