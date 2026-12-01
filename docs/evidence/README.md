@@ -209,14 +209,32 @@ Deployment and owner setup (documents and config, not executed here): `docs/SETU
 `app/wrangler.toml`, `app/public/_headers`, `app/.nvmrc`. The build copies `_headers` into `dist/`
 (checked by `npm run build`); nothing was deployed.
 
+## Live Supabase project
+
+Run on 1 Dec 2026 against the real project (`vtvidtokmmpvktvzcnvx`, Postgres 17.12, `us-east-1`).
+Nothing here is a screenshot: these are checks against the database and its public API.
+
+| Check | How | Result |
+| --- | --- | --- |
+| Migrations applied as written | each file sent whole through the Supabase connector; then `md5` and length of the recorded statement in `supabase_migrations.schema_migrations` compared with the file | 15 of 15 identical; recorded versions set to the file names, so `supabase db push` sees them as applied |
+| Seed | `select count(*), sum(default_amount_crc) from base_expenses` | 12 rows, ₡1.056.800; 12 `changes` rows (author null: written by the owner) |
+| Member path with the real `auth` schema | one transaction, rolled back at the end: allowlisted email + `auth.users` row, then as role `authenticated` with that JWT subject | profile created by the trigger; `create_month_from_base` (3975 USD at 436) gives salary ₡1.733.100, total ₡1.056.800, "Quedarían" ₡676.300, splits 9 / ₡861.800 and 3 / ₡195.000; amount edit shows `previous_amount_crc`; `undo_change` restores it and is recorded; month creation is one `tx_id`; every change carries the member as author |
+| Rules | same transaction | write in a closed month refused ("month … is closed"); `delete from changes` refused (permission denied) |
+| Non-member (auth user without a profile) | same transaction, other JWT subject | sees 0 months, expenses, base expenses, changes, profiles; insert refused by RLS; `allowed_emails` permission denied |
+| Signed-out client | `curl` with the publishable key on `month_summary`, `base_expenses`, `changes`, `allowed_emails`, `profiles`, `rpc/salary_crc` | all `401` / `42501 permission denied` |
+| Realtime publication | `pg_publication_tables` | `public.changes` is in `supabase_realtime` |
+| RLS | `pg_tables` | on for every table in `public` |
+| Supabase security checks | project issues (security) | two notices, both by design: `is_household_member()` is `SECURITY DEFINER` and callable by signed-in users (it only answers "am I a member"; the policies need it); `allowed_emails` has RLS and no policy (nobody reads it through the API) |
+| Production build with the real settings | `app/.env.local` + `npm run build`, opened in Chromium | sign-in screen, no errors, no request leaves the origin before signing in, no local inspector |
+
 ## Not proven here
 
 Each item: why it could not be proven on this machine, and the `docs/SETUP.md` step that proves it.
 
 | Not proven | Why | How the owner proves it |
 | --- | --- | --- |
-| SupabaseBackend against the **live** project: GoTrue emails, magic link redirect and PKCE exchange, the 6-digit code, RLS through PostgREST, the RPCs over HTTP | This machine cannot reach Supabase. Tested instead: unit tests with a fake supabase-js client and e2e against a fake Supabase HTTP API (request/response shapes as supabase-js sends and parses them); the SQL itself is covered by the database tests | SETUP.md › 12 Verification checklist › Sign-in, Data through PostgREST and RLS |
-| Migrations under the Supabase CLI / SQL editor (`supabase db push`), the real `auth` schema, Supabase's default grants, `txid_current()` as `changes.tx_id` default on Supabase | No Docker / Supabase here; migrations run on PGlite with auth stubs | SETUP.md › 3, 4, 12 › Database and Supabase CLI |
+| SupabaseBackend against the **live** project: GoTrue emails, magic link redirect and PKCE exchange, the 6-digit code, RLS through PostgREST, the RPCs over HTTP | No allowlisted user exists yet, so nobody has signed in to the live project. The SQL behind every call is proven on it as a member (see "Live Supabase project"), but not through supabase-js with a real session. Tested instead: unit tests with a fake supabase-js client and e2e against a fake Supabase HTTP API (request/response shapes as supabase-js sends and parses them); the SQL itself is covered by the database tests | SETUP.md › 12 Verification checklist › Sign-in, Data through PostgREST and RLS |
+| Running the migrations with the Supabase **CLI** (`supabase db push`) | They were applied through the Supabase connector instead (see "Live Supabase project": the real `auth` schema, grants and `txid_current()` are proven there). The CLI itself was not run; the recorded versions match the file names, so it should report nothing to apply | SETUP.md › 3 (run `supabase migration list` once after linking) |
 | Realtime delivery between two devices (Supabase Realtime, RLS on the channel, reconnect) | No Supabase Realtime here. Proven instead: the local realtime path end to end in the browser (NOTIFY, e2e), and the channel lifecycle / reconnect refresh with a fake client (unit) | SETUP.md › 12 › Realtime between the two phones |
 | Offline reading with the **real** Supabase project and a real phone in airplane mode | Simulated: fake Supabase API + Playwright offline + refused requests; IndexedDB and the service worker are real (Chrome) | SETUP.md › 12 › Offline |
 | Shader rendering on a **real GPU / phone** (Safari, Android Chrome) and its look in motion | Rendered here only on SwiftShader (software WebGPU) in headed Chrome under a virtual display, at speed 0 for stable pictures; motion was checked only as running/paused states | SETUP.md › 12 › Install and shader |
