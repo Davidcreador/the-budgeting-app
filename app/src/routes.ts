@@ -17,6 +17,19 @@ export const AppRoute = Route.union({
   SignIn: Route.make("/entrar"),
   /** The signed-in person's account: choose or change the password. */
   Account: Route.make("/cuenta"),
+  // "Súper": the supermarket list. More specific routes first.
+  /** Add a product to the trip in progress. */
+  GroceryAdd: Route.make("/super/agregar"),
+  /** One line of the trip in progress. */
+  GroceryTripItem: Route.make("/super/producto/:lineId", { params: { lineId: Schema.String } }),
+  GroceryFinish: Route.make("/super/terminar"),
+  GroceryListNew: Route.make("/super/lista/nuevo"),
+  /** One product of the usual list. */
+  GroceryListItem: Route.make("/super/lista/:itemId", { params: { itemId: Schema.String } }),
+  /** The usual list ("lista de siempre"). */
+  GroceryList: Route.make("/super/lista"),
+  /** The trip in progress: the checklist. */
+  Groceries: Route.make("/super"),
   NewMonth: Route.make("/nuevo-mes"),
   /** Every month with its state and "Quedarían". */
   Months: Route.make("/meses"),

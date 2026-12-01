@@ -290,6 +290,27 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
 - The session is supabase-js's (`persistSession`, refresh tokens); the backend also asks the browser to keep
   its storage (`navigator.storage.persist()`).
 
+### Phase 8 additions ("Súper", the supermarket list)
+
+- **Database**: `supabase/migrations/20261204000100_groceries.sql`: `grocery_items` (usual list),
+  `grocery_trips` (one open at a time), `grocery_trip_items` (the checklist); views `grocery_trip_summary`,
+  `grocery_trip_list`, `grocery_list_summary`, `grocery_expense_targets`; functions `grocery_current_trip`,
+  `grocery_add_to_trip`, `grocery_finish_trip`. Not audited into `changes` (only the expense a trip is noted
+  on is). Published for realtime themselves.
+- **Domain / Backend**: `domain/Groceries.ts`, `backend/groceryRows.ts`, queries in `queries/GroceryQueries.ts`,
+  the `groceries` block of `Backend.ts`. `getGroceryTrip` may create the trip, so in LocalBackend it is a read
+  (`asUser`), never `write` (a read that announced a change would refetch forever).
+- **Offline ticks** (SupabaseBackend): `setGroceryChecked` is the ONE write that is queued. Without a
+  connection the tick goes to `grocery-pending-ticks` (per user, IndexedDB), `getGroceryTrip` serves the saved
+  copy with `applyPendingTicks` on top (`pendingSync` > 0 shows a notice), and `flushTicks` sends them when the
+  browser is online again (on `online`, before each trip read, before finishing).
+- **Screens** (`pages/super/`): `GroceriesPage` (`#/super`, tab "Súper"), `GroceryProductPage` (one form in
+  four places: `trip-new`, `trip-edit`, `list-new`, `list-edit`), `GroceryListPage` (`#/super/lista`),
+  `GroceryFinishPage` (`#/super/terminar`). The bottom bar has five tabs; the fourth is labelled "Base".
+- Test ids: `tab-super`, `grocery-line` (+ `data-line-id`), `grocery-toggle`, `grocery-progress`,
+  `grocery-total|in-cart|left`, `grocery-pending`, `grocery-once`, `grocery-finish`, `grocery-list-item`,
+  `grocery-list-count|total`, `grocery-target`, `finish-progress|in-cart|missing`.
+
 ## Gotchas (Effect UI and friends)
 
 - `staleTime` is required on every `Query.Service`.

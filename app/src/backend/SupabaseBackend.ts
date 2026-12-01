@@ -28,7 +28,9 @@ import {
 import { createClient, type RealtimeChannel, type Session, type SupabaseClient } from "@supabase/supabase-js"
 import { Effect, Layer, Option, PubSub, Queue, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
+import { applyPendingTicks, type PendingTicks } from "#domain/Groceries"
 import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
+import { groceryColumns, toGroceryList, toGroceryTarget, toGroceryTrip } from "./groceryRows.ts"
 import { indexedDbSnapshotStore, makeOfflineCache, type SnapshotStore } from "./OfflineCache.ts"
 import {
   type Row,
@@ -175,11 +177,19 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         changedBy
       }))
     }
+    const onGroceryChanged = (table: string) => () => {
+      Effect.runFork(notify({ source: "remote", table }))
+    }
     const openChannel = () => {
       if (channel !== null) return
       channel = client
         .channel(REALTIME_CHANNEL)
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "changes" }, onChangeInserted)
+        // The grocery tables are not in `changes`: any change to them refreshes the screens
+        // (no "Actualizado" notice: there is no history row to describe it).
+        .on("postgres_changes", { event: "*", schema: "public", table: "grocery_trip_items" }, onGroceryChanged("grocery_trip_items"))
+        .on("postgres_changes", { event: "*", schema: "public", table: "grocery_trips" }, onGroceryChanged("grocery_trips"))
+        .on("postgres_changes", { event: "*", schema: "public", table: "grocery_items" }, onGroceryChanged("grocery_items"))
         .subscribe((status) => {
           if (status === "SUBSCRIBED") Effect.runFork(reactivity.invalidate(BudgetKeys))
         })
@@ -216,7 +226,8 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
     )
     // Back online (browser event): refresh, which also leaves the offline state.
     if (typeof globalThis.addEventListener === "function") {
-      const onOnline = () => Effect.runFork(Effect.andThen(cache.retry, reactivity.invalidate(BudgetKeys)))
+      const onOnline = () =>
+        Effect.runFork(Effect.andThen(cache.retry, Effect.andThen(Effect.ignore(flushTicks), reactivity.invalidate(BudgetKeys))))
       globalThis.addEventListener("online", onOnline)
       yield* Effect.addFinalizer(() => Effect.sync(() => globalThis.removeEventListener("online", onOnline)))
     }
@@ -274,6 +285,40 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       }).pipe(Effect.map((rows) => rows.map(toExpense)))
     const extraBalance = (monthId: string) =>
       run<Row>(() => client.from("extra_balance").select("*").eq("month_id", monthId).single()).pipe(Effect.map(toExtraBalance))
+
+    // ---- groceries ----
+    // Ticks made without signal wait here (and on the device) until they can be sent. It is the
+    // only write the app queues: losing a tick in the supermarket would defeat the list.
+    const TICKS = "grocery-pending-ticks"
+    let ticks: Record<string, boolean> | undefined
+    const loadTicks: Effect.Effect<Record<string, boolean>> = Effect.suspend(() =>
+      ticks !== undefined
+        ? Effect.succeed(ticks)
+        : Effect.map(cache.kept<PendingTicks>(TICKS), (saved) => (ticks = { ...saved })))
+    const saveTicks = Effect.suspend(() => cache.keep(TICKS, { ...ticks }))
+    const sendTick = (tripItemId: string, checked: boolean) =>
+      run<ReadonlyArray<{ id: string }>>(() =>
+        client.from("grocery_trip_items").update({ checked_at: checked ? nowIso() : null }).eq("id", tripItemId).select("id")
+      ).pipe(Effect.flatMap((rows) => expectRow(rows, `grocery_trip_items ${tripItemId}`)))
+    /** Sends the waiting ticks, oldest first. A network failure keeps the rest; any other refusal drops that tick. */
+    const flushTicks: Effect.Effect<void, BackendError> = Effect.gen(function*() {
+      const waiting = yield* loadTicks
+      for (const [id, checked] of Object.entries(waiting)) {
+        const sent = yield* Effect.result(sendTick(id, checked))
+        if (sent._tag === "Failure" && cache.isNetwork(sent.failure)) return
+        delete waiting[id]
+        yield* saveTicks
+      }
+    })
+    const readGroceryTrip = Effect.gen(function*() {
+      const id = yield* run<string>(() => client.rpc("grocery_current_trip"))
+      const { items, summary } = yield* Effect.all({
+        summary: run<Row>(() => client.from("grocery_trip_summary").select("*").eq("trip_id", id).single()),
+        items: run<ReadonlyArray<Row>>(() =>
+          client.from("grocery_trip_list").select("*").eq("trip_id", id).order("sort_order").order("created_at"))
+      }, { concurrency: "unbounded" })
+      return toGroceryTrip(summary, items)
+    })
 
     const service: BackendShape = {
       mode: "supabase",
@@ -376,7 +421,10 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       // Local scope: works offline too (the session is removed from this device; other devices stay signed in).
       signOut: run(() => client.auth.signOut({ scope: "local" })).pipe(
         Effect.asVoid,
-        Effect.ensuring(Effect.andThen(cache.forget, Effect.sync(closeChannel)))
+        Effect.ensuring(Effect.andThen(cache.forget, Effect.sync(() => {
+          ticks = undefined
+          closeChannel()
+        })))
       ),
 
       // ---- months ----
@@ -596,6 +644,83 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         run<ReadonlyArray<Row>>(() =>
           client.rpc("month_comparison_preview", { p_period_start: periodStart, p_exclude_base_ids: [...excludeBaseIds] })
         ).pipe(Effect.map((rows) => rows.map(toComparisonRow))),
+
+      // ---- groceries ----
+      getGroceryTrip: Effect.gen(function*() {
+        // Whenever the browser has a connection, the waiting ticks go first (a failed send keeps them).
+        if (!cache.browserOffline()) yield* Effect.ignore(flushTicks)
+        const trip = yield* cache.cached("grocery-trip", readGroceryTrip)
+        const waiting = yield* loadTicks
+        const me = yield* Effect.orElseSucceed(Effect.flatMap(currentSession, userOf), () => Option.none<User>())
+        return applyPendingTicks(trip, waiting, Option.match(me, { onNone: () => null, onSome: (u) => u.name }), nowIso())
+      }),
+      getGroceryList: cache.cached(
+        "grocery-list",
+        Effect.all({
+          items: run<ReadonlyArray<Row>>(() =>
+            client.from("grocery_items").select("*").eq("active", true).order("sort_order").order("created_at")),
+          summary: run<ReadonlyArray<Row>>(() => client.from("grocery_list_summary").select("*"))
+        }, { concurrency: "unbounded" }).pipe(Effect.map(({ items, summary }) => toGroceryList(items, summary[0])))
+      ),
+      // Online: sent at once. No signal (or the request fails for lack of network): kept and shown.
+      setGroceryChecked: (tripItemId, checked) =>
+        Effect.gen(function*() {
+          const waiting = yield* loadTicks
+          const queue = Effect.suspend(() => {
+            waiting[tripItemId] = checked
+            return saveTicks
+          })
+          if (yield* cache.offlineNow) {
+            yield* queue
+          } else {
+            delete waiting[tripItemId]
+            yield* sendTick(tripItemId, checked).pipe(Effect.catchIf(cache.isNetwork, () => queue))
+          }
+          yield* notify({ source: "self", table: "grocery_trip_items" })
+        }),
+      addGroceryToTrip: (input, always) => {
+        const c = groceryColumns(input)
+        return write(
+          "grocery_trip_items",
+          run<string>(() =>
+            client.rpc("grocery_add_to_trip", { p_name: c.name, p_quantity: c.quantity, p_price_crc: c.price_crc, p_always: always })
+          ).pipe(Effect.map(String))
+        )
+      },
+      updateGroceryTripItem: (tripItemId, input) => update("grocery_trip_items", tripItemId, groceryColumns(input)),
+      removeGroceryTripItem: (tripItemId) =>
+        update("grocery_trip_items", tripItemId, { removed_at: nowIso() }, (q) => q.is("removed_at", null)),
+      addGroceryItem: (input) =>
+        write(
+          "grocery_items",
+          Effect.gen(function*() {
+            const last = yield* run<ReadonlyArray<{ sort_order: number }>>(() =>
+              client.from("grocery_items").select("sort_order").order("sort_order", { ascending: false }).limit(1)
+            )
+            const created = yield* run<{ id: string }>(() =>
+              client.from("grocery_items").insert({ ...groceryColumns(input), sort_order: (last[0]?.sort_order ?? 0) + 1 })
+                .select("id").single()
+            )
+            return created.id
+          })
+        ),
+      updateGroceryItem: (itemId, input) => update("grocery_items", itemId, groceryColumns(input)),
+      setGroceryItemActive: (itemId, active) => update("grocery_items", itemId, { active }),
+      listGroceryTargets: run<ReadonlyArray<Row>>(() =>
+        client.from("grocery_expense_targets").select("*")
+          .order("is_food", { ascending: false }).order("period_start").order("pay_date").order("sort_order")
+      ).pipe(Effect.map((rows) => rows.map(toGroceryTarget))),
+      // Waiting ticks go first, so the finished trip has them.
+      finishGroceryTrip: (tripId, paidCrc, expenseId) =>
+        write(
+          "grocery_trips",
+          Effect.andThen(
+            flushTicks,
+            run<unknown>(() =>
+              client.rpc("grocery_finish_trip", { p_trip_id: tripId, p_paid_crc: paidCrc, p_expense_id: expenseId })
+            ).pipe(Effect.asVoid)
+          )
+        ),
 
       // ---- live updates ----
       changes: Stream.fromPubSub(changesHub),

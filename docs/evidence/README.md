@@ -242,6 +242,27 @@ Not proven here: password sign-in against the live project, the phone's password
 filling the fields, and how long a phone keeps the session in practice (the code asks the browser to keep
 its storage with `navigator.storage.persist()`; Supabase sessions have no time limit by default).
 
+## Phase 8: "Súper", the supermarket list
+
+Decisions (owner, 1 Dec 2026): tick in the store; an estimated price per product (for the whole line);
+no fixed rhythm (one running trip, finished when the shopping is done); its own tab. Chosen from the
+recommendations: noting a trip on an expense is optional and manual; ticks work without signal; grocery
+changes stay out of the month's history.
+
+Database tests: `supabase/tests/groceries.test.mjs` (6). Reproduce: `npm test`, `npm run test:app`, `npm run test:e2e`.
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| The usual list: first product from the empty state, list with count and estimated total (`grocery_list_summary`), change a product, remove one with an in-page confirmation (kept, `active = false`) | `e2e/phase-7.spec.ts` › the usual list: first product from the empty state, the list with its total, change and remove a product | `phase-7/01-super-empty.png`, `phase-7/02-add-to-usual-list.png`, `phase-7/03-usual-list.png` |
+| A trip starts from the usual list; ticking moves a line to "En el carrito" with who did it; Estimado / En carrito / Falta equal `grocery_trip_summary`; add "Solo esta vez" or "Siempre"; take a line off this trip | `e2e/phase-7.spec.ts` › a trip: tick in the store, add for this time or always, finish noted on Comida, and the next trip starts over | `phase-7/04-add-only-this-time.png`, `phase-7/05-trip-in-the-store.png` |
+| Finishing: what stayed out, the amount paid, noted on "Comida · 30 nov" (asked for the amount first); that expense is paid with the real amount, plan unchanged, one row in the month's history, none for the grocery tables; the next trip is the usual list again | same test | `phase-7/06-finish-trip.png` |
+| Rules in the database: one open trip, the other person gets the same one; a forged `checked_by` is ignored; an empty open trip takes the list once it has products; a finished trip is frozen; a closed month refuses the note and the trip stays open; non-members and signed-out clients get nothing | `supabase/tests/groceries.test.mjs` | |
+| Both backends, same contract; Supabase: grocery tables on the realtime channel; a tick made without signal is kept on the device, shown with the totals redone, survives a restart, is sent in order when back online, and is dropped if the database refuses it | `src/backend/LocalBackend.test.ts` › groceries (Súper); `src/backend/SupabaseBackend.test.ts` › SupabaseBackend groceries | |
+
+Not proven here: the list against the live Supabase project (the migration `20261204000100_groceries.sql`
+must be applied there first), realtime ticks between two phones, and ticking in a real supermarket with
+no signal (the queue is tested with a fake client and a simulated dropped connection).
+
 ## Live Supabase project
 
 Run on 1 Dec 2026 against the real project (`vtvidtokmmpvktvzcnvx`, Postgres 17.12, `us-east-1`).
