@@ -147,8 +147,16 @@ Dashboard › Authentication:
      - `https://*.<your-project>.pages.dev/**` (Cloudflare preview deployments, optional)
 6. Rate limits (Authentication › Rate Limits): the defaults are fine. The app tells the person
    to wait when Supabase refuses for too many emails.
-7. Optional but recommended for real use: Authentication › Emails › SMTP settings with your own
-   email provider (Supabase's built-in sender is limited to a few emails per hour).
+7. **Needed for real use**: Authentication › Emails › SMTP Settings with your own email provider.
+   Supabase's built-in sender allows about two emails per hour for the whole project: two invites use
+   it up and the next "Enviar enlace" is refused (the app says "Se pidieron demasiados correos
+   seguidos"). The live project uses Resend: host `smtp.resend.com`, port `465`, username `resend`,
+   password = a Resend API key with sending access, sender `entrar@<your-domain>`. Add the domain in
+   Resend first and create the DNS records it lists (DKIM, SPF, return path). Then check
+   Authentication › Rate Limits › emails per hour.
+8. Invites (step 3) are sent with the provider configured **at that moment**: send them after step 7.
+   The invite link returns to the app with the session in the address (`#access_token=…`); the app
+   signs in from it (`src/pwa/authRedirect.ts`).
 
 What a person sees: email → "Enviar enlace" → "Si <correo> tiene acceso, le llegó un correo…"
 (the same text whether or not the address is allowed, so the screen never reveals who has an

@@ -55,13 +55,18 @@ David and Pau. That is what the tests, screenshots and demo use.
 
 ## Connection status
 
-**Supabase: database live** (project `vtvidtokmmpvktvzcnvx`, 1 Dec 2026). All 15 migrations are applied
-(each recorded statement matches its file in `supabase/migrations/` byte for byte, versions equal the
-file names) and the 12 base expenses are seeded. Checked on the real project: the month, undo, history,
-closed-month and allowlist rules as a signed-in member, nothing readable by a non-member or a signed-out
-client, `changes` in the realtime publication. Details: `docs/evidence/README.md` › "Live Supabase project".
+**Live at https://theboringbudget.app** (1 Dec 2026).
 
-Still to do (`docs/SETUP.md`): allowlist the two emails and invite them, turn off public sign-ups, set
-the email template and redirect URLs, deploy to Cloudflare Pages, install on the phones. A real sign-in
-(email, link, code), realtime between two devices and offline on a phone are not proven yet;
-`docs/evidence/README.md` › "Not proven here" lists every gap.
+- **Supabase** (project `vtvidtokmmpvktvzcnvx`): all 15 migrations applied and checked against their files, the
+  12 base expenses seeded, the two household emails allowlisted and invited, public sign-ups off.
+- **Cloudflare Pages** (project `theboringbudget`, production branch `main`, root `app/`, Node 22, the two
+  `VITE_SUPABASE_*` build variables): custom domain `theboringbudget.app` with its DNS record.
+- **Email**: sign-in emails go out through Resend from `entrar@theboringbudget.app` (Supabase custom SMTP);
+  the domain's DKIM / SPF / DMARC records are in Cloudflare DNS.
+- **Proven on the live site**: a real sign-in by email link (request, email delivered through Resend, link
+  opened, session created) and the access rules for a member, a non-member and a signed-out client.
+
+Not proven yet: the 6-digit code, a real invite link after the fix for it, realtime between two devices,
+offline on a phone, install on the phones, and builds starting by themselves on a push to `main` (every
+deployment so far was started through the Cloudflare API). `docs/evidence/README.md` › "Live Supabase
+project" and "Not proven here" have the details.
