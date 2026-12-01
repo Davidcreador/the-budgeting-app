@@ -96,6 +96,12 @@ test("Quedarían card: the WebGPU shader follows the month (plenty, little, nega
   for (const state of states) {
     const remaining = await setSalary(page, monthId, state.salary)
     await expect(hero).toHaveAttribute("data-tone", state.tone)
+    // A live update eases the colours over several frames; for a picture that is the same on
+    // every run, open the screen again so the shader starts directly with this month's colours.
+    await page.waitForTimeout(700) // PGlite relaxed durability: let IndexedDB catch up first
+    await page.reload()
+    await expect(page.getByTestId("remaining")).toHaveText(colones(remaining))
+    await expect(hero).toHaveAttribute("data-shader", "running", { timeout: 30_000 })
     if (state.tone === "negative") expect(remaining).toBeLessThan(0)
     await page.waitForTimeout(1500) // a few frames on the software GPU, then the still frame
     const bg = await backgroundUnderText(page)

@@ -249,8 +249,9 @@ Eliminados (n) when there are any, Gastos base, Todos los meses) and Cerrar mes.
 stay under the title. Row links' `aria-label` repeats the visible text first (WCAG 2.5.3).
 
 **Test modes**: `?delay=<ms>` (local mode only) delays every `get*`/`list*`/`preview*` Backend read so
-loading states can be asserted. LocalBackend writes now call `db.syncToFs()` before announcing, so a
-saved change survives an immediate reload or a closed tab.
+loading states can be asserted. (PGlite's relaxed durability still applies: with
+`relaxedDurability` its `syncToFs()` does not wait for IndexedDB, so tests wait ~0.5 s before a
+reload that must see a write.)
 
 **Screenshots**: `shotIn` blurs the focused element, moves the mouse away and waits two frames, and
 keeps the committed file when the new picture differs only by antialiasing noise (≤ 2 per channel

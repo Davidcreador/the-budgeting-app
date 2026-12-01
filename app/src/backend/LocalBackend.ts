@@ -256,8 +256,7 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
      * user (inspector callAs) is announced only by the realtime NOTIFY, like a remote one.
      */
     const write = <A>(table: string, fn: (tx: Tx) => Promise<A>): Effect.Effect<A, BackendError> =>
-      // syncToFs: PGlite runs with relaxed durability; a saved change must survive closing the tab right away.
-      Effect.tap(Effect.tap(asUser(fn), () => Effect.promise(() => db.syncToFs())), () =>
+      Effect.tap(asUser(fn), () =>
         Effect.flatMap(ActingUser.useSync((u) => u), (acting) => Option.isSome(acting) ? Effect.void : notify({ source: "self", table })))
 
     // Local realtime: every insert into public.changes NOTIFYs (SETUP_REALTIME). A change by

@@ -415,6 +415,7 @@ test("Notas del mes: explicit Guardar nota with a visible confirmation, saved an
   const history = await historyOf(page, monthId)
   expect(history.at(-1)).toMatchObject({ action: "updated", by: "David", fields: [{ field: "note", before: null, after: "Aguinaldo llega el 20" }] })
 
+  await page.waitForTimeout(500) // PGlite relaxed durability: let IndexedDB catch up before the reload
   await page.reload()
   await expect(page.getByLabel("Notas del mes")).toHaveValue("Aguinaldo llega el 20")
   await expect(page.getByTestId("saved")).toHaveCount(0)
