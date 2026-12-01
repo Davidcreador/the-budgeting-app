@@ -1,0 +1,64 @@
+/* Element defaults and page layout. Phone first; the column stays readable on desktop. */
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 { margin: 0; font-family: var(--font-display); }
+
+a { color: var(--color-accent); text-decoration: none; }
+a:hover { color: var(--color-accent-hover); }
+
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+
+:focus-visible,
+/* Fields always show focus (date / month inputs move focus between their own parts, where
+   :focus-visible does not apply to the input itself). */
+input:focus, input:focus-within, textarea:focus, select:focus {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+:focus-visible { border-radius: 6px; }
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0);
+  white-space: nowrap; border: 0;
+}
+
+/* One centred column. Pages put their sections directly inside. */
+.page {
+  width: 100%;
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-7) var(--space-9);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+@media (min-width: 720px) {
+  .page { padding-top: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+/* index.html shows a static "Cargando…" inside #root until the app has mounted next to it. */
+#root > .boot:not(:only-child) { display: none; }
+.boot { text-align: center; color: var(--color-muted); padding: 48px 16px; }

@@ -1,0 +1,282 @@
+// SupabaseBackend against a FAKE supabase-js client (testing/FakeSupabase.ts). What this proves:
+// the Backend's own logic (auth error mapping, session restore, the Realtime channel's life
+// cycle, the offline cache and the write guard). What it cannot prove: the real Supabase
+// project (GoTrue, PostgREST, Realtime); see docs/SETUP.md › Verification checklist.
+import { BudgetKeys } from "#domain/Budget"
+import { Effect, Exit, Fiber, Option, Scope, Stream } from "effect"
+import { Reactivity } from "effect/reactivity"
+import { describe, expect, it } from "vitest"
+import type { BackendShape, ChangeNotice, ConnectionState } from "./Backend.ts"
+import { memorySnapshotStore, type SnapshotStore } from "./OfflineCache.ts"
+import { makeSupabaseBackend, REALTIME_CHANNEL, toAuthError } from "./SupabaseBackend.ts"
+import { type FakeQuery, type FakeResult, type FakeSession, makeFakeSupabase, settle } from "./testing/FakeSupabase.ts"
+
+const DAVID = { id: "00000000-0000-4000-8000-00000000da71", name: "David", email: "david@example.test" }
+const PAU_ID = "00000000-0000-4000-8000-0000000000a0"
+const MONTH = "11111111-1111-4111-8111-111111111111"
+const session = (user = DAVID): FakeSession => ({ access_token: "jwt", user: { id: user.id, email: user.email } })
+
+/** A tiny PostgREST: enough rows for the Mes view of one month. */
+const handle = (overrides: Partial<Record<string, FakeResult>> = {}) => (q: FakeQuery): FakeResult => {
+  const override = overrides[`${q.kind}:${q.table}`]
+  if (override !== undefined) return override
+  if (q.kind === "update") return { data: [{ id: "x" }] }
+  switch (q.table) {
+    case "profiles":
+      return { data: { id: DAVID.id, name: DAVID.name } }
+    case "month_summary":
+      return q.single
+        ? { data: { month_id: MONTH, label: "Diciembre 2026", period_start: "2026-12-01", salary_crc: 1733100, remaining: 676300 } }
+        : { data: [{ id: MONTH, label: "Diciembre 2026", period_start: "2026-12-01", closed_at: null, remaining: 676300 }] }
+    case "pay_period_summary":
+      return { data: [{ pay_period_id: "p30", month_id: MONTH, slot: 30, pay_date: "2026-11-30" }] }
+    case "month_expenses":
+      return q.single
+        ? { data: { id: "e1", month_id: MONTH, pay_period_id: "p30", slot: 30, name: "Agua", amount_crc: 8000, paid_at: null } }
+        : { data: [{ id: "e1", month_id: MONTH, pay_period_id: "p30", slot: 30, name: "Agua", amount_crc: 8000, paid_at: null }] }
+    case "extra_balance":
+      return { data: { month_id: MONTH, carried_in: 0, received: 0, used: 0, available: 0 } }
+    case "change_history":
+      return q.single
+        ? { data: { id: 42, month_id: MONTH, table_name: "expenses", action: "updated", row_name: "Agua", changed_by: PAU_ID, changed_by_name: "Pau", changed_at: "2026-11-30T21:41:00Z", fields: [] } }
+        : { data: [], count: 3 }
+    default:
+      return { data: [], count: 0 }
+  }
+}
+
+interface Harness {
+  readonly backend: BackendShape
+  readonly fake: ReturnType<typeof makeFakeSupabase>
+  readonly invalidations: () => number
+  readonly scope: Scope.Closeable
+  readonly online: { value: boolean }
+}
+
+const harness = async (
+  options: Partial<Parameters<typeof makeFakeSupabase>[0]> = {},
+  extra: { readonly store?: SnapshotStore; readonly online?: boolean } = {}
+): Promise<Harness> => {
+  const fake = makeFakeSupabase({ session: session(), handle: handle(), ...options })
+  const scope = await Effect.runPromise(Scope.make())
+  const online = { value: extra.online ?? true }
+  if (!online.value) fake.network.down = true
+  let count = 0
+  const backend = await Effect.runPromise(
+    Effect.gen(function*() {
+      const reactivity = yield* Reactivity.Reactivity
+      reactivity.registerUnsafe(BudgetKeys, () => count++)
+      return yield* makeSupabaseBackend(fake.client, {
+        url: "https://fake.supabase.test",
+        publishableKey: "fake",
+        snapshots: extra.store ?? memorySnapshotStore(),
+        browserOnline: () => online.value
+      })
+    }).pipe(Effect.provide(Reactivity.layer), Scope.provide(scope))
+  )
+  await settle()
+  return { backend, fake, invalidations: () => count, scope, online }
+}
+
+const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
+const failure = async <A, E>(effect: Effect.Effect<A, E>) => {
+  const exit = await Effect.runPromiseExit(effect)
+  if (Exit.isSuccess(exit)) throw new Error("expected a failure")
+  return exit.cause.reasons.find((r) => r._tag === "Fail")?.error as { reason: string }
+}
+const collect = <A>(stream: Stream.Stream<A>, n: number) => Effect.runFork(Stream.runCollect(Stream.take(stream, n)))
+
+describe("SupabaseBackend auth (fake supabase-js client)", () => {
+  it("restores a stored session on start: currentUser reads the household profile", async () => {
+    const { backend } = await harness()
+    const user = await run(backend.currentUser)
+    expect(Option.getOrThrow(user)).toEqual({ id: DAVID.id, name: "David", email: DAVID.email })
+  })
+
+  it("no stored session: signed out", async () => {
+    const { backend } = await harness({ session: null })
+    expect(Option.isNone(await run(backend.currentUser))).toBe(true)
+  })
+
+  it("an account without a household profile is refused (not_allowed)", async () => {
+    const { backend } = await harness({ handle: handle({ "select:profiles": { data: null } }) })
+    expect((await failure(backend.currentUser)).reason).toBe("not_allowed")
+  })
+
+  it("magic link: a refused address looks exactly like a sent email; rate limits and offline are told apart", async () => {
+    const otp = (email: string) =>
+      email === "nadie@example.test"
+        ? { name: "AuthApiError", message: "Signups not allowed for otp", status: 422, code: "otp_disabled" }
+        : email === "rapido@example.test"
+        ? { name: "AuthApiError", message: "email rate limit exceeded", status: 429, code: "over_email_send_rate_limit" }
+        : null
+    const { backend, fake } = await harness({ session: null, otp })
+    await run(backend.sendMagicLink("david@example.test", "https://app.test/"))
+    await run(backend.sendMagicLink("nadie@example.test", "https://app.test/")) // no error: nothing revealed
+    expect((await failure(backend.sendMagicLink("rapido@example.test", "https://app.test/"))).reason).toBe("rate_limited")
+    fake.network.down = true
+    expect((await failure(backend.sendMagicLink("david@example.test", "https://app.test/"))).reason).toBe("network")
+  })
+
+  it("6-digit code: an expired or wrong code is 'expired'; a good code signs in and refreshes", async () => {
+    const verify = (_email: string, token: string) =>
+      token === "123456"
+        ? { session: session() }
+        : { name: "AuthApiError", message: "Token has expired or is invalid", status: 403, code: "otp_expired" }
+    const { backend, invalidations } = await harness({ session: null, verify })
+    expect((await failure(backend.verifyEmailCode("david@example.test", "000000"))).reason).toBe("expired")
+    const before = invalidations()
+    expect(await run(backend.verifyEmailCode("david@example.test", " 123456 "))).toMatchObject({ name: "David" })
+    expect(invalidations()).toBeGreaterThan(before)
+  })
+
+  it("toAuthError maps GoTrue errors", () => {
+    expect(toAuthError({ status: 429, message: "x" }).reason).toBe("rate_limited")
+    expect(toAuthError({ code: "otp_expired", message: "Email link is invalid or has expired" }).reason).toBe("expired")
+    expect(toAuthError({ code: "otp_disabled", message: "Signups not allowed for otp" }).reason).toBe("not_allowed")
+    expect(toAuthError({ name: "AuthRetryableFetchError", message: "Failed to fetch", status: 0 }).reason).toBe("network")
+    expect(toAuthError({ message: "something else" }).reason).toBe("auth")
+  })
+
+  it("sign-out removes the session on this device only (works offline too)", async () => {
+    const { backend, fake } = await harness()
+    await run(backend.signOut)
+    expect(fake.signOutCalls).toEqual([{ scope: "local" }])
+    expect(Option.isNone(await run(backend.currentUser))).toBe(true)
+  })
+})
+
+describe("SupabaseBackend realtime (fake supabase-js client)", () => {
+  it("opens one channel on public.changes INSERT while signed in, and removes it on sign-out", async () => {
+    const { backend, fake } = await harness()
+    expect(fake.open()).toHaveLength(1)
+    const channel = fake.open()[0]!
+    expect(channel.name).toBe(REALTIME_CHANNEL)
+    expect(channel.bindings.map((b) => [b.type, b.filter])).toEqual([
+      ["postgres_changes", { event: "INSERT", schema: "public", table: "changes" }]
+    ])
+    await run(backend.signOut)
+    await settle()
+    expect(fake.open()).toHaveLength(0)
+    // Signing in again opens a fresh one.
+    fake.setSession(session(), "SIGNED_IN")
+    await settle()
+    expect(fake.open()).toHaveLength(1)
+  })
+
+  it("no session at start: no channel until SIGNED_IN", async () => {
+    const { fake } = await harness({ session: null })
+    expect(fake.open()).toHaveLength(0)
+    fake.setSession(session(), "SIGNED_IN")
+    await settle()
+    expect(fake.open()).toHaveLength(1)
+    // A token refresh keeps the same channel (supabase-js passes the new JWT to Realtime itself).
+    fake.setSession(session(), "TOKEN_REFRESHED")
+    await settle()
+    expect(fake.channels).toHaveLength(1)
+  })
+
+  it("a change by the other person is a remote notice with its change id; our own is not repeated", async () => {
+    const { backend, fake, invalidations } = await harness()
+    const notices = collect(backend.changes, 1)
+    await settle()
+    const before = invalidations()
+    fake.insertChange({ id: 41, table_name: "expenses", month_id: MONTH, changed_by: DAVID.id })
+    fake.insertChange({ id: 42, table_name: "expenses", month_id: MONTH, changed_by: PAU_ID })
+    const [notice] = await run(Fiber.join(notices))
+    expect(notice).toEqual<ChangeNotice>({ source: "remote", table: "expenses", monthId: MONTH, changeId: 42, changedBy: PAU_ID })
+    expect(invalidations()).toBe(before + 1)
+    // The "Actualizado" notice reads that row from change_history.
+    expect(await run(backend.getChange(42))).toMatchObject({ id: 42, changedByName: "Pau", rowName: "Agua" })
+  })
+
+  it("every (re)SUBSCRIBED refreshes the screens, so changes missed while disconnected show up", async () => {
+    const { fake, invalidations } = await harness()
+    const before = invalidations()
+    fake.status("CHANNEL_ERROR")
+    fake.status("SUBSCRIBED")
+    expect(invalidations()).toBe(before + 1)
+  })
+
+  it("closing the Layer's scope unsubscribes from auth and removes the channel", async () => {
+    const { fake, scope } = await harness()
+    expect(fake.open()).toHaveLength(1)
+    await run(Scope.close(scope, Exit.void))
+    expect(fake.open()).toHaveLength(0)
+    fake.setSession(session(), "SIGNED_IN")
+    await settle()
+    expect(fake.open()).toHaveLength(0)
+  })
+})
+
+describe("SupabaseBackend offline reading (fake supabase-js client, network failure simulated)", () => {
+  it("serves the last loaded month read-only and refuses every write without sending it", async () => {
+    const { backend, fake, online } = await harness()
+    const connection: Array<ConnectionState> = []
+    Effect.runFork(Stream.runForEach(backend.connection, (c) => Effect.sync(() => connection.push(c))))
+    // Online: load the month (saved as a snapshot).
+    await run(backend.currentUser)
+    const view = await run(backend.getMonthView(MONTH))
+    const months = await run(backend.listMonths)
+    expect(view.summary.label).toBe("Diciembre 2026")
+
+    // The network goes away.
+    fake.network.down = true
+    online.value = false
+    const sent = fake.queries.length
+    expect(await run(backend.getMonthView(MONTH))).toEqual(view)
+    expect(await run(backend.listMonths)).toEqual(months)
+    expect(connection.at(-1)?.online).toBe(false)
+    expect(connection.at(-1)?.cachedAt).not.toBeNull()
+
+    // Writes: refused up front with "offline", nothing reaches the client (no silent queueing).
+    const queriesBeforeWrites = fake.queries.length
+    expect((await failure(backend.setExpensePaid("e1", true))).reason).toBe("offline")
+    expect((await failure(backend.updateMonth(MONTH, { note: "x" }))).reason).toBe("offline")
+    expect((await failure(backend.addExpense({
+      payPeriodId: "p30", name: "Pan", amountCrc: 1000, fundedBy: "salary", note: null, repeatMonthly: false
+    }))).reason).toBe("offline")
+    expect(fake.queries.length).toBe(queriesBeforeWrites)
+    expect(fake.queries.slice(sent).every((q) => q.kind === "select" || q.kind === "rpc")).toBe(true)
+
+    // A month never loaded is not invented.
+    expect((await failure(backend.getMonthView("another-month"))).reason).toBe("offline")
+
+    // Reopening the app offline: the session is on the phone, the profile is not reachable.
+    expect(Option.getOrThrow(await run(backend.currentUser)).name).toBe("David")
+
+    // Back online: the next read is live again.
+    fake.network.down = false
+    online.value = true
+    await run(backend.getMonthView(MONTH))
+    expect(connection.at(-1)).toEqual({ online: true, cachedAt: null })
+    await run(backend.setExpensePaid("e1", true))
+    expect(fake.queries.at(-1)).toMatchObject({ kind: "update", table: "expenses" })
+  })
+
+  it("the app reopened with the phone offline: remembered user and saved month at once, no network wait", async () => {
+    const store = memorySnapshotStore()
+    const first = await harness({}, { store })
+    await run(first.backend.currentUser)
+    const view = await run(first.backend.getMonthView(MONTH))
+    const months = await run(first.backend.listMonths)
+
+    const again = await harness({}, { store, online: false })
+    const sent = again.fake.queries.length
+    expect(Option.getOrThrow(await run(again.backend.currentUser)).name).toBe("David")
+    expect(await run(again.backend.listMonths)).toEqual(months)
+    expect(await run(again.backend.getMonthView(MONTH))).toEqual(view)
+    expect(again.fake.queries.length).toBe(sent) // served from the saved copy without trying the network
+    expect((await failure(again.backend.closeMonth(MONTH))).reason).toBe("offline")
+  })
+
+  it("sign-out forgets the saved copies", async () => {
+    const { backend, fake } = await harness()
+    await run(backend.currentUser)
+    await run(backend.getMonthView(MONTH))
+    await run(backend.signOut)
+    fake.setSession(session(), "SIGNED_IN")
+    fake.network.down = true
+    expect((await failure(backend.getMonthView(MONTH))).reason).toBe("network")
+  })
+})

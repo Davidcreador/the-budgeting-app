@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Agregar extra</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0E6B50;text-decoration:none}a:hover{color:#0A4F3B}
+input{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding: 24px 20px 32px; background: #F4F5F2; color: #16211C; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; justify-content: space-between; align-items: center">
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 700">Agregar extra</h1>
+<a href="Main.dc.html" style="min-height: 44px; padding: 0 6px; display: flex; align-items: center; font-size: 15px; font-weight: 600">Cancelar</a>
+</div>
+
+<span style="font-size: 14px; color: #5C6862">Dinero que llega aparte del salario mensual. Queda separado: no cambia "Quedarían" ni la base del próximo mes.</span>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="concepto" style="font-size: 14px; font-weight: 600">Concepto</label>
+<input id="concepto" type="text" placeholder="Ej. Bono" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 16px; color: #16211C">
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="monto" style="font-size: 14px; font-weight: 600">Monto (₡)</label>
+<input id="monto" type="text" inputmode="numeric" placeholder="0" style="height: 64px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 600; color: #16211C">
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="fecha" style="font-size: 14px; font-weight: 600">Fecha en que llegó</label>
+<input id="fecha" type="date" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 16px; color: #16211C">
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="nota" style="font-size: 14px; font-weight: 600">Nota (opcional)</label>
+<input id="nota" type="text" placeholder="Ej. De dónde vino" style="height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1px solid #C9CEC8; background: #FFFFFF; font-size: 16px; color: #16211C">
+</div>
+
+<div style="flex-grow: 1"></div>
+
+<a href="Main.dc.html" style="height: 56px; display: flex; align-items: center; justify-content: center; border-radius: 16px; background: #0E6B50; color: #FFFFFF; font-size: 17px; font-weight: 600">Guardar extra</a>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

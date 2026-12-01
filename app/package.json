@@ -1,0 +1,48 @@
+{
+  "name": "presupuesto-app",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "imports": {
+    "#domain/*": "./src/domain/*.ts",
+    "#backend/*": "./src/backend/*.ts",
+    "#components/*": "./src/components/*.ts",
+    "#queries/*": "./src/queries/*.ts"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "test": "vitest run",
+    "test:e2e": "npm run build && npm run build:e2e-supabase && sh e2e/run.sh",
+    "build:e2e-supabase": "VITE_SUPABASE_URL=https://fake-project.supabase.test VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_fake_e2e_only vite build --outDir dist-e2e-supabase",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "dependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@effect/ui": "file:../vendor/effect-ui-0.0.0.tgz",
+    "@effect/ui-kit": "file:../vendor/effect-ui-kit-0.0.0.tgz",
+    "@electric-sql/pglite": "^0.6.1",
+    "@fontsource/inter": "^5.2.8",
+    "@fontsource/space-grotesk": "^5.2.10",
+    "@supabase/supabase-js": "^2.120.0",
+    "axe-core": "4.14.1",
+    "effect": "4.1.6",
+    "shaders": "5.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24.0.0",
+    "@types/pngjs": "^6.0.5",
+    "pngjs": "^7.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "@effect/ui": "file:../vendor/effect-ui-0.0.0.tgz",
+    "effect": "4.1.6"
+  }
+}

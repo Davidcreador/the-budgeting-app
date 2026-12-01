@@ -1,0 +1,10 @@
+# Cloudflare Pages project for the app (static build of app/). See docs/SETUP.md › Deploy.
+# Build settings live in the Pages dashboard (Workers & Pages › the project › Settings › Build):
+#   Root directory:    app
+#   Build command:     npm run build
+#   Output directory:  dist
+#   Environment:       NODE_VERSION=22, VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY
+# With this file, `npx wrangler pages deploy` (run inside app/ after `npm run build`) also works.
+name = "presupuesto"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-11-30"

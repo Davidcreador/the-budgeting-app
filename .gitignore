@@ -1,0 +1,9 @@
+node_modules/
+.env*
+dist/
+.DS_Store
+supabase/.temp/
+test-results/
+playwright-report/
+!.env.example
+dist-e2e-supabase/

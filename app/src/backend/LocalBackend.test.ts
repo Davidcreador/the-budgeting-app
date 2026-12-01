@@ -1,0 +1,500 @@
+// LocalBackend contract tests: every Backend method, against the real migrations on PGlite
+// (memory). Values are checked against what the database views return, so these also pin
+// the row mapping (rows.ts) that SupabaseBackend shares.
+import { BackendError, type MonthView } from "#domain/Budget"
+import { PGlite } from "@electric-sql/pglite"
+import { Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
+import { Reactivity } from "effect/reactivity"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { Backend, type BackendShape } from "./Backend.ts"
+import { LOCAL_USERS, makeLocalBackend, memoryKeyStore, openLocalDatabase } from "./LocalBackend.ts"
+import { sqlSources } from "./sql.ts"
+
+const [DAVID, PAU] = LOCAL_USERS
+
+let template: PGlite
+const clone = async () => (await template.clone()) as PGlite
+beforeAll(async () => {
+  template = await openLocalDatabase({ sql: sqlSources })
+}, 60_000)
+afterAll(async () => {
+  await template.close()
+})
+
+/** A fresh database (clone of the migrated template) and a backend over it. */
+const fresh = async () => {
+  const db = await clone()
+  const program = Effect.gen(function*() {
+    const reactivity = yield* Reactivity.Reactivity
+    const backend = yield* makeLocalBackend(db, { sql: sqlSources, keyStore: memoryKeyStore() })
+    return { backend, reactivity }
+  }).pipe(Effect.provide(Reactivity.layer))
+  const { backend, reactivity } = await Effect.runPromise(program)
+  return { db, backend, reactivity }
+}
+
+const run = <A>(effect: Effect.Effect<A, BackendError>) => Effect.runPromise(effect)
+const fail = async <A>(effect: Effect.Effect<A, BackendError>) => {
+  const exit = await Effect.runPromiseExit(effect)
+  if (Exit.isSuccess(exit)) throw new Error("expected a failure")
+  const error = exit.cause.reasons.find((r) => r._tag === "Fail")
+  if (error === undefined || !(error.error instanceof BackendError)) throw new Error(`unexpected cause ${String(exit.cause)}`)
+  return error.error
+}
+
+const DECEMBER = {
+  label: "Diciembre 2026",
+  periodStart: "2026-12-01",
+  salaryUsd: 3975,
+  exchangeRate: 436,
+  rateDate: "2026-11-30",
+  payDate30: "2026-11-30",
+  payDate15: "2026-12-15",
+  excludeBaseIds: []
+} as const
+
+const signedInWithDecember = async () => {
+  const ctx = await fresh()
+  await run(ctx.backend.signInAs(DAVID.id))
+  const monthId = await run(ctx.backend.createMonthFromBase(DECEMBER))
+  return { ...ctx, monthId }
+}
+
+const expenseNamed = (view: MonthView, name: string, slot: 30 | 15 = 30) => {
+  const e = view.expenses.find((x) => x.name === name && x.slot === slot)
+  if (e === undefined) throw new Error(`no expense ${name}`)
+  return e
+}
+
+describe("LocalBackend auth", () => {
+  it("lists the two local users, signs in and out, and reports auth changes", async () => {
+    const { backend } = await fresh()
+    expect(await run(backend.localUsers)).toEqual([
+      { id: DAVID.id, name: "David", email: DAVID.email },
+      { id: PAU.id, name: "Pau", email: PAU.email }
+    ])
+    expect(Option.isNone(await run(backend.currentUser))).toBe(true)
+    const seen = Effect.runFork(Stream.runCollect(Stream.take(backend.authChanges, 3)))
+    await new Promise((r) => setTimeout(r, 10))
+    expect((await run(backend.signInAs(PAU.id))).name).toBe("Pau")
+    expect(Option.getOrThrow(await run(backend.currentUser)).id).toBe(PAU.id)
+    await run(backend.signOut)
+    const states = await Effect.runPromise(Fiber.join(seen))
+    expect(states.map((s) => Option.map(s, (u) => u.name))).toEqual([Option.none(), Option.some("Pau"), Option.none()])
+    expect((await fail(backend.signInAs("00000000-0000-4000-8000-000000000000"))).reason).toBe("auth")
+  })
+
+  it("rejects data access when signed out, and email sign-in is Supabase-only", async () => {
+    const { backend } = await fresh()
+    expect((await fail(backend.listMonths)).reason).toBe("auth")
+    expect((await fail(backend.sendMagicLink("a@b.c", "http://x"))).reason).toBe("unsupported")
+    expect((await fail(backend.verifyEmailCode("a@b.c", "123456"))).reason).toBe("unsupported")
+  })
+
+  it("keeps the signed-in user in its key store", async () => {
+    const db = await clone()
+    const keyStore = memoryKeyStore()
+    const make = () =>
+      Effect.runPromise(makeLocalBackend(db, { sql: sqlSources, keyStore }).pipe(Effect.provide(Reactivity.layer)))
+    await run((await make()).signInAs(DAVID.id))
+    expect(Option.getOrThrow(await run((await make()).currentUser)).name).toBe("David")
+  })
+})
+
+describe("LocalBackend months", () => {
+  it("creates Diciembre 2026 from the base and reads the Mes view from the SQL views", async () => {
+    const { backend, db, monthId } = await signedInWithDecember()
+    const months = await run(backend.listMonths)
+    const view = await run(backend.getMonthView(monthId))
+    expect(months).toEqual([
+      { id: monthId, label: "Diciembre 2026", periodStart: "2026-12-01", closedAt: null, remaining: view.summary.remaining }
+    ])
+    expect(view.summary.salaryCrcPlanned).toBe(1_733_100)
+    expect(view.summary.salaryCrc).toBe(1_733_100)
+    expect(view.summary.remainingRateSource).toBe("planned")
+    expect(view.summary.rateDate).toBe("2026-11-30")
+    // Same numbers as the database view, read directly.
+    const raw = (await db.query<{ total: number; remaining: number }>(
+      "select total_expenses_salary::int as total, remaining::int as remaining from public.month_summary where month_id = $1",
+      [monthId]
+    )).rows[0]!
+    expect(view.summary.totalExpensesSalary).toBe(raw.total)
+    expect(view.summary.remaining).toBe(raw.remaining)
+    expect(view.payPeriods.map((p) => [p.slot, p.payDate, p.expenseCount])).toEqual([[30, "2026-11-30", 9], [15, "2026-12-15", 3]])
+    expect(view.expenses).toHaveLength(12)
+    expect(view.expenses.slice(0, 2).map((e) => e.name)).toEqual(["Hanna", "Casa"])
+    expect(view.expenses.every((e) => e.baseSynced && e.baseExpenseId !== null)).toBe(true)
+    expect(view.extra).toEqual({ monthId, carriedIn: 0, received: 0, used: 0, available: 0 })
+    expect(view.history.count).toBe(15) // month + 2 splits + 12 expenses
+    expect(view.history.lastChangedByName).toBe("David")
+
+    expect(await run(backend.getMonthSummary(monthId))).toEqual(view.summary)
+    expect(await run(backend.getPayPeriods(monthId))).toEqual(view.payPeriods)
+  })
+
+  it("excludes base expenses on request and refuses a duplicate month", async () => {
+    const { backend } = await fresh()
+    await run(backend.signInAs(DAVID.id))
+    const base = await run(backend.listBaseExpenses())
+    expect(base).toHaveLength(12)
+    const hanna = base.find((b) => b.name === "Hanna")!
+    const id = await run(backend.createMonthFromBase({ ...DECEMBER, excludeBaseIds: [hanna.id] }))
+    const view = await run(backend.getMonthView(id))
+    expect(view.expenses.map((e) => e.name)).not.toContain("Hanna")
+    const dup = await fail(backend.createMonthFromBase(DECEMBER))
+    expect(dup.reason).toBe("invalid")
+  })
+
+  it("previews the salary with the database rule", async () => {
+    const { backend } = await fresh()
+    await run(backend.signInAs(DAVID.id))
+    expect(await run(backend.previewSalaryCrc(3975, 436))).toBe(1_733_100)
+    expect(await run(backend.previewSalaryCrc(3975, 440.5))).toBe(1_750_988)
+  })
+
+  it("updates the month (real rate switches Quedarían), note, pay dates; closes and reopens", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    await run(backend.updateMonth(monthId, { actualRate: 440.5, actualRateDate: "2026-11-30", note: "Aguinaldo", subsUsd: 150 }))
+    let s = await run(backend.getMonthSummary(monthId))
+    expect(s.actualRate).toBe(440.5)
+    expect(s.salaryCrcActual).toBe(1_750_988)
+    expect(s.remainingRateSource).toBe("actual")
+    expect(s.remaining).toBe(1_750_988 - s.totalExpensesSalary)
+    expect(s.note).toBe("Aguinaldo")
+    expect(s.subsUsd).toBe(150)
+
+    const [p30] = await run(backend.getPayPeriods(monthId))
+    await run(backend.updatePayDate(p30!.id, "2026-11-29"))
+    expect((await run(backend.getPayPeriods(monthId)))[0]!.payDate).toBe("2026-11-29")
+
+    await run(backend.signInAs(PAU.id))
+    await run(backend.closeMonth(monthId))
+    s = await run(backend.getMonthSummary(monthId))
+    expect(s.closedAt).not.toBeNull()
+    expect(s.closedByName).toBe("Pau")
+    expect((await fail(backend.updateMonth(monthId, { note: "x" }))).reason).toBe("closed")
+    expect((await fail(backend.closeMonth(monthId))).reason).toBe("not_found")
+    await run(backend.reopenMonth(monthId))
+    expect((await run(backend.getMonthSummary(monthId))).closedAt).toBeNull()
+  })
+})
+
+describe("LocalBackend expenses", () => {
+  it("adds (with and without repeat), edits, pays, sets the real amount, deletes and restores", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    const [, p15] = await run(backend.getPayPeriods(monthId))
+    const plainId = await run(backend.addExpense({
+      payPeriodId: p15!.id, name: "Marchamo", amountCrc: 90_000, fundedBy: "salary", note: null, repeatMonthly: false
+    }))
+    const repeatId = await run(backend.addExpense({
+      payPeriodId: p15!.id, name: "Gimnasio", amountCrc: 15_000, fundedBy: "salary", note: "mensual", repeatMonthly: true
+    }))
+    expect((await run(backend.getExpense(plainId))).baseExpenseId).toBeNull()
+    const gym = await run(backend.getExpense(repeatId))
+    expect(gym.baseExpenseId).not.toBeNull()
+    expect((await run(backend.listBaseExpenses())).some((b) => b.id === gym.baseExpenseId && b.periodSlot === 15)).toBe(true)
+
+    await run(backend.updateExpense(plainId, { amountCrc: 95_000, note: "sube" }))
+    const marchamo = await run(backend.getExpense(plainId))
+    expect([marchamo.amountCrc, marchamo.previousAmountCrc, marchamo.note]).toEqual([95_000, 90_000, "sube"])
+
+    // real amount only once paid
+    expect((await fail(backend.setExpenseActualAmount(plainId, 96_000))).reason).toBe("invalid")
+    await run(backend.setExpensePaid(plainId, true, 96_000))
+    let paid = await run(backend.getExpense(plainId))
+    expect(paid.paidAt).not.toBeNull()
+    expect(paid.actualAmountCrc).toBe(96_000)
+    const paidAt = paid.paidAt
+    await run(backend.setExpensePaid(plainId, true, 97_000)) // already paid: keeps paid_at
+    paid = await run(backend.getExpense(plainId))
+    expect([paid.paidAt, paid.actualAmountCrc]).toEqual([paidAt, 97_000])
+    await run(backend.setExpenseActualAmount(plainId, null))
+    expect((await run(backend.getExpense(plainId))).actualAmountCrc).toBeNull()
+    await run(backend.setExpensePaid(plainId, true, 98_000))
+    await run(backend.setExpensePaid(plainId, false))
+    const unpaid = await run(backend.getExpense(plainId))
+    expect([unpaid.paidAt, unpaid.actualAmountCrc]).toEqual([null, null])
+
+    const p15Before = (await run(backend.getPayPeriods(monthId)))[1]!
+    await run(backend.setExpensePaid(repeatId, true))
+    const p15After = (await run(backend.getPayPeriods(monthId)))[1]!
+    expect(p15After.paidCount).toBe(p15Before.paidCount + 1)
+    expect(p15After.leftToPay).toBe(p15Before.leftToPay - 15_000)
+
+    await run(backend.deleteExpense(plainId))
+    expect((await run(backend.listExpenses(monthId))).some((e) => e.id === plainId)).toBe(false)
+    expect((await run(backend.listExpenses(monthId, { includeDeleted: true }))).find((e) => e.id === plainId)?.deletedAt)
+      .not.toBeNull()
+    expect((await fail(backend.deleteExpense(plainId))).reason).toBe("not_found")
+    await run(backend.restoreExpense(plainId))
+    expect((await run(backend.getExpense(plainId))).deletedAt).toBeNull()
+
+    // move to the other split
+    const [p30] = await run(backend.getPayPeriods(monthId))
+    await run(backend.updateExpense(plainId, { payPeriodId: p30!.id }))
+    expect((await run(backend.getExpense(plainId))).slot).toBe(30)
+  })
+})
+
+describe("LocalBackend Editar gasto / Editar mes (one write each)", () => {
+  it("saveExpense writes fields, paid and real amount in one change, only what changed", async () => {
+    const { backend, db, monthId } = await signedInWithDecember()
+    const view = await run(backend.getMonthView(monthId))
+    const cel = expenseNamed(view, "Cel David")
+    const [, p15] = view.payPeriods
+    const lastChange = async () =>
+      (await db.query<{ n: number }>("select count(*)::int as n from public.changes where row_id = $1", [cel.id])).rows[0]!.n
+
+    const before = await lastChange()
+    await run(backend.saveExpense(cel.id, {
+      name: "Cel David", // unchanged: not written
+      amountCrc: 13_000,
+      fundedBy: "extra",
+      note: "plan nuevo",
+      payPeriodId: p15!.id,
+      paid: true,
+      actualAmountCrc: 12_500
+    }))
+    let e = await run(backend.getExpense(cel.id))
+    expect([e.amountCrc, e.previousAmountCrc, e.fundedBy, e.note, e.slot, e.actualAmountCrc]).toEqual(
+      [13_000, cel.amountCrc, "extra", "plan nuevo", 15, 12_500]
+    )
+    expect(e.paidAt).not.toBeNull()
+    expect(await lastChange()).toBe(before + 1)
+    const [entry] = (await run(backend.getMonthHistory(monthId))).filter((h) => h.rowId === cel.id)
+    expect(entry!.fields.map((f) => f.field).sort()).toEqual(
+      ["actual_amount_crc", "amount_crc", "funded_by", "note", "paid_at", "pay_period_id"]
+    )
+
+    // Nothing changed: no write at all.
+    await run(backend.saveExpense(cel.id, { name: "Cel David", amountCrc: 13_000, paid: true, actualAmountCrc: 12_500 }))
+    expect(await lastChange()).toBe(before + 1)
+
+    // Unmarking paid clears the real amount (database rule), in one change.
+    await run(backend.saveExpense(cel.id, { paid: false, actualAmountCrc: 12_500 }))
+    e = await run(backend.getExpense(cel.id))
+    expect([e.paidAt, e.actualAmountCrc]).toEqual([null, null])
+    expect(await lastChange()).toBe(before + 2)
+
+    // All or nothing: a refused value keeps every other field as it was.
+    expect((await fail(backend.saveExpense(cel.id, { note: "no se guarda", amountCrc: -5 }))).reason).toBe("invalid")
+    expect((await run(backend.getExpense(cel.id))).note).toBe("plan nuevo")
+  })
+
+  it("updateMonthDetails saves header and pay dates together; refused on a closed month", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    await run(backend.updateMonthDetails(monthId, {
+      label: "Diciembre 2026",
+      salaryUsd: 4000,
+      exchangeRate: 440,
+      rateDate: "2026-11-29",
+      subsUsd: 150,
+      payDate30: "2026-11-28",
+      payDate15: "2026-12-14"
+    }))
+    const s = await run(backend.getMonthSummary(monthId))
+    expect([s.salaryUsd, s.exchangeRate, s.rateDate, s.subsUsd, s.salaryCrcPlanned]).toEqual(
+      [4000, 440, "2026-11-29", 150, 1_760_000]
+    )
+    expect((await run(backend.getPayPeriods(monthId))).map((p) => p.payDate)).toEqual(["2026-11-28", "2026-12-14"])
+
+    await run(backend.closeMonth(monthId))
+    const refused = await fail(backend.updateMonthDetails(monthId, {
+      label: "Diciembre 2026", salaryUsd: 1, exchangeRate: 1, rateDate: null, subsUsd: null,
+      payDate30: "2026-11-30", payDate15: "2026-12-15"
+    }))
+    expect(refused.reason).toBe("closed")
+    expect((await run(backend.getMonthSummary(monthId))).salaryUsd).toBe(4000)
+  })
+})
+
+describe("LocalBackend extra income", () => {
+  it("adds, edits, deletes and restores extra income; balance comes from extra_balance", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    const id = await run(backend.addExtraIncome({ monthId, name: " Venta ", amountCrc: 50_000, receivedOn: "2026-12-05", note: null }))
+    const [p15] = (await run(backend.getPayPeriods(monthId))).filter((p) => p.slot === 15)
+    await run(backend.addExpense({
+      payPeriodId: p15!.id, name: "Regalos", amountCrc: 20_000, fundedBy: "extra", note: null, repeatMonthly: false
+    }))
+    expect(await run(backend.getExtraBalance(monthId))).toEqual({ monthId, carriedIn: 0, received: 50_000, used: 20_000, available: 30_000 })
+    const remainingBefore = (await run(backend.getMonthSummary(monthId))).remaining
+
+    await run(backend.updateExtraIncome(id, { amountCrc: 60_000 }))
+    const list = await run(backend.listExtraIncome(monthId))
+    expect(list.map((x) => [x.name, x.amountCrc, x.receivedOn])).toEqual([["Venta", 60_000, "2026-12-05"]])
+    expect((await run(backend.getMonthSummary(monthId))).remaining).toBe(remainingBefore)
+
+    await run(backend.deleteExtraIncome(id))
+    expect(await run(backend.listExtraIncome(monthId))).toHaveLength(0)
+    expect(await run(backend.listExtraIncome(monthId, { includeDeleted: true }))).toHaveLength(1)
+    await run(backend.restoreExtraIncome(id))
+    expect((await run(backend.getExtraBalance(monthId))).available).toBe(40_000)
+  })
+})
+
+describe("LocalBackend base expenses", () => {
+  it("adds, edits (propagating to open months) and deactivates base expenses", async () => {
+    const { backend } = await fresh()
+    await run(backend.signInAs(PAU.id))
+    const monthId = await run(backend.createMonthFromBase({ ...DECEMBER, label: "Enero 2099", periodStart: "2099-01-01" }))
+    const id = await run(backend.addBaseExpense({ name: "Gimnasio", defaultAmountCrc: 15_000, periodSlot: 15, note: null }))
+    expect((await run(backend.listBaseExpenses())).find((b) => b.id === id)?.sortOrder).toBe(4)
+
+    const agua = (await run(backend.listBaseExpenses())).find((b) => b.name === "Agua")!
+    await run(backend.updateBaseExpense(agua.id, { defaultAmountCrc: 51_000 }))
+    const view = await run(backend.getMonthView(monthId))
+    expect(expenseNamed(view, "Agua").amountCrc).toBe(51_000)
+
+    await run(backend.updateBaseExpense(id, { active: false }))
+    expect((await run(backend.listBaseExpenses())).some((b) => b.id === id)).toBe(false)
+    expect((await run(backend.listBaseExpenses({ includeInactive: true }))).some((b) => b.id === id)).toBe(true)
+
+    const history = await run(backend.getBaseHistory)
+    expect(history[0]?.tableName).toBe("base_expenses")
+    expect(history[0]?.fields).toEqual([{ field: "active", before: true, after: false }])
+  })
+})
+
+describe("LocalBackend phase 3/4 additions", () => {
+  it("saveBaseExpense reports the updated count per month; impact; makeExpenseRepeat; month list with Quedarían", async () => {
+    const { backend } = await fresh()
+    await run(backend.signInAs(PAU.id))
+    const jan = await run(backend.createMonthFromBase({ ...DECEMBER, label: "Enero 2099", periodStart: "2099-01-01" }))
+    const feb = await run(backend.createMonthFromBase({ ...DECEMBER, label: "Febrero 2099", periodStart: "2099-02-01" }))
+    const agua = (await run(backend.listBaseExpenses())).find((b) => b.name === "Agua")!
+    const febAgua = expenseNamed(await run(backend.getMonthView(feb)), "Agua")
+    await run(backend.setExpensePaid(febAgua.id, true))
+
+    const impact = await run(backend.getBaseExpenseImpact(agua.id))
+    expect(impact.map((i) => [i.label, i.status])).toEqual([["Enero 2099", "follows"], ["Febrero 2099", "paid"]])
+
+    const result = await run(backend.saveBaseExpense(agua.id, { name: "Agua", defaultAmountCrc: 51_000, periodSlot: 30, note: null }))
+    expect(result).toEqual([{ monthId: jan, label: "Enero 2099", periodStart: "2099-01-01", updatedCount: 1 }])
+    const history = await run(backend.getMonthHistory(jan))
+    expect(history[0]).toMatchObject({ tableName: "expenses", action: "updated", changedByName: "Pau" })
+    expect(history[0]!.baseChangeId).not.toBeNull()
+    expect(history[0]!.txId).not.toBeNull()
+
+    const view = await run(backend.getMonthView(jan))
+    const addedId = await run(backend.addExpense({
+      payPeriodId: view.payPeriods[0]!.id, name: "Gimnasio", amountCrc: 15_000, fundedBy: "salary", note: null, repeatMonthly: false
+    }))
+    const baseId = await run(backend.makeExpenseRepeat(addedId))
+    expect((await run(backend.getExpense(addedId))).baseExpenseId).toBe(baseId)
+    expect((await fail(backend.makeExpenseRepeat(addedId))).reason).toBe("invalid")
+
+    const months = await run(backend.listMonths)
+    const summary = await run(backend.getMonthSummary(jan))
+    expect(months.map((m) => m.label)).toEqual(["Febrero 2099", "Enero 2099"])
+    expect(months[1]!.remaining).toBe(summary.remaining)
+
+    const preview = await run(backend.previewMonthComparison("2099-03-01", []))
+    expect(preview.find((r) => r.name === "Gimnasio")?.change).toBe("added")
+  })
+})
+
+describe("LocalBackend history, undo and comparison", () => {
+  it("reads month history newest first and undoes / restores through undo_change", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    const cel = expenseNamed(await run(backend.getMonthView(monthId)), "Cel David")
+    await run(backend.signInAs(PAU.id))
+    await run(backend.updateExpense(cel.id, { amountCrc: 17_000 }))
+    await run(backend.deleteExpense(cel.id))
+
+    let history = await run(backend.getMonthHistory(monthId))
+    expect(history.slice(0, 2).map((h) => [h.action, h.rowName, h.changedByName])).toEqual([
+      ["deleted", "Cel David", "Pau"],
+      ["updated", "Cel David", "Pau"]
+    ])
+    expect(history[1]!.fields).toEqual([{ field: "amount_crc", before: 12_000, after: 17_000 }])
+    const summary = await run(backend.getHistorySummary(monthId))
+    expect(summary.count).toBe(history.length)
+    expect(summary.lastChangedByName).toBe("Pau")
+    expect(summary.lastChangedAt).toBe(history[0]!.changedAt)
+
+    // Restaurar
+    const restoreId = await run(backend.undoChange(history[0]!.id))
+    history = await run(backend.getMonthHistory(monthId))
+    expect(history[0]).toMatchObject({ id: restoreId, action: "restored", undoOf: history[1]!.id })
+    expect(history[1]!.undoneBy).toBe(restoreId)
+    // Deshacer the amount change
+    await run(backend.undoChange(history.find((h) => h.action === "updated")!.id))
+    expect((await run(backend.getExpense(cel.id))).amountCrc).toBe(12_000)
+    // conflict and not found
+    const again = history.find((h) => h.action === "updated")!
+    await run(backend.updateExpense(cel.id, { amountCrc: 13_000 }))
+    expect((await fail(backend.undoChange(again.id))).reason).toBe("conflict")
+    expect((await fail(backend.undoChange(999_999))).reason).toBe("not_found")
+  })
+
+  it("compares with the previous month", async () => {
+    const { backend } = await fresh()
+    await run(backend.signInAs(DAVID.id))
+    const nov = await run(backend.createMonthFromBase({ ...DECEMBER, label: "Noviembre 2026", periodStart: "2026-11-01" }))
+    const dec = await run(backend.createMonthFromBase(DECEMBER))
+    expect(await run(backend.getMonthComparison(dec))).toEqual([])
+    const agua = expenseNamed(await run(backend.getMonthView(dec)), "Agua")
+    await run(backend.updateExpense(agua.id, { amountCrc: 52_000 }))
+    expect(await run(backend.getMonthComparison(dec))).toEqual([
+      { change: "changed", baseExpenseId: agua.baseExpenseId, name: "Agua", slot: 30, previousAmountCrc: 48_800, currentAmountCrc: 52_000, differenceCrc: 3_200 }
+    ])
+    expect((await run(backend.getMonthComparison(nov))).every((r) => r.change === "added")).toBe(true)
+  })
+})
+
+describe("LocalBackend live updates", () => {
+  it("each write publishes a change notice and invalidates the budget reactivity keys", async () => {
+    const { backend, reactivity, monthId } = await signedInWithDecember()
+    let invalidations = 0
+    reactivity.registerUnsafe(["budget"], () => invalidations++)
+    const notices = Effect.runFork(Stream.runCollect(Stream.take(backend.changes, 2)))
+    await new Promise((r) => setTimeout(r, 10))
+    await run(backend.updateMonth(monthId, { note: "uno" }))
+    await run(backend.closeMonth(monthId))
+    const got = await Effect.runPromise(Fiber.join(notices))
+    expect(got.map((n) => [n.source, n.table])).toEqual([["self", "months"], ["self", "months"]])
+    expect(invalidations).toBe(2)
+    // a failed write publishes nothing
+    await fail(backend.updateMonth(monthId, { note: "dos" }))
+    expect(invalidations).toBe(2)
+  })
+
+  it("a change written by the other person reaches this session through the local realtime path (NOTIFY)", async () => {
+    const { backend, db, reactivity, monthId } = await signedInWithDecember()
+    let invalidations = 0
+    reactivity.registerUnsafe(["budget"], () => invalidations++)
+    const notices = Effect.runFork(Stream.runCollect(Stream.take(backend.changes, 1)))
+    await new Promise((r) => setTimeout(r, 10))
+    // Written outside this Backend, as Pau (the way PostgREST runs a request), not quiet.
+    await db.transaction(async (tx) => {
+      await tx.exec("set local role authenticated")
+      await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [PAU.id])
+      await tx.query("update public.months set note = 'de Pau' where id = $1", [monthId])
+    })
+    const [notice] = await Effect.runPromise(Fiber.join(notices))
+    expect(notice).toMatchObject({ source: "remote", table: "months", monthId, changedBy: PAU.id })
+    expect(invalidations).toBe(1)
+    const entry = await run(backend.getChange(notice!.changeId!))
+    expect(entry).toMatchObject({ changedByName: "Pau", tableName: "months", action: "updated" })
+    // The signed-in user's own writes are not announced twice; a quiet write is not announced.
+    await run(backend.updateMonth(monthId, { note: "de David" }))
+    await db.transaction(async (tx) => {
+      await tx.query("select set_config('presupuesto.quiet', 'on', true)")
+      await tx.query("update public.months set note = 'callado' where id = $1", [monthId])
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(invalidations).toBe(2)
+  })
+
+  it("is a valid Layer that needs only Reactivity", async () => {
+    const { layer } = await import("./LocalBackend.ts")
+    const program = Effect.gen(function*() {
+      const backend: BackendShape = yield* Backend
+      return backend.mode
+    })
+    const mode = await Effect.runPromise(
+      program.pipe(Effect.provide(layer({ sql: sqlSources }).pipe(Layer.provide(Reactivity.layer))))
+    )
+    expect(mode).toBe("local")
+  }, 60_000)
+})

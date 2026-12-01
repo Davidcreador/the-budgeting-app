@@ -1,0 +1,68 @@
+/* Design tokens, taken from design-reference/*.dc.html. Use these variables; do not
+   hard-code colours or sizes in component CSS. */
+:root {
+  /* Colours */
+  --color-ground: #F4F5F2;        /* page background */
+  --color-surface: #FFFFFF;       /* cards, rows, inputs */
+  --color-ink: #16211C;           /* text, dark buttons */
+  --color-muted: #5C6862;         /* secondary text */
+  --color-accent: #0E6B50;        /* primary actions, "Quedarían" card */
+  --color-accent-hover: #0A4F3B;
+  --color-accent-deep: #0A5A43;   /* tiles inside the accent card */
+  --color-on-accent: #FFFFFF;
+  --color-on-accent-muted: #D5EBE2;
+  --color-danger: #A32A1B;
+  --color-blue: #1D4E89;          /* "Extra" / changes */
+  --color-blue-soft: #E3ECF7;
+  --color-border: #D9DDD8;        /* card borders */
+  --color-input-border: #C9CEC8;
+  --color-divider: #ECEEEA;       /* row separators */
+  --color-control-off: #7C8680;   /* unchecked circle */
+  --color-switch-off: #8A948E;
+  --color-dashed: #9AA39D;
+  --color-focus: #1D4E89;
+
+  /* Type */
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Space Grotesk", var(--font-body);
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-base: 15px;
+  --text-input: 16px;   /* never below 16px in inputs: iOS zooms otherwise */
+  --text-lg: 17px;
+  --text-h2: 18px;
+  --text-xl: 24px;
+  --text-h1: 26px;
+  --text-2xl: 28px;
+  --text-hero: 38px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Spacing */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 14px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --space-8: 24px;
+  --space-9: 32px;
+
+  /* Radii */
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-input: 14px;
+  --radius-card: 16px;
+  --radius-hero: 20px;
+  --radius-pill: 22px;
+
+  /* Sizes */
+  --touch: 44px;          /* minimum touch target */
+  --input-height: 52px;
+  --button-height: 52px;
+  --page-max: 560px;
+}

@@ -1,0 +1,15 @@
+{
+  "name": "the-budgeting-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"supabase/tests/*.test.mjs\"",
+    "test:app": "npm --prefix app test",
+    "test:e2e": "npm --prefix app run test:e2e",
+    "build": "npm --prefix app run build",
+    "setup": "npm ci && npm --prefix app ci"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1"
+  }
+}

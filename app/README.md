@@ -1,0 +1,287 @@
+# Presupuesto (app)
+
+The web app: Effect UI (`@effect/ui`, `@effect/ui-kit`) + `effect` v4, Vite, TypeScript, own CSS.
+UI in Spanish (Costa Rica); code and docs in English.
+
+## Commands
+
+From the repo root (`npm run setup` installs both packages):
+
+| Command | What it does |
+| --- | --- |
+| `npm test` | database tests (PGlite, `supabase/tests`) |
+| `npm run test:app` | Backend contract tests (Vitest, LocalBackend on PGlite in Node) |
+| `npm run test:e2e` | builds `dist/` and `dist-e2e-supabase/`, serves them with `vite preview` on :4173 / :4174, runs Playwright with `/usr/bin/google-chrome` (under `xvfb-run` when available, see Phase 5) |
+| `npm run build` | type-check (`tsc`) + production build into `app/dist` |
+
+Inside `app/`: `npm run dev` (Vite dev server), `npm run preview`, `npm run typecheck`, `npm run icons`
+(re-render the PNG icons from `public/icon.svg` with Chrome).
+
+Dependencies `@effect/ui` and `@effect/ui-kit` come from `../vendor/*.tgz` (`file:` deps, plus an
+`overrides` entry so the kit resolves `@effect/ui` to the same vendored file). `effect` is pinned to 4.1.6,
+the version the vendored build was made with.
+
+## Backends
+
+One `Backend` service (`src/backend/Backend.ts`), two implementations, picked in `src/backend/select.ts`:
+
+- **LocalBackend** (default, and always with `?local=1`): the real `supabase/migrations/*.sql`, seed and
+  the test stubs (`supabase/tests/supabase-stubs.sql`) on PGlite in the browser, stored in IndexedDB.
+  Two users, David and Pau, with a switcher. `?reset=1` starts from an empty database. One tab at a time.
+  The SQL is imported from `../supabase` at build time (`src/backend/sql.ts`), never copied.
+- **SupabaseBackend**: when `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are set
+  (`app/.env.local`, see `.env.example`). Magic link + 6-digit code (PKCE), realtime on `changes`.
+  **Not yet run against the live project** (this build machine cannot reach Supabase). Tested with a fake
+  supabase-js client (`SupabaseBackend.test.ts`) and, in a browser, against a fake Supabase HTTP API
+  (`e2e/phase-5-supabase.spec.ts`); the owner's steps and checks are in `docs/SETUP.md`.
+  Supabase checklist: invite-only sign-up; the two emails in `allowed_emails` (see `docs/data-model.md`);
+  redirect URL = the deployed origin; email template includes `{{ .Token }}` for the code.
+
+Both read rows as Postgres JSON (PostgREST / `to_jsonb`) and share the mappers in `src/backend/rows.ts`.
+No totals are computed in TypeScript: every number comes from a view or SQL function.
+
+## How the app is structured
+
+```text
+src/
+  main.ts            entry: platform Layers only (backend, Reactivity, hash router, install prompt), SW registration
+  App.ts             root: route + signed-in user, sign-in guard, account bar, route -> page
+  routes.ts          AppRoute (hash routes: #/, #/nuevo-mes, #/mes/:monthId, #/mes/:monthId/historial, ...)
+  domain/            Schemas and pure functions (Budget.ts types/errors, Format.ts ₡/$ formatting, Errors.ts Spanish
+                     messages, HistoryText.ts Spanish text for history entries)
+  backend/           Backend service, LocalBackend, SupabaseBackend, rows.ts, sql.ts, select.ts (+ LocalBackend.test.ts)
+  queries/           Query.Service definitions over the Backend (BudgetQueries.ts)
+  components/        shared view functions (Ui.ts, ChangeList.ts) and small components (InstallCard.ts)
+  pages/             one file per route, folders mirror the URL: HomePage.ts (#/), mes/MonthPage.ts,
+                     mes/agregar/AddExpensePage.ts, mes/gasto/EditExpensePage.ts, mes/extra/ExtraPage.ts
+                     (add + edit extra), mes/tipo-de-cambio/RealRatePage.ts, mes/editar/EditMonthPage.ts,
+                     mes/historial/HistoryPage.ts, mes/cerrar/CloseMonthPage.ts, mes/comparar/ComparePage.ts,
+                     meses/MonthsPage.ts, gastos-base/BaseExpensesPage.ts + BaseExpenseEditPage.ts,
+                     nuevo-mes/NewMonthPage.ts, entrar/SignInPage.ts, PlaceholderPage.ts (only "not found" now)
+  pwa/               install prompt service, service worker registration
+  styles/            tokens.css (design tokens), base.css (layout), components.css (shared classes), fonts.css
+e2e/                 Playwright tests (phase-1..4.spec.ts) + fixtures (screenshots -> docs/evidence/phase-N/)
+```
+
+Imports: `#domain/*`, `#backend/*`, `#queries/*`, `#components/*` (package.json `imports`); relative
+imports elsewhere, with `.ts` extensions.
+
+### Data flow
+
+- Reads: a page declares `queries: { view: { query: GetMonthView, args: ({ props }) => ... } }` and renders
+  `h.queries.view` with `AsyncResult.match`. Every budget query has `reactivityKeys: () => BudgetKeys`.
+- Writes: a page defines a `Command.Service` in its own file whose body calls a Backend method and maps the
+  result to the page's messages (see `CreateMonth` in `NewMonthPage.ts`). Both backends call
+  `reactivity.invalidate(BudgetKeys)` after every successful write and on every remote change, so all
+  visible queries refetch on their own: **no `invalidates`, no manual refresh**.
+- Each page provides its own query/command Layers with `Component.provide([...])` and exports
+  `XNoDeps` (without) and `X` (with). `Backend` and `Reactivity` are provided once in `main.ts`.
+
+### How to add a screen
+
+1. Route: already in `routes.ts` for the planned screens (`MonthHistory`, `AddExpense`, `EditExpense`,
+   `AddExtra`, `CloseMonth`, `Compare`). Add one there if new.
+2. Page: `src/pages/mes/<...>/XPage.ts` with `Html.component({ name, props, model, message, queries })`.
+   Use `Page`, `PageHeader`, `TextLink` from `#components/Ui` and the classes in `styles/components.css`
+   (`.field`, `.input`, `.btn--primary`, `.card`, `.rows`/`.row`, ...). Colours and sizes only via the
+   variables in `styles/tokens.css`.
+3. Writes: a `Command.Service` in the page file calling the Backend method (they all exist, with tests in
+   `LocalBackend.test.ts`). Map `BackendError` to text with `errorText` from `#domain/Errors`.
+   After a save, navigate with `Router.navigable(AppRoute).Month.push({ params: { monthId } }).pipe(Command.asNoop)`.
+4. In `App.ts`, replace the screen's `PlaceholderPage(...)` branch with `XPage(h, { key, props })`.
+5. e2e: a test in `app/e2e/`, screenshot with `shot(page, "<nn>-<slug>")` into `docs/evidence/<phase>/`,
+   a row in `docs/evidence/README.md`.
+
+### Phase 2 additions (the month, day to day)
+
+- Routes: `EditExtra` (`#/mes/:id/extra/:extraId`), `RealRate` (`#/mes/:id/tipo-de-cambio`), `EditMonth`
+  (`#/mes/:id/editar`). `MonthHistory`, `CloseMonth`, `Compare` were built in phase 3/4 (below).
+- Backend: `saveExpense(id, ExpenseEdit)` (fields + paid + real amount in ONE update; only changed fields are
+  written; the column logic is shared in `rows.ts › expenseEditColumns`) and `updateMonthDetails(id, input)`
+  (RPC `update_month_details`, migration `20261202000100`). Use them instead of chaining several writes, so a
+  refused save never leaves a half-saved state.
+- Queries: `GetExpense` (includes deleted rows), `ListExtraIncome` (not deleted).
+- `MonthPage` now has `MonthPageMessage` with `TogglePaid` (mode `queue`, `group: ["expenseId"]`; the button is
+  disabled while `h.isRunning(TogglePaid, { expenseId })`) and `SaveMonthNote`. Its view helpers are
+  `MonthDef.fragment`s; add the close action (agent 3) the same way. Test ids used by e2e: `expense-row`
+  (+ `data-expense-id`), `toggle-paid`, `split-left`, `split-paid-count`, `row-amount`, `row-plan`,
+  `row-previous`, `row-note`, `row-extra`, `extra-*`, `real-rate-action`, `rate-planned`, `rate-actual`,
+  `notes`, `saved`, `closed-notice` (the "Mes cerrado" notice), `closed-month` (the "Mes cerrado por …" line).
+- Shared view functions in `Ui.ts`: `TextField` (label + input + error + hint, `big` for the ₡ style),
+  `ChoiceGroup` (big `aria-pressed` buttons), `SwitchRow` (`role="switch"`), `FieldError`, `ClosedNotice`,
+  `Saved`, `NoteIcon`. They are generic over the message type: pass the message (or `(value) => message`),
+  so they need no `fragment`. `ChangeList` renders history entries described by `HistoryText.describeChange`
+  (old value in `<s>` → new, then "who · when"): reuse both on the Historial screen.
+- Money fields: `typedColones` (on input: digits only, dot thousands), `parseColones` (to a number),
+  `colonesField` (number → field text). Rates/USD fields use `parseAmount` / `numberField` (decimal comma).
+- Edit forms seed their Model from a query `onChange` message until the person touches a field
+  (`touched` flag). Don't seed only "when the form is null": a cached, stale value is served first and the
+  fresh one arrives right after (Query serves stale entries at once while refetching).
+- Closed month: wrap a form's fields in `<fieldset class="plain" disabled>` and hide save/delete buttons; show
+  `ClosedNotice`.
+- Delete confirmations are in-page (`.confirm` block with "No, volver" / "Sí, eliminar"), never `confirm()`.
+
+### Phase 3/4 additions (traceability, closing, comparison, base expenses)
+
+- Database: migration `20261203000100_history_tx_and_base_tools.sql` (tests: `supabase/tests/phase-3-4.test.mjs`):
+  `changes.tx_id` (one operation = one transaction id), `change_history` gains `tx_id`, `base_change_id`
+  (an expense update made by a base expense edit), `row_amount_crc`, `row_pay_period_id`; functions
+  `update_base_expense` (returns updated count per month), `base_expense_impact` (follows / paid /
+  hand_edited / closed per linked expense), `make_expense_repeat`, `month_comparison_preview`.
+- Backend: `saveBaseExpense`, `getBaseExpenseImpact`, `makeExpenseRepeat`, `previewMonthComparison`;
+  `listMonths` now reads `month_summary` and carries `remaining`; `HistorySummary.deletedCount`;
+  `HistoryEntry` gains `txId`, `baseChangeId`, `rowAmountCrc`, `rowPayPeriodId`.
+- Routes: `Months` (`#/meses`), `BaseExpenses` / `NewBaseExpense` / `EditBaseExpense`
+  (`#/gastos-base[/nuevo|/:baseId]?mes=<monthId|nuevo>`, `mes` = where "Volver" goes), `MonthHistory` has
+  `?filtro=agregados|cambios|eliminados` and `?cambio=<changeId>` (shows that change and its undo).
+- History text: `HistoryText.historyItems` (kind, category, tone, title, lines; folds everything of the
+  "Mes creado" transaction into one entry), `historyKind`, `undoLabel` (null = no button: closed month,
+  already undone, month/split creation, close/reopen), `dayHeading`. Errors: `undoErrorText`.
+- `ChangeList` items take an optional `undo` control (`UndoControl`: label, message, busy, done, error) and
+  `note`; `UndoControlView` is used by the Historial too. `MonthNav` (prev/next/all, `closedLine`,
+  `neighbours`), `Comparison` (`ComparisonGroups`, `comparisonSummary`).
+- Undo commands are per page (`UndoFromHistory`, `UndoExpenseChange`), `group: ["changeId"]`, disabled
+  while `h.isRunning(Cmd, { changeId })`. Outcomes are kept in the model by change id.
+- Home opens the latest OPEN month (latest month if all are closed).
+- Test ids added: `history-entry` (+ `data-change-id`, `data-kind`), `entry-meta`, `entry-title`,
+  `entry-undone`, `entry-undo-of`, `undo-button`, `undo-done`, `undo-error`, `history-filters`,
+  `history-empty`, `focus-notice`, `deleted-link`, `base-link`, `compare-card(-detail)`, `close-action`,
+  `reopen-action`, `close-section`, `close-confirm`, `reopen-confirm`, `close-split-30|15`, `close-left`,
+  `month-nav`, `month-prev|next|all`, `month-item`, `month-state`, `month-remaining`, `compare-*`,
+  `totals-*`, `base-item`, `base-30|15|inactive`, `base-impact`, `impact-row`, `base-result`,
+  `base-active`, `repeat-offer`, `repeat-linked`, `base-expense-link`, `new-month-compare(-summary)`.
+
+### LocalBackend inspector (e2e)
+
+In local mode `window.__presupuestoLocal` has `sql(query, params)` (runs as the database owner: read state,
+or simulate a change made elsewhere that the screen has not heard about) and `call(method, ...args)` (a
+Backend method as the signed-in user; the app refreshes). Helpers `localSql` / `localCall` in
+`e2e/fixtures.ts`, plus `createDecember(page, who)` and `shotIn("phase-N")`.
+Note: PGlite uses relaxed durability, so a `sql(...)` write may not be flushed before a `page.reload()`;
+avoid reloading right after one (use `call(...)` or navigate inside the app instead).
+
+**Never with Supabase** (`src/backend/inspector.ts`): it is set only through `exposeInspector(_, "local")`
+(LocalBackend with `exposeInspector: true`). When `select.ts` picks SupabaseBackend it first calls
+`sealInspector()`, which deletes the global and redefines it as a non-writable, non-configurable
+`undefined`; after that `exposeInspector` throws and a plain assignment throws in strict mode, so no code
+loaded later can bring it back. Tested in `src/backend/inspector.test.ts` (builds the real Supabase layer
+with a fake URL in Node). `?local=1` still forces LocalBackend in a Supabase-configured build: then there is
+no Supabase backend in the page, only the local demo database.
+
+### Deterministic e2e runs
+
+The `test` fixture in `e2e/fixtures.ts` starts every page's clock at 30 Nov 2026 3:41 p. m. (Costa Rica)
+with `page.clock.setSystemTime` (`setClock(page, "16:05")` moves it). PGlite's `now()` follows the page's
+`Date`, so stored timestamps start there too and base-expense propagation ("current month" =
+Noviembre 2026) does not depend on the real date. Re-running the suite leaves `git status` clean.
+Do NOT use `clock.setFixedTime`: Emscripten's IDBFS persists only files whose mtime changed, so with a
+frozen clock nothing after the first sync reaches IndexedDB and a reload loses the data. What still varies:
+the seconds/milliseconds of stored timestamps and the uuids (neither is on screen). Keep each screenshot
+within the first minute of its test (or after a `setClock`), or the minute shown could change.
+
+### Phase 5 additions (finishing layer, real services)
+
+**Playwright projects** (`playwright.config.ts`, all on the system Chrome; `e2e/run.sh` starts
+Playwright under `xvfb-run` when there is no display):
+
+| Project | Build / port | What |
+| --- | --- | --- |
+| `local` | `dist` :4173 | phase-1..5 on LocalBackend. This Chrome has `navigator.gpu` but **no adapter**: the shader's fallback path. |
+| `webgpu` | `dist` :4173 | `phase-5-webgpu.spec.ts`. `--enable-unsafe-webgpu` + Vulkan on SwiftShader gives a software WebGPU adapter. Headless Chrome gets the adapter but never composites a WebGPU canvas into screenshots; a headed Chrome on the virtual display does, so this project is headed when `DISPLAY` is set. |
+| `supabase` | `dist-e2e-supabase` :4174 | `phase-5-supabase.spec.ts`: a build with `VITE_SUPABASE_URL=https://fake-project.supabase.test`; `e2e/fake-supabase.ts` answers every request with `page.route` (tiny GoTrue + PostgREST; rows from the real SQL views run on PGlite in Node, timestamps pinned). Realtime's websocket is refused there. |
+
+**"Quedarían" shader** (`components/heroMood.ts`, `components/HeroShader.ts`, `components/heroShaderGpu.ts`):
+- `heroMood(remaining, salaryCrc)` (both from `month_summary`) gives the tone (`plenty` ≥ 40 % left,
+  `some`, `little` < 15 %, `negative`), three colours and the pace. Every colour keeps white and
+  `--color-on-accent-muted` at ≥ 4.5:1 (`heroMood.test.ts`); a scrim adds margin while it draws.
+- `AnimateHero` is a `Mount.makeStream` on the card's `<canvas>` (the Effect UI way to hand an element
+  to an imperative renderer, like the canvas examples): it lazy-imports `heroShaderGpu.ts` (the
+  `shaders` package, a separate ~2.9 MB chunk not precached by the service worker), runs
+  `createShader` with a `MeshGradient`, follows new moods through the mount's `changes`, pauses with
+  an `IntersectionObserver` and `visibilitychange`, and reports `running` / `paused` / `unavailable`
+  (`MonthPage` model `heroShader`, shown as `data-shader` on the card). `unavailable` (reduced
+  motion, no `navigator.gpu`, no adapter, import failed, GPU gave up) removes the canvas: the plain
+  green card painted by CSS is all that is left. `data-tone` carries the tone.
+- Telemetry of the `shaders` package is off (`disableTelemetry: true`); the e2e test asserts that the
+  page makes no request outside its origin.
+- Closing effect: after "Sí, cerrar mes" succeeded, `CloseMonthPage` navigates to
+  `#/mes/<id>?efecto=cierre`; `MonthPage` puts an overlay `<canvas>` with the one-shot
+  `PlayCloseEffect` mount (Ripples, 1.5 s, at most 35 % opacity), then replaces the address without
+  `efecto`. The close is already written before any of this. Reduced motion / no WebGPU: the mount
+  ends at once.
+- Test seam: `window.__presupuestoStillShaders = true` (set by the WebGPU e2e test) draws at speed 0
+  and stops after a few frames, so committed screenshots do not depend on time.
+
+**Live updates**: `ChangeNotice` has `changeId` and `changedBy`; `Backend.getChange(id)` reads one
+`change_history` row. LocalBackend installs (not as a migration) an `AFTER INSERT` trigger on
+`public.changes` that `pg_notify`s, and listens with `db.listen`: a change by someone other than the
+signed-in user is a `remote` notice (refresh + "Actualizado"). Inspector: `callAs("Pau", method, ...)`
+runs a Backend method as the other user without the app's own refresh (e2e helper `localCallAs`);
+`sql(...)` writes stay quiet (`presupuesto.quiet`), as before. SupabaseBackend opens the Realtime
+channel only while signed in (opened on `INITIAL_SESSION`/`SIGNED_IN` with a session, removed on
+`SIGNED_OUT` and when the Layer closes), ignores its own inserts, and refreshes on every
+`SUBSCRIBED` (rejoin after a dropped connection). `App` shows `UpdateNotice` (who changed what, from
+`HistoryText.remoteChangeText`, with a link to the entry) until dismissed.
+
+**Offline reading** (`backend/OfflineCache.ts`, Supabase mode only). Why IndexedDB at the Backend
+layer and not the service worker: the Supabase reads are many authenticated PostgREST calls
+(several per screen, some `POST /rpc`), which the Cache API cannot key well and which carry
+per-user tokens; the app also needs to know *that* it is showing a copy and *from when* (the banner)
+and to refuse writes, which only the Backend can do. So every successful read of the months list,
+the Mes view, extras, comparison and history is saved per user (`<userId>:<name>`) with its time;
+when a read fails for lack of network (or the browser is offline: then without waiting for
+supabase-js's GET retries) the copy is served and `Backend.connection` turns `{ online: false,
+cachedAt }`. Every write is refused first with `BackendError` "offline" (never queued). The user
+remembered from the last online read lets a stored session open offline. Sign-out clears it all.
+The service worker still provides the offline app shell. `App` shows the "Sin conexión · datos de
+<hora>" banner; `MonthPage` disables its controls.
+
+**Sign-in** (`pages/entrar/SignInPage.ts`): steps `email` → `code`; client checks for the address and
+the 6 digits; `toAuthError` maps GoTrue errors to `rate_limited`, `expired`, `not_allowed`,
+`network`. A refused address (`otp_disabled`) is treated as sent, so the screen never says whether
+an address has access. A failed magic link (`error_code` in the address) becomes a notice
+(`pwa/authRedirect.ts`, read and cleaned in `main.ts` before the router). Session restore: supabase-js
+`persistSession` + `appProps` reading `currentUser`. Sign-out uses `scope: "local"`.
+
+**Mes layout**: Hero (rate line, then "Anotar tipo de cambio real" · "Editar mes" in one row),
+Historial card, the two splits, Extra, Notas, then "Más de este mes" (Contra el mes anterior,
+Eliminados (n) when there are any, Gastos base, Todos los meses) and Cerrar mes. Previous / next month
+stay under the title. Row links' `aria-label` repeats the visible text first (WCAG 2.5.3).
+
+**Test modes**: `?delay=<ms>` (local mode only) delays every `get*`/`list*`/`preview*` Backend read so
+loading states can be asserted. (PGlite's relaxed durability still applies: with
+`relaxedDurability` its `syncToFs()` does not wait for IndexedDB, so tests wait ~0.5 s before a
+reload that must see a write.)
+
+**Screenshots**: `shotIn` blurs the focused element, moves the mouse away and waits two frames, and
+keeps the committed file when the new picture differs only by antialiasing noise (≤ 2 per channel
+on ≤ 0.2 % of the pixels), so a second run leaves `git status` clean.
+
+**Accessibility checks**: `phase-5-a11y.spec.ts` runs axe-core (WCAG 2.1 A/AA tags) on every screen
+and checks overflow and tap targets at 360 / 390 / 430 / 1280 px, plus the focus outline; the sign-in
+and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
+
+## Gotchas (Effect UI and friends)
+
+- `staleTime` is required on every `Query.Service`.
+- A Context.Service in effect v4 has no `asEffect()`; build layers with `Backend.useSync((backend) => ...)`
+  or `Effect.gen(function* () { const b = yield* Backend })`.
+- A component's `view` must return an element: wrap optional content (`cond && h.section...`) in a parent.
+- A component with no props is still called with an options object: `InstallCard(h, {})`.
+- View helpers that send a specific component's messages must be `Def.fragment((h, ...) => ...)`, not
+  generic `<M>(h: Html.H<M>)` functions (those can't build that component's messages).
+- `.attr("novalidate", "")` (string), `aria-*` booleans as `"true"`/`"false"`.
+- Reactivity must be the SAME instance for the Backend and the query cache: `main.ts` uses
+  `Layer.provideMerge(Reactivity.layer)` over the platform layers passed to `BrowserHost.mount`.
+- `BrowserHost.mount` appends to `#root`; the static "Cargando…" is hidden by CSS once the app renders.
+- PGlite logs one `ErrnoError` page error the first time it creates its IndexedDB store; harmless (the
+  e2e helper `collectErrors` ignores exactly that one).
+- `<input type="month">`/`type="date"` render in the browser's UI locale (English in this Chrome; Spanish
+  on a phone set to Spanish). `lang="es-CR"` on `<html>` does not change Chrome's date format.
+- A `Mount`'s body runs once per element; anything time-dependent inside a Backend Effect built once
+  (like the offline cache's checks) must be inside `Effect.suspend`, or it is decided at construction.
+- supabase-js retries a failed GET up to 3 times (1 s, 2 s, 4 s): check `navigator.onLine` first when
+  serving offline copies.
+- `getByLabel("X")` in Playwright also matches a `<main>`/`<form>` with `aria-label="X"`; when a field label
+  equals the page title use `getByRole("textbox", { name })`.
+- `page.goto` to a URL that differs only in the hash does not reload the app (hash navigation).
