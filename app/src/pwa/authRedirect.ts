@@ -13,7 +13,28 @@ export const authRedirectNotice = (location: Pick<Location, "search" | "hash">):
     : "No se pudo entrar con ese enlace. Pida uno nuevo abajo."
 }
 
-/** Removes GoTrue's error parameters from the address (keeps everything else). */
+/**
+ * An invite link (and any link Supabase builds with the implicit flow, e.g. sent from the
+ * dashboard) comes back with the session itself after `#`:
+ * `#access_token=...&refresh_token=...&type=invite`. supabase-js refuses that shape while the
+ * client uses PKCE, and the hash router would read it as an unknown page. So it is read once
+ * here, handed to the Backend (which signs in with it) and removed from the address.
+ */
+export interface LinkSession {
+  readonly accessToken: string
+  readonly refreshToken: string
+}
+
+export const authRedirectSession = (location: Pick<Location, "hash">): LinkSession | null => {
+  const hash = new URLSearchParams(location.hash.replace(/^#\/?/, ""))
+  const accessToken = hash.get("access_token")
+  const refreshToken = hash.get("refresh_token")
+  return accessToken !== null && accessToken !== "" && refreshToken !== null && refreshToken !== ""
+    ? { accessToken, refreshToken }
+    : null
+}
+
+/** Removes GoTrue's error parameters and session tokens from the address (keeps everything else). */
 export const cleanAuthRedirect = (): void => {
   const url = new URL(window.location.href)
   let changed = false
@@ -23,7 +44,7 @@ export const cleanAuthRedirect = (): void => {
       changed = true
     }
   }
-  if (/error(_code)?=/.test(url.hash)) {
+  if (/(error(_code)?|access_token|refresh_token)=/.test(url.hash)) {
     url.hash = "#/"
     changed = true
   }

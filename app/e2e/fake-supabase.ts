@@ -64,7 +64,7 @@ export const loadFakeData = async (): Promise<Record<string, ReadonlyArray<Row>>
 
 const b64url = (s: string) => Buffer.from(s).toString("base64url")
 /** An unsigned JWT-shaped token (supabase-js only decodes it; nothing here checks signatures). */
-const fakeJwt = (sub: string) =>
+export const fakeJwt = (sub: string) =>
   `${b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${
     b64url(JSON.stringify({ sub, role: "authenticated", aud: "authenticated", exp: 4102444800 }))
   }.c2lnbmF0dXJl`

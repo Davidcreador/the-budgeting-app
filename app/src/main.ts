@@ -10,7 +10,7 @@ import { Reactivity } from "effect/reactivity"
 import { App, appProps } from "./App.ts"
 import { backendLayer, chooseBackend } from "./backend/select.ts"
 import { captureInstallPrompt, InstallPrompt } from "./pwa/InstallPrompt.ts"
-import { authRedirectNotice, cleanAuthRedirect } from "./pwa/authRedirect.ts"
+import { authRedirectNotice, authRedirectSession, cleanAuthRedirect } from "./pwa/authRedirect.ts"
 import { registerServiceWorker } from "./pwa/register.ts"
 import { AppRoute } from "./routes.ts"
 
@@ -20,11 +20,13 @@ registerServiceWorker()
 const choice = chooseBackend(import.meta.env, window.location.search)
 // Before the router reads the address: a failed magic link leaves GoTrue's error in it.
 const linkNotice = authRedirectNotice(window.location)
+// An invite link carries the session in the address: the Backend signs in with it.
+const linkSession = authRedirectSession(window.location)
 cleanAuthRedirect()
 
 // One Reactivity instance shared by the Backend (which invalidates) and the query cache (which listens).
 const Platform = Layer.mergeAll(
-  backendLayer(choice, import.meta.env),
+  backendLayer(choice, import.meta.env, linkSession),
   InstallPrompt.layer,
   BrowserRouter.layerHash({ routes: AppRoute })
 ).pipe(Layer.provideMerge(Reactivity.layer))
