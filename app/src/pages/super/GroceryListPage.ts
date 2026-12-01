@@ -51,7 +51,8 @@ export const GroceryListPageNoDeps = Html.component({
                   .attr("aria-label", `${item.name}${item.priceCrc !== null ? `, ${crc(item.priceCrc)}` : ""}. Editar`).children(
                     h.span.class("grocery-name").children(
                       h.span.class("row__name").children(item.name),
-                      item.quantity !== null && h.span.class("small muted").children(item.quantity)
+                      item.quantity !== null && h.span.class("small muted").children(item.quantity),
+                      item.note !== null && h.span.class("grocery-note").attr("data-testid", "grocery-note").children(item.note)
                     ),
                     item.priceCrc !== null && h.span.class("row__amount").children(crc(item.priceCrc)),
                     ChevronIcon(h)

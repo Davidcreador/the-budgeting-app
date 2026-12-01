@@ -169,3 +169,62 @@ test("a trip: tick in the store, add for this time or always, finish noted on Co
   expect((await localSql<{ n: number }>(page, "select count(*)::int n from public.changes where table_name like 'grocery%'"))[0]!.n).toBe(0)
   expect(errors).toEqual([])
 })
+
+test("notes: a note on a product shows under it in the checklist, and the trip has its own notes box that starts empty next time", async ({ page }) => {
+  const errors = collectErrors(page)
+  await createDecember(page)
+  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "sin lactosa" })
+  await localCall(page, "addGroceryItem", { name: "Arroz", quantity: "2 kg", priceCrc: 3200, note: null })
+  await page.getByTestId("tab-super").click()
+  await expect(line(page, "Leche").getByTestId("grocery-note")).toHaveText("sin lactosa")
+  await expect(line(page, "Arroz").getByTestId("grocery-note")).toHaveCount(0)
+
+  // A product added in the store, with a note.
+  await page.getByRole("link", { name: "Agregar algo a esta compra" }).click()
+  await page.getByRole("textbox", { name: "Producto" }).fill("Café")
+  await page.getByRole("textbox", { name: "Nota (opcional)" }).fill("molido, el de bolsa roja")
+  await page.getByRole("button", { name: "Agregar" }).click()
+  await expect(line(page, "Café").getByTestId("grocery-note")).toHaveText("molido, el de bolsa roja")
+
+  // Change a note for this trip only: the usual list keeps its own.
+  await line(page, "Leche").getByRole("link").click()
+  await expect(page.getByRole("textbox", { name: "Nota (opcional)" })).toHaveValue("sin lactosa")
+  await page.getByRole("textbox", { name: "Nota (opcional)" }).fill("la de caja azul")
+  await page.getByRole("button", { name: "Guardar cambios" }).click()
+  await expect(line(page, "Leche").getByTestId("grocery-note")).toHaveText("la de caja azul")
+  expect((await localSql(page, "select note from public.grocery_items where name = 'Leche'"))[0]!.note).toBe("sin lactosa")
+
+  // The trip's notes box: nothing to save until something is typed, then saved and kept.
+  const box = page.getByTestId("grocery-note-box")
+  const save = page.getByRole("button", { name: "Guardar nota" })
+  await expect(box).toHaveValue("")
+  await expect(save).toBeDisabled()
+  await box.fill("Pasar por la farmacia. Hay oferta de café.")
+  await expect(page.getByTestId("grocery-notes")).toContainText("Sin guardar")
+  await save.click()
+  await expect(page.getByTestId("grocery-notes").getByTestId("saved")).toHaveText("Nota guardada")
+  expect((await localSql(page, "select note from public.grocery_trips where finished_at is null"))[0]!.note)
+    .toBe("Pasar por la farmacia. Hay oferta de café.")
+  await page.getByTestId("grocery-notes").scrollIntoViewIfNeeded()
+  await shot(page, "07-notes", false)
+
+  // It is still there after leaving the screen and coming back.
+  await page.getByTestId("tab-month").click()
+  await page.getByTestId("tab-super").click()
+  await expect(box).toHaveValue("Pasar por la farmacia. Hay oferta de café.")
+
+  // The usual list shows product notes too.
+  await page.getByRole("link", { name: "Lista de siempre" }).click()
+  await expect(page.getByTestId("grocery-list-item").filter({ hasText: "Leche" }).getByTestId("grocery-note")).toHaveText("sin lactosa")
+  await page.getByRole("link", { name: "Volver" }).click()
+
+  // Finish: the next trip starts with an empty box and the usual list's own notes; the finished trip keeps its note.
+  await page.getByTestId("grocery-finish").click()
+  await page.getByRole("button", { name: "Terminar compra" }).click()
+  await expect(page.getByTestId("grocery-progress")).toHaveText("0 de 2")
+  await expect(box).toHaveValue("")
+  await expect(line(page, "Leche").getByTestId("grocery-note")).toHaveText("sin lactosa")
+  expect((await localSql(page, "select note from public.grocery_trips where finished_at is not null"))[0]!.note)
+    .toBe("Pasar por la farmacia. Hay oferta de café.")
+  expect(errors).toEqual([])
+})

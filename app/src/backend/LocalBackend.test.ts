@@ -500,7 +500,8 @@ describe("LocalBackend live updates", () => {
 })
 
 describe("groceries (Súper)", () => {
-  const product = (name: string, quantity: string | null, priceCrc: number | null) => ({ name, quantity, priceCrc })
+  const product = (name: string, quantity: string | null, priceCrc: number | null, note: string | null = null) =>
+    ({ name, quantity, priceCrc, note })
 
   it("usual list, a trip that starts from it, ticks with who, totals from the views", async () => {
     const { backend, monthId } = await signedInWithDecember()
@@ -571,5 +572,41 @@ describe("groceries (Súper)", () => {
     // Finishing without a note changes nothing in the budget.
     await run(backend.finishGroceryTrip(trip.id, 12000, null))
     expect((await run(backend.getGroceryTrip)).id).not.toBe(trip.id)
+  })
+})
+
+describe("groceries: notes", () => {
+  it("a product note goes from the usual list into the trip; the trip has its own note, and the next trip starts without it", async () => {
+    const { backend } = await signedInWithDecember()
+    await run(backend.addGroceryItem({ name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "  sin lactosa " }))
+    await run(backend.addGroceryItem({ name: "Arroz", quantity: null, priceCrc: null, note: "   " }))
+    expect((await run(backend.getGroceryList)).items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null]])
+    const trip = await run(backend.getGroceryTrip)
+    expect(trip.note).toBe(null)
+    expect(trip.items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null]])
+
+    // A note changed in the trip is for this trip only; one added with the product, once or always.
+    const leche = trip.items[0]!
+    await run(backend.updateGroceryTripItem(leche.id, { name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "la de caja azul" }))
+    await run(backend.addGroceryToTrip({ name: "Queque", quantity: null, priceCrc: 9000, note: "de chocolate" }, false))
+    await run(backend.addGroceryToTrip({ name: "Café", quantity: "500 g", priceCrc: null, note: "molido" }, true))
+    expect((await run(backend.getGroceryTrip)).items.map((i) => [i.name, i.note])).toEqual([
+      ["Leche", "la de caja azul"], ["Arroz", null], ["Queque", "de chocolate"], ["Café", "molido"]
+    ])
+    expect((await run(backend.getGroceryList)).items.map((i) => [i.name, i.note])).toEqual([
+      ["Leche", "sin lactosa"], ["Arroz", null], ["Café", "molido"]
+    ])
+
+    // The trip's note: saved trimmed, cleared with an empty text, refused once the trip is finished.
+    await run(backend.setGroceryTripNote(trip.id, "  pasar por la farmacia  "))
+    expect((await run(backend.getGroceryTrip)).note).toBe("pasar por la farmacia")
+    await run(backend.setGroceryTripNote(trip.id, "   "))
+    expect((await run(backend.getGroceryTrip)).note).toBe(null)
+    await run(backend.setGroceryTripNote(trip.id, "pasar por la farmacia"))
+    await run(backend.finishGroceryTrip(trip.id, null, null))
+    expect((await fail(backend.setGroceryTripNote(trip.id, "otra"))).reason).toBe("invalid")
+    const next = await run(backend.getGroceryTrip)
+    expect(next.note).toBe(null)
+    expect(next.items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null], ["Café", "molido"]])
   })
 })

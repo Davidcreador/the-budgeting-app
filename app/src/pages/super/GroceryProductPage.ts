@@ -21,7 +21,7 @@ import { AppRoute } from "../../routes.ts"
 const Place = Schema.Literals(["trip-new", "trip-edit", "list-new", "list-edit"])
 type Place = typeof Place.Type
 
-const Form = Schema.Struct({ name: Schema.String, quantity: Schema.String, price: Schema.String })
+const Form = Schema.Struct({ name: Schema.String, quantity: Schema.String, price: Schema.String, note: Schema.String })
 type Form = typeof Form.Type
 
 export const GroceryProductMessage = UiSchema.TaggedEnum({
@@ -30,6 +30,7 @@ export const GroceryProductMessage = UiSchema.TaggedEnum({
   UpdatedName: { value: Schema.String },
   UpdatedQuantity: { value: Schema.String },
   UpdatedPrice: { value: Schema.String },
+  UpdatedNote: { value: Schema.String },
   ChoseAlways: { always: Schema.Boolean },
   SubmittedForm: {},
   SucceededSave: {},
@@ -48,6 +49,7 @@ export class SaveGroceryProduct extends Command.Service<SaveGroceryProduct>()("g
     name: Schema.String,
     quantity: Schema.NullOr(Schema.String),
     priceCrc: Schema.NullOr(Schema.Number),
+    note: Schema.NullOr(Schema.String),
     always: Schema.Boolean
   },
   success: GroceryProductMessage
@@ -86,10 +88,13 @@ export class RemoveGroceryProduct extends Command.Service<RemoveGroceryProduct>(
   )
 }
 
-const formOf = (p: { readonly name: string; readonly quantity: string | null; readonly priceCrc: number | null }): Form => ({
+const formOf = (
+  p: { readonly name: string; readonly quantity: string | null; readonly priceCrc: number | null; readonly note: string | null }
+): Form => ({
   name: p.name,
   quantity: p.quantity ?? "",
-  price: p.priceCrc === null ? "" : colonesField(p.priceCrc)
+  price: p.priceCrc === null ? "" : colonesField(p.priceCrc),
+  note: p.note ?? ""
 })
 
 const ProductDef = Html.component({
@@ -171,6 +176,17 @@ const FormView = ProductDef.fragment((h, model: Model, form: Form) => {
       h.p.class("small muted").children(
         "El precio es lo que suele costar todo eso junto. Sirve para saber más o menos cuánto va la compra."
       ),
+      TextField(h, {
+        id: "nota",
+        label: "Nota (opcional)",
+        value: form.note,
+        placeholder: "Ej. La de tapa azul",
+        disabled: model.busy,
+        hint: place === "trip-edit"
+          ? "Se ve debajo del producto en la lista. Cambiarla aquí vale solo para esta compra."
+          : "Se ve debajo del producto en la lista.",
+        onInput: (value) => GroceryProductMessage.UpdatedNote({ value })
+      }),
       place === "trip-new" && ChoiceGroup(h, {
         label: "¿Para cuándo?",
         testId: "grocery-always",
@@ -214,7 +230,7 @@ const FormView = ProductDef.fragment((h, model: Model, form: Form) => {
 
 export const GroceryProductPageNoDeps = ProductDef.make({
   init: ($) => ({
-    form: isNew($.props.place) ? { name: "", quantity: "", price: "" } : null,
+    form: isNew($.props.place) ? { name: "", quantity: "", price: "", note: "" } : null,
     always: false,
     touched: false,
     missing: false,
@@ -233,12 +249,14 @@ export const GroceryProductPageNoDeps = ProductDef.make({
     UpdatedName: ($, { value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : { ...f, name: value }) }),
     UpdatedQuantity: ($, { value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : { ...f, quantity: value }) }),
     UpdatedPrice: ($, { value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : { ...f, price: value }) }),
+    UpdatedNote: ($, { value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : { ...f, note: value }) }),
     ChoseAlways: ($, { always }) => $.evolve({ always }),
     SubmittedForm: ($) => {
       const form = $.model.form
       if (form === null || $.model.busy) return $.model
       if (form.name.trim() === "") return $.evolve({ submitted: true })
       const quantity = form.quantity.trim()
+      const note = form.note.trim()
       return $.evolve({ submitted: true, busy: true, error: null }).run(
         SaveGroceryProduct.make({
           place: $.props.place,
@@ -246,6 +264,7 @@ export const GroceryProductPageNoDeps = ProductDef.make({
           name: form.name.trim(),
           quantity: quantity === "" ? null : quantity,
           priceCrc: parseColones(form.price) ?? null,
+          note: note === "" ? null : note,
           always: $.model.always
         })
       )

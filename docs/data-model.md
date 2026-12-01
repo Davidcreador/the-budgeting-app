@@ -184,6 +184,8 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
 - Totals: `grocery_trip_summary` (count, in cart, estimated total, left) and `grocery_list_summary`.
 - `grocery_finish_trip(trip, paid, expense)`: with an expense, sets `paid_at` (if not paid) and
   `actual_amount_crc = paid` on it, an ordinary audited write refused in a closed month; then closes the trip.
+- Notes (migration `20261205000100_grocery_notes.sql`): `note` on a product (copied into the trip with the
+  quantity and price, then changeable for that trip only) and on a trip (each trip its own; frozen with it).
 - Access: household members only (RLS), no deletes. Not written to `changes`, on purpose.
 
 ## Deviations from the spec

@@ -588,7 +588,7 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
       addGroceryToTrip: (input, always) => {
         const c = groceryColumns(input)
         return write("grocery_trip_items", (tx) =>
-          scalar<string>(tx, "select public.grocery_add_to_trip($1, $2, $3, $4) as v", [c.name, c.quantity, c.price_crc, always]))
+          scalar<string>(tx, "select public.grocery_add_to_trip($1, $2, $3, $4, $5) as v", [c.name, c.quantity, c.price_crc, always, c.note]))
       },
       updateGroceryTripItem: (tripItemId, input) =>
         write("grocery_trip_items", (tx) => updateById(tx, "grocery_trip_items", tripItemId, groceryColumns(input))),
@@ -600,15 +600,17 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         return write("grocery_items", (tx) =>
           scalar<string>(
             tx,
-            `insert into public.grocery_items (name, quantity, price_crc, sort_order)
-             values ($1, $2, $3, coalesce((select max(sort_order) + 1 from public.grocery_items), 1)) returning id as v`,
-            [c.name, c.quantity, c.price_crc]
+            `insert into public.grocery_items (name, quantity, price_crc, note, sort_order)
+             values ($1, $2, $3, $4, coalesce((select max(sort_order) + 1 from public.grocery_items), 1)) returning id as v`,
+            [c.name, c.quantity, c.price_crc, c.note]
           ))
       },
       updateGroceryItem: (itemId, input) =>
         write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, groceryColumns(input))),
       setGroceryItemActive: (itemId, active) =>
         write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, { active })),
+      setGroceryTripNote: (tripId, note) =>
+        write("grocery_trips", (tx) => updateById(tx, "grocery_trips", tripId, { note: (note ?? "").trim() === "" ? null : (note ?? "").trim() })),
       listGroceryTargets: asUser((tx) =>
         json(
           tx,

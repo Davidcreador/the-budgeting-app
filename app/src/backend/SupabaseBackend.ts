@@ -683,7 +683,13 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         return write(
           "grocery_trip_items",
           run<string>(() =>
-            client.rpc("grocery_add_to_trip", { p_name: c.name, p_quantity: c.quantity, p_price_crc: c.price_crc, p_always: always })
+            client.rpc("grocery_add_to_trip", {
+              p_name: c.name,
+              p_quantity: c.quantity,
+              p_price_crc: c.price_crc,
+              p_always: always,
+              p_note: c.note
+            })
           ).pipe(Effect.map(String))
         )
       },
@@ -706,6 +712,8 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         ),
       updateGroceryItem: (itemId, input) => update("grocery_items", itemId, groceryColumns(input)),
       setGroceryItemActive: (itemId, active) => update("grocery_items", itemId, { active }),
+      setGroceryTripNote: (tripId, note) =>
+        update("grocery_trips", tripId, { note: (note ?? "").trim() === "" ? null : (note ?? "").trim() }),
       listGroceryTargets: run<ReadonlyArray<Row>>(() =>
         client.from("grocery_expense_targets").select("*")
           .order("is_food", { ascending: false }).order("period_start").order("pay_date").order("sort_order")
