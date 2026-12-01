@@ -38,6 +38,20 @@ export const localCall = async (page: Page, method: string, ...args: ReadonlyArr
     [method, args] as const
   )
 
+/**
+ * A Backend method run as the OTHER person (LocalBackend inspector `callAs`): the signed-in
+ * screen is not told by the app; it hears about it only through the local realtime path
+ * (NOTIFY on public.changes), like a change made on the other phone.
+ */
+export const localCallAs = async (page: Page, who: "David" | "Pau", method: string, ...args: ReadonlyArray<unknown>) =>
+  page.evaluate(
+    ([w, m, a]) =>
+      (window as unknown as {
+        __presupuestoLocal: { callAs: (w: string, m: string, ...a: ReadonlyArray<unknown>) => Promise<unknown> }
+      }).__presupuestoLocal.callAs(w, m, ...a),
+    [who, method, args] as const
+  )
+
 /** Signs in as `who`, creates Diciembre 2026 (3975 × 436) and returns its id. */
 export const createDecember = async (page: Page, who: "David" | "Pau" = "David") => {
   await signInAs(page, who)

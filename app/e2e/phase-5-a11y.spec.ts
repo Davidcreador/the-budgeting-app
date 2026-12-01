@@ -1,0 +1,156 @@
+// Phase 5: every screen at 360, 390 and 430 px and at a desktop width: no horizontal overflow,
+// no clipped text, tap targets of at least 44 px, a visible focus style, and no axe-core
+// (WCAG 2.1 A/AA) violations.
+import AxeBuilder from "@axe-core/playwright"
+import type { Page } from "@playwright/test"
+import { collectErrors, createMonth, expect, localCall, localSql, signInAs, test } from "./fixtures.ts"
+
+const WIDTHS = [360, 390, 430, 1280] as const
+
+interface Screen {
+  readonly name: string
+  readonly hash: string
+  readonly ready: (page: Page) => Promise<void>
+}
+
+const heading = (text: string | RegExp) => async (page: Page) => {
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(text)
+}
+
+/** Interactive elements smaller than 44 px in both directions (inline links inside text excepted). */
+const smallTargets = (page: Page) =>
+  page.evaluate(() => {
+    const out: Array<string> = []
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [role=switch]"))) {
+      const r = el.getBoundingClientRect()
+      if (r.width === 0 && r.height === 0) continue
+      const style = getComputedStyle(el)
+      if (style.visibility === "hidden" || style.display === "none") continue
+      if (el.closest("[hidden]")) continue
+      const inlineInText = el.tagName === "A" && style.display === "inline" && el.parentElement !== null &&
+        (el.parentElement.textContent ?? "").trim().length > (el.textContent ?? "").trim().length
+      if (inlineInText) continue
+      if (el instanceof HTMLInputElement && el.type === "checkbox") {
+        // A checkbox is inside its label row (.check, 46 px): the label is the target.
+        const label = el.closest("label")
+        if (label !== null && label.getBoundingClientRect().height >= 44) continue
+      }
+      if (r.height < 44 && r.width < 44 || r.height < 24) {
+        out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? el.getAttribute("aria-label") ?? "").trim().slice(0, 40)}" ${Math.round(r.width)}x${Math.round(r.height)}`)
+      }
+    }
+    return out
+  })
+
+/** Text cut off by its box (overflow hidden / ellipsis) or the page scrolling sideways. */
+const overflow = (page: Page) =>
+  page.evaluate(() => {
+    const out: Array<string> = []
+    const doc = document.scrollingElement!
+    if (doc.scrollWidth > window.innerWidth + 1) out.push(`page ${doc.scrollWidth} > ${window.innerWidth}`)
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("main *, nav *, header *"))) {
+      if (el.closest(".visually-hidden, [aria-hidden=true], [hidden], canvas")) continue
+      const r = el.getBoundingClientRect()
+      if (r.width === 0) continue
+      if (r.right > window.innerWidth + 1) out.push(`${el.tagName.toLowerCase()}.${el.className} right ${Math.round(r.right)}`)
+      const style = getComputedStyle(el)
+      if ((style.overflowX === "hidden" || style.textOverflow === "ellipsis") && el.scrollWidth > el.clientWidth + 1 && el.children.length === 0) {
+        out.push(`clipped ${el.tagName.toLowerCase()}.${el.className} "${(el.textContent ?? "").slice(0, 30)}"`)
+      }
+    }
+    return out
+  })
+
+const axe = async (page: Page) =>
+  (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze()).violations.map((v) =>
+    `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(" | ")}`
+  )
+
+test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or small tap targets at 360, 390, 430 and 1280 px", async ({ page }) => {
+  test.setTimeout(240_000)
+  const errors = collectErrors(page)
+  // Signed out (local sign-in) and the empty state first.
+  await page.goto("./?local=1")
+  await expect(page.getByTestId("sign-in-David")).toBeVisible()
+  const report: Array<string> = []
+  const check = async (name: string) => {
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 844 })
+      await page.waitForTimeout(50)
+      for (const v of await overflow(page)) report.push(`${name} @${width}: ${v}`)
+      for (const v of await smallTargets(page)) report.push(`${name} @${width}: small target ${v}`)
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    for (const v of await axe(page)) report.push(`${name}: axe ${v}`)
+  }
+  await check("Entrar (local)")
+  await signInAs(page, "David")
+  await expect(page.getByTestId("empty-state")).toBeVisible()
+  await check("Sin meses")
+
+  await createMonth(page, { month: "2026-12", salary: "3975", rate: "436" })
+  await page.getByRole("button", { name: "Crear mes" }).click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
+  const monthId = /#\/mes\/([0-9a-f-]{36})$/.exec(page.url())![1]!
+  const [agua] = await localSql<{ id: string }>(page, "select id from public.expenses where name = 'Agua'")
+  const extraId = await localCall(page, "addExtraIncome", { monthId, name: "Venta", amountCrc: 50000, receivedOn: "2026-11-30", note: null }) as string
+  const [base] = await localSql<{ id: string }>(page, "select id from public.base_expenses where name = 'Agua'")
+  await localCall(page, "updateExpense", agua!.id, { amountCrc: 50000 })
+
+  const screens: ReadonlyArray<Screen> = [
+    { name: "Mes", hash: `#/mes/${monthId}`, ready: heading("Diciembre 2026") },
+    { name: "Nuevo mes", hash: "#/nuevo-mes", ready: heading("Nuevo mes") },
+    { name: "Agregar gasto", hash: `#/mes/${monthId}/agregar?slot=30`, ready: heading("Agregar gasto") },
+    { name: "Editar gasto", hash: `#/mes/${monthId}/gasto/${agua!.id}`, ready: heading("Editar gasto") },
+    { name: "Agregar extra", hash: `#/mes/${monthId}/extra`, ready: heading("Agregar extra") },
+    { name: "Editar extra", hash: `#/mes/${monthId}/extra/${extraId}`, ready: heading(/extra/i) },
+    { name: "Tipo de cambio real", hash: `#/mes/${monthId}/tipo-de-cambio`, ready: heading(/Tipo de cambio real/) },
+    { name: "Editar mes", hash: `#/mes/${monthId}/editar`, ready: heading("Editar mes") },
+    { name: "Historial", hash: `#/mes/${monthId}/historial`, ready: heading(/Historial/) },
+    { name: "Cerrar mes", hash: `#/mes/${monthId}/cerrar`, ready: heading("Cerrar mes") },
+    { name: "Contra el mes anterior", hash: `#/mes/${monthId}/comparar`, ready: heading(/Contra el mes anterior/) },
+    { name: "Todos los meses", hash: "#/meses", ready: heading(/meses/i) },
+    { name: "Gastos base", hash: `#/gastos-base?mes=${monthId}`, ready: heading("Gastos base") },
+    { name: "Editar gasto base", hash: `#/gastos-base/${base!.id}?mes=${monthId}`, ready: heading(/gasto base/i) },
+    { name: "Nuevo gasto base", hash: `#/gastos-base/nuevo?mes=${monthId}`, ready: heading(/gasto base/i) },
+    { name: "No encontrada", hash: "#/no-existe", ready: heading("Página no encontrada") }
+  ]
+  for (const screen of screens) {
+    await page.goto(`./?local=1${screen.hash}`)
+    await screen.ready(page)
+    await page.waitForTimeout(150)
+    await check(screen.name)
+  }
+  console.log(report.join("\n"))
+  expect(report).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test("keyboard focus is visible everywhere: the same 3 px outline on links, buttons, toggles and fields", async ({ page }) => {
+  await signInAs(page, "David")
+  await createMonth(page, { month: "2026-12", salary: "3975", rate: "436" })
+  // Nuevo mes fields first, then Mes.
+  const styles: Array<string> = []
+  const tabAndRead = async (times: number) => {
+    for (let i = 0; i < times; i++) {
+      await page.keyboard.press("Tab")
+      styles.push(await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null
+        if (el === null || el === document.body) return "body"
+        const s = getComputedStyle(el)
+        return `${el.tagName.toLowerCase()}${(el as HTMLInputElement).type ? "." + (el as HTMLInputElement).type : ""}${el.getAttribute("role") !== null ? `[${el.getAttribute("role")}]` : ""} ${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}`
+      }))
+    }
+  }
+  await tabAndRead(8)
+  await page.getByRole("button", { name: "Crear mes" }).click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
+  await tabAndRead(16)
+  const focused = styles.filter((s) => s !== "body")
+  expect(focused.length).toBeGreaterThan(15)
+  for (const s of focused) expect(s, s).toMatch(/ solid 3px rgb\(29, 78, 137\)$/)
+  // Links, buttons and inputs were all among them.
+  expect(focused.some((s) => s.startsWith("a "))).toBe(true)
+  expect(focused.some((s) => s.startsWith("button"))).toBe(true)
+  expect(focused.some((s) => s.startsWith("input"))).toBe(true)
+})

@@ -6,3 +6,4 @@ supabase/.temp/
 test-results/
 playwright-report/
 !.env.example
+dist-e2e-supabase/

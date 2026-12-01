@@ -10,6 +10,36 @@ export default defineConfig({
   fullyParallel: false,
   workers: 2,
   reporter: [["list"]],
+  // Three projects, one browser (the system Chrome):
+  //  - local:    every phase-1..5 screen on LocalBackend (no WebGPU adapter: the shader's fallback path)
+  //  - webgpu:   the shader tests, Chrome with WebGPU on SwiftShader (--enable-unsafe-webgpu)
+  //  - supabase: a build configured for a FAKE Supabase project (dist-e2e-supabase, port 4174)
+  //              whose HTTP API is answered by the test itself (e2e/fake-supabase.ts)
+  projects: [
+    { name: "local", testIgnore: [/phase-5-webgpu/, /phase-5-supabase/] },
+    {
+      name: "webgpu",
+      testMatch: /phase-5-webgpu/,
+      use: {
+        // Headless Chrome gets a SwiftShader WebGPU adapter but never composites a WebGPU
+        // canvas into screenshots; a headed Chrome on a virtual display (xvfb-run, see the
+        // test:e2e script) with Vulkan on SwiftShader does.
+        headless: process.env.DISPLAY === undefined,
+        launchOptions: {
+          executablePath: "/usr/bin/google-chrome",
+          args: [
+            "--no-sandbox",
+            "--enable-unsafe-webgpu",
+            "--enable-features=Vulkan,SkiaGraphite",
+            "--use-vulkan=swiftshader",
+            "--use-webgpu-adapter=swiftshader",
+            "--enable-unsafe-swiftshader"
+          ]
+        }
+      }
+    },
+    { name: "supabase", testMatch: /phase-5-supabase/, use: { baseURL: "http://localhost:4174/" } }
+  ],
   use: {
     baseURL: "http://localhost:4173/",
     browserName: "chromium",
@@ -22,10 +52,18 @@ export default defineConfig({
     locale: "es-CR",
     timezoneId: "America/Costa_Rica"
   },
-  webServer: {
-    command: "npx vite preview --port 4173 --strictPort",
-    url: "http://localhost:4173/",
-    reuseExistingServer: false,
-    timeout: 30_000
-  }
+  webServer: [
+    {
+      command: "npx vite preview --port 4173 --strictPort",
+      url: "http://localhost:4173/",
+      reuseExistingServer: false,
+      timeout: 30_000
+    },
+    {
+      command: "npx vite preview --port 4174 --strictPort --outDir dist-e2e-supabase --bypass-lock",
+      url: "http://localhost:4174/",
+      reuseExistingServer: false,
+      timeout: 30_000
+    }
+  ]
 })

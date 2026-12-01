@@ -174,7 +174,7 @@ test("delete → Eliminados (1) on Mes → Historial filtered to Eliminados → 
   await expect(expenseRow(page, "Carne")).toHaveCount(0)
 
   const link = page.getByTestId("deleted-link")
-  await expect(link).toHaveText("Eliminados (1)")
+  await expect(link).toContainText("Eliminados (1)")
   await link.scrollIntoViewIfNeeded()
   await shot(page, "04-month-deleted-link", false)
   await link.click()

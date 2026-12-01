@@ -230,8 +230,10 @@ test("Editar gasto: prefilled, paid with a real amount, history list, and the Me
   await expect(page).toHaveURL(new RegExp(`#/mes/${monthId}$`))
   const row = expenseRow(page, "Cel David")
   await expect(row.getByRole("button", { name: "Pagado: Cel David" })).toHaveAttribute("aria-pressed", "true")
-  await expect(row.getByTestId("row-amount")).toHaveText("real ₡10.500")
+  await expect(row.getByTestId("row-amount")).toHaveText("₡10.500")
   await expect(row.getByTestId("row-plan")).toHaveText("plan ₡10.000")
+  // Screen readers hear which is which (the link's name repeats the visible text, then explains).
+  await expect(row.getByRole("link")).toHaveAccessibleName("Cel David, plan ₡10.000 ₡10.500 (real), pagado, con nota. Editar")
   await expect(row.getByTestId("row-note")).toBeVisible()
   const [db] = await localSql<{ amount_crc: number; actual_amount_crc: number; note: string; paid_at: string | null }>(
     page, `select amount_crc::int, actual_amount_crc::int, note, paid_at from public.expenses where month_id = $1 and name = 'Cel David'`, [monthId]
@@ -269,8 +271,9 @@ test("Editar gasto: prefilled, paid with a real amount, history list, and the Me
   )
   expect(unpaid).toEqual({ actual_amount_crc: null, paid_at: null })
   // Unpaid with a changed plan: the previous planned amount is crossed out on the row.
-  await expect(row.getByTestId("row-previous")).toHaveText("antes ₡12.000")
+  await expect(row.getByTestId("row-previous")).toHaveText("₡12.000")
   await expect(row.getByTestId("row-amount")).toHaveText("₡10.000")
+  await expect(row.getByRole("link")).toHaveAccessibleName(/^Cel David, ₡12\.000 ₡10\.000 \(antes ₡12\.000\)/)
   expect(errors).toEqual([])
 })
 
