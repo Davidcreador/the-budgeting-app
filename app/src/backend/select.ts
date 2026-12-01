@@ -59,7 +59,9 @@ const deleteLocalDatabase = Effect.promise(
 
 export const backendLayer = (
   choice: BackendChoice,
-  env: ImportMetaEnv
+  env: ImportMetaEnv,
+  /** Session tokens from an invite link's address (pwa/authRedirect.ts), Supabase mode only. */
+  linkSession: { readonly accessToken: string; readonly refreshToken: string } | null = null
 ): Layer.Layer<Backend, BackendError, Reactivity.Reactivity> =>
   choice.mode === "supabase"
     ? Layer.unwrap(
@@ -67,7 +69,7 @@ export const backendLayer = (
       Effect.sync(sealInspector).pipe(
         Effect.andThen(Effect.promise(() => import("./SupabaseBackend.ts"))),
         Effect.map((m) =>
-          m.layer({ url: env.VITE_SUPABASE_URL ?? "", publishableKey: env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "" })
+          m.layer({ url: env.VITE_SUPABASE_URL ?? "", publishableKey: env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "", linkSession })
         )
       )
     )

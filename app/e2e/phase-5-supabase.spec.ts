@@ -7,7 +7,7 @@
 import AxeBuilder from "@axe-core/playwright"
 import type { Page } from "@playwright/test"
 import { collectErrors, colones, expect, shotIn, test } from "./fixtures.ts"
-import { DAVID, type FakeSupabase, installFakeSupabase, loadFakeData } from "./fake-supabase.ts"
+import { DAVID, type FakeSupabase, fakeJwt, installFakeSupabase, loadFakeData } from "./fake-supabase.ts"
 
 const shot = shotIn("phase-5")
 let data: Awaited<ReturnType<typeof loadFakeData>>
@@ -164,5 +164,29 @@ test("offline (network failure simulated): the last loaded month opens read-only
   await page.reload()
   await expect(page.getByTestId("remaining")).toHaveText(remaining)
   await expect(page.getByTestId("offline-banner")).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test("invite link (fake Supabase API): the session in the address signs in, the address is cleaned, a bad one falls back to sign-in", async ({ page }) => {
+  const errors = collectErrors(page)
+  const fake = await installFakeSupabase(page, data)
+  // The shape Supabase's invite email redirects to (implicit flow: the session after "#").
+  await page.goto(`./#access_token=${fakeJwt(DAVID.id)}&expires_in=3600&refresh_token=fake-refresh&token_type=bearer&type=invite`)
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
+  await expect(page.getByTestId("current-user")).toHaveText("David")
+  expect(page.url()).not.toContain("access_token")
+  expect(fake.requests.some((r) => r.includes("/auth/v1/user"))).toBe(true)
+
+  // The session was stored: a reload stays signed in.
+  await page.reload()
+  await expect(page.getByTestId("current-user")).toHaveText("David")
+
+  // A token that is not one: the sign-in screen, not "Página no encontrada".
+  await page.getByRole("button", { name: "Salir" }).click()
+  await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible()
+  await page.goto("about:blank")
+  await page.goto("./#access_token=nope&refresh_token=nope&type=invite")
+  await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible()
+  expect(page.url()).toMatch(/#\/$/)
   expect(errors).toEqual([])
 })

@@ -56,6 +56,11 @@ export interface SupabaseBackendOptions {
   readonly snapshots?: SnapshotStore | undefined
   /** navigator.onLine (tests pass their own). */
   readonly browserOnline?: (() => boolean) | undefined
+  /**
+   * Session tokens taken from an invite link's address (`#access_token=...&refresh_token=...`).
+   * supabase-js does not accept that link shape with PKCE, so the session is set by hand.
+   */
+  readonly linkSession?: { readonly accessToken: string; readonly refreshToken: string } | null | undefined
 }
 
 /** The Realtime channel name; one per signed-in session. */
@@ -559,6 +564,13 @@ export const layer = (options: SupabaseBackendOptions): Layer.Layer<Backend, nev
           autoRefreshToken: true
         }
       })
+      const link = options.linkSession
+      if (link !== undefined && link !== null) {
+        // A refused or expired token just leaves the person on the sign-in screen.
+        yield* Effect.promise(() =>
+          client.auth.setSession({ access_token: link.accessToken, refresh_token: link.refreshToken }).then(() => undefined, () => undefined)
+        )
+      }
       return yield* makeSupabaseBackend(client, options)
     })
   )
