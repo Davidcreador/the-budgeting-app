@@ -13,6 +13,11 @@ import { Effect, Option, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { HomePage } from "./pages/HomePage.ts"
 import { SignInPage } from "./pages/entrar/SignInPage.ts"
+import { AddExpensePage } from "./pages/mes/agregar/AddExpensePage.ts"
+import { EditMonthPage } from "./pages/mes/editar/EditMonthPage.ts"
+import { ExtraPage } from "./pages/mes/extra/ExtraPage.ts"
+import { EditExpensePage } from "./pages/mes/gasto/EditExpensePage.ts"
+import { RealRatePage } from "./pages/mes/tipo-de-cambio/RealRatePage.ts"
 import { MonthPage } from "./pages/mes/MonthPage.ts"
 import { NewMonthPage } from "./pages/nuevo-mes/NewMonthPage.ts"
 import { PlaceholderPage } from "./pages/PlaceholderPage.ts"
@@ -128,11 +133,19 @@ const Screen = AppDef.fragment((h, route: AppRoute) =>
         backHref: monthHref(params.monthId),
         description: "Aquí se verá cada cambio del mes, con quién y cuándo, y los botones Deshacer y Restaurar."
       }),
-    AddExpense: ({ params }) =>
-      PlaceholderPage(h, { title: "Agregar gasto", backHref: monthHref(params.monthId) }),
+    AddExpense: ({ params, search }) =>
+      AddExpensePage(h, {
+        key: `add-${params.monthId}-${search.slot ?? ""}`,
+        props: { monthId: params.monthId, slot: search.slot ?? null }
+      }),
     EditExpense: ({ params }) =>
-      PlaceholderPage(h, { title: "Editar gasto", backHref: monthHref(params.monthId) }),
-    AddExtra: ({ params }) => PlaceholderPage(h, { title: "Agregar extra", backHref: monthHref(params.monthId) }),
+      EditExpensePage(h, { key: `edit-${params.expenseId}`, props: params }),
+    EditExtra: ({ params }) =>
+      ExtraPage(h, { key: `extra-${params.extraId}`, props: { monthId: params.monthId, extraId: params.extraId } }),
+    RealRate: ({ params }) => RealRatePage(h, { key: `real-rate-${params.monthId}`, props: params }),
+    EditMonth: ({ params }) => EditMonthPage(h, { key: `edit-month-${params.monthId}`, props: params }),
+    AddExtra: ({ params }) =>
+      ExtraPage(h, { key: `extra-new-${params.monthId}`, props: { monthId: params.monthId, extraId: null } }),
     CloseMonth: ({ params }) =>
       PlaceholderPage(h, { title: "Cerrar mes", backHref: monthHref(params.monthId) }),
     Compare: ({ params }) =>

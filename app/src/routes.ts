@@ -19,7 +19,12 @@ export const AppRoute = Route.union({
   EditExpense: Route.make("/mes/:monthId/gasto/:expenseId", {
     params: { monthId: Schema.String, expenseId: Schema.String }
   }),
+  EditExtra: Route.make("/mes/:monthId/extra/:extraId", {
+    params: { monthId: Schema.String, extraId: Schema.String }
+  }),
   AddExtra: Route.make("/mes/:monthId/extra", monthParams),
+  RealRate: Route.make("/mes/:monthId/tipo-de-cambio", monthParams),
+  EditMonth: Route.make("/mes/:monthId/editar", monthParams),
   CloseMonth: Route.make("/mes/:monthId/cerrar", monthParams),
   Compare: Route.make("/mes/:monthId/comparar", monthParams),
   Month: Route.make("/mes/:monthId", monthParams),
