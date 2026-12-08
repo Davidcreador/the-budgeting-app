@@ -182,6 +182,14 @@ frozen clock nothing after the first sync reaches IndexedDB and a reload loses t
 the seconds/milliseconds of stored timestamps and the uuids (neither is on screen). Keep each screenshot
 within the first minute of its test (or after a `setClock`), or the minute shown could change.
 
+Animations must not move or scale anything (opacity only). Found with `phase-8/04-done-note.png`: the notes'
+entrance (translate + scale, replayed each time the board mounts within 30 s of a note's creation) and the "lista"
+stamp (scale 1.7, wider than its note) were still running when the test tapped "Lista"; depending on how far they
+had got when the tap's re-render landed, Chrome left a neighbouring edge rasterised slightly differently for good
+(the same 2 px column, up to 6 levels off), so the picture depended on machine load (reproduced by waiting 0 / 200 /
+600 / 1000 ms before the tap on the old build: two different stable pictures). With opacity-only motion, tapping
+after 0 to 1000 ms gives pictures within 1 level on a few dozen pixels, which `shotIn` already treats as the same.
+
 ### Phase 5 additions (finishing layer, real services)
 
 **Playwright projects** (`playwright.config.ts`, all on the system Chrome; `e2e/run.sh` starts
@@ -326,6 +334,9 @@ From the owner: notes should not be a text box that just gets saved; each note s
   month or a trip), audited, locked with its closed month / finished trip, undoable; reads `month_notes`,
   `trip_notes`, `note_board_info`, `note_list`, `note_history`. The old `months.note` / `grocery_trips.note`
   texts were turned into notes by the migration and are no longer written.
+  Then `20261208000200_notes_quieter.sql`: `month_notes` / `trip_notes` return `note_board_list` rows (open first,
+  "lista" last, `folded` past two "lista" notes) and `change_history.in_overview` (false for a colour-only note
+  change). Order, folding and counts come from these reads; the board does not sort or count.
 - **Domain / Backend**: `domain/Notes.ts` (`Note`, `NoteBoard`, `NoteScope` = `{ kind: "month", monthId }` |
   `{ kind: "trip", tripId }`, colours with their Spanish names, the 500-character check), `backend/noteRows.ts`,
   `queries/NoteQueries.ts` (`GetNoteBoard`, `GetNote`, `GetNoteHistory`), the `notes` block of `Backend.ts`.
@@ -333,30 +344,49 @@ From the owner: notes should not be a text box that just gets saved; each note s
   offline** (BackendError `offline`), like every write on the Mes screen; grocery ticks stay the only queued write.
 - **One board for both places**: `components/NotesBoard.ts` (props `scope`, `title`) is used by `MonthPage`
   ("Notas del mes", where the text box was) and `GroceriesPage` ("Notas de esta compra", also on an empty list).
-  Each note is an `<article>` whose link (`note-open`, stretched over the card) opens the editor and whose round
-  button (`note-done`, `aria-pressed`, "Lista: …") marks it done (`ToggleNoteDone`, queued per note). Locked
-  (closed month, finished trip) or offline: no buttons, a notice (`notes-locked`).
+  Header row: the title, "n pendientes · n listas" and, with at least one note, a small "+ Nueva nota" pill
+  (`note-new`). With no notes the board is one short dashed line ("Nueva nota" / "Todavía no hay notas este mes.",
+  `notes-empty`). Each note is an `<article>` whose link (`note-open`, stretched over the card) opens the editor and
+  whose round button (`note-done`, `aria-pressed`, "Lista: …") marks it done (`ToggleNoteDone`, queued per note).
+  "Lista" notes come after the open ones; the ones the database marks `folded` (more than two "lista" notes) sit
+  behind "Ver listas (n)" (`notes-folded-toggle`, a button with `aria-expanded` / `aria-controls`, closed at first).
+  Locked (closed month, finished trip) or offline: no "Nueva nota", no "Lista" buttons, a notice (`notes-locked`);
+  the fold still opens.
 - **Editor**: `pages/notas/NotePage.ts`, routes `MonthNoteNew` (`#/mes/:monthId/notas/nueva`), `MonthNote`
   (`#/mes/:monthId/notas/:noteId`), `GroceryNoteNew` (`#/super/notas/nueva`), `GroceryNote`
   (`#/super/notas/:noteId`). Saving / deleting leave with `Leave` (back gesture as on the other forms). Read only:
-  the text as a paragraph (`note-read`), no swatches or buttons.
-- **Look** (`styles/notes.css`, colours in `tokens.css` › `--note-*`): paper colours, a kraft tape strip, a soft
-  shadow with a curled corner, a static tilt per note (`tilt-<sort_order % 4>`, so a note keeps its angle when others
-  are added); "lista" = flat, colour drained to 35 %, a "Lista · <who>" stamp, regular weight (never strikethrough).
-  CSS columns: 2 on a phone, 3 from 760 px, 4 from 1100 px (the board is wider than the page column there).
-  Long notes (> 160 characters or > 6 lines) are clamped to 8 lines with "ver más"; the editor shows the whole
-  text. Motion: `note--fresh` (created in the last 30 s) slides in; `note--just-done` stamps in; none under
-  `prefers-reduced-motion` (no tilt either). `components/notesPalette.test.ts` checks every colour at 4.5:1.
+  the text as a paragraph (`note-read`), no swatches or buttons. "Cambios de esta nota" is folded behind
+  "Ver cambios (n)" (`note-changes-toggle`, `aria-expanded`); open, each entry says what happened once
+  (`HistoryText.noteChangeText`: "Marcada como lista" / "David · hoy 3:41 p. m.", no "Nota lista" under it), with
+  Deshacer on text / colour / lista changes, Restaurar on a delete, and nothing on the note's creation (deleting the
+  note removes it). A month note links to the Historial's "Notas" filter.
+- **Look** (`styles/notes.css`, colours in `tokens.css` › `--note-*`): the notes sit on the page ground like any
+  other section (no board panel). Slightly muted paper colours, a kraft tape strip, a hairline plus a soft shadow (as
+  light as the app's cards), small paper corners with the bottom-right one at `--radius-sm` (curled), a barely-there
+  static tilt per note (at most 0.5°, `tilt-<sort_order % 4>`, so a note keeps its angle when others are added; the
+  editor is straight); "lista" = flat, colour drained to 35 %, a small "Lista · <who>" stamp, regular weight (never
+  strikethrough). Two CSS columns inside the page column at every width (same left edge and width as the other
+  sections). Long notes (> 160 characters or > 6 lines) are clamped to 8 lines with "ver más"; the editor shows the
+  whole text. Motion: `note--fresh` (created in the last 30 s) fades in; `note--just-done` fades its stamp in; both
+  **opacity only** (see "Deterministic e2e runs"); none under `prefers-reduced-motion` (no tilt either).
+  `components/notesPalette.test.ts` checks every colour at 4.5:1.
 - **History text**: `HistoryText` kinds `Nota agregada`, `Nota cambiada`, `Nota lista`, `Nota reabierta`,
-  `Nota eliminada`, `Nota restaurada`; text changes show old → new cut to 80 characters; the "Actualizado" notice
-  says "Pau agregó la nota “…”" and its "Ver" opens the note.
+  `Nota eliminada`, `Nota restaurada`; text changes show old → new cut to 80 characters. Historial chips: Todo,
+  Agregados, Cambios, Eliminados (these list only `inOverview` entries: a colour-only note change is left out) and
+  Notas (every change of the month's notes; `?filtro=notas`). "Historial del mes" counts `inOverview` entries. The
+  "Actualizado" notice for a note is two lines (`update-notice--brief`): "Pau cambió la nota" (or "agregó la nota",
+  "cambió el color de", "marcó como lista", …) with "Ver" and ×, then the note's first 40 characters
+  (`change_history.row_name`, `update-notice-excerpt`); no old → new text and no time ("Actualizado" is read out
+  to screen readers, not shown). "Ver" opens the note.
+- **Eliminados (n)** on Mes counts deleted expenses, extras and notes ("Un gasto, extra o nota que se puede
+  restaurar."); Historial › Eliminados lists a deleted note with Restaurar like any deleted row.
 - **Test mode** `?antes=<migration prefix>` (local mode only, `select.ts`): open the local database with only the
   migrations before it, to test a migration on an existing database (the next open without it applies the rest).
 - Test ids: `notes-board` (+ `data-scope`), `notes-count`, `notes-empty`, `notes-locked`, `note-new`, `note-card`
   (+ `data-note-id`, `data-color`, `data-done`), `note-open`, `note-body`, `note-more`, `note-author`, `note-stamp`,
   `note-done`, `note-editor`, `note-paper`, `note-text`, `note-read`, `note-count`, `note-colors`,
   `note-color-<key>`, `note-save`, `note-toggle-done`, `note-restore`, `note-deleted`, `note-changes`,
-  `note-no-changes`, `update-notice-link`.
+  `note-changes-toggle`, `note-no-changes`, `notes-folded-toggle`, `update-notice-link`, `update-notice-excerpt`.
 
 ## Gotchas (Effect UI and friends)
 

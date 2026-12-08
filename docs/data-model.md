@@ -224,7 +224,7 @@ Each note is its own row, shown as a paper note on the Mes board or the Súper b
   fields (`updated_by` is never written back nor compared), `created` soft-deletes, `deleted` ⇄ `restored`.
 - **Reads** (security invoker): `note_list` (every note, deleted ones too, with `created_by_name`,
   `updated_by_name`, `done_by_name` = who last marked it "lista", from its history, and `locked` = month closed or
-  trip finished); `month_notes(month)` / `trip_notes(trip)` (the board: not deleted, newest first);
+  trip finished); `month_notes(month)` / `trip_notes(trip)` (the board; since `20261208000200`, see below);
   `note_board_info(month, trip)` (`open_count`, `done_count`, `deleted_count`, `locked`, `default_color` for the
   signed-in person); `note_history(note)`. Month `Eliminados (n)` counts deleted notes too.
 - **Realtime**: nothing new; note changes land in `changes`, which is already published.
@@ -251,6 +251,24 @@ order). Decisions:
   app in the meantime as one more note, and never brings back an imported note that was deleted.
 
 Tests: `supabase/tests/notes.test.mjs` (6), including the import on a database built with every earlier migration.
+
+### Board order and a quieter history (migration `20261208000200_notes_quieter.sql`)
+
+Added after a design review; the first notes migration is left as it was (history stays linear). Writes no data.
+
+- **`note_board_list`** (view, security invoker): every note not deleted, as `note_list`, plus `board_position`
+  (1, 2, … per board: open notes first, newest first by `sort_order`; then the "lista" notes, the most recently
+  done first), `board_done_count` and `folded` (a "lista" note on a board with **more than two** "lista" notes: the
+  app shows it behind "Ver listas (n)", n = `note_board_info.done_count`). `month_notes(month)` /
+  `trip_notes(trip)` now return these rows ordered by `board_position` (dropped and created again: their return
+  type changed; same names, same parameters, same grants). The app neither sorts nor counts notes.
+- **`change_history.in_overview`** (new last column; `month_history` and `note_history` return it too): `false`
+  only for a note change whose only changed field is `color` (an undo of one included). The Historial's "Todo"
+  (and Agregados / Cambios / Eliminados) list `in_overview` entries; "Notas" lists every note change; the note's
+  own history lists everything. "Historial del mes" (n cambios, último …) counts `in_overview` entries.
+
+Tests: `supabase/tests/notes-quieter.test.mjs` (4), including the migration applied on a database that already has
+notes.
 
 ## Deviations from the spec
 

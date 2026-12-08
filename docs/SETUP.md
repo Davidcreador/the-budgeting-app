@@ -340,11 +340,19 @@ snapshot was built with (4.1.6 here). When everything passes, the `vendor/` fold
 
 ## 14. Rolling out notes as paper notes (an existing project)
 
-The notes change (the boards of paper notes on Mes and Súper) needs **one new migration**,
-`supabase/migrations/20261208000100_notes.sql`, applied **before** the new app is deployed. The new app reads
-`month_notes`, `trip_notes`, `note_board_info` and `note_list`; without the migration its notes board says "No se
-pudieron cargar las notas". The old app keeps working after the migration (nothing it uses is removed: the old
-`months.note` and `grocery_trips.note` columns stay), so applying first is safe.
+The notes change (the boards of paper notes on Mes and Súper) needs **two new migrations, in this order**, applied
+**before** the new app is deployed:
+
+1. `supabase/migrations/20261208000100_notes.sql`: the `notes` table, its rules and history, the reads, and the
+   import of the old text boxes.
+2. `supabase/migrations/20261208000200_notes_quieter.sql`: the board's order ("lista" notes last, folded past two:
+   `note_board_list`, `month_notes` / `trip_notes` recreated on it) and `change_history.in_overview` (a colour-only
+   note change is left out of the Historial's "Todo"). It writes no data.
+
+The new app reads `month_notes`, `trip_notes`, `note_board_info`, `note_list` and `change_history.in_overview`;
+without both migrations its notes board says "No se pudieron cargar las notas" (or the Historial fails). The old
+app keeps working after them (nothing it uses is removed: the old `months.note` and `grocery_trips.note` columns
+stay, `change_history` only gains a column at the end), so applying first is safe.
 
 What the migration does on the live data: every non-empty "Notas del mes" (`months.note`) and "Notas de esta
 compra" (`grocery_trips.note`) becomes a note on its board, with its author (whoever last wrote it, from the
@@ -358,12 +366,13 @@ Nothing is written to the Historial by this (see `docs/data-model.md` › Notes)
    or in the SQL editor `select version from supabase_migrations.schema_migrations order by version;`.
    The last two before this one are `20261204000100` (groceries) and `20261205000100` (grocery notes); apply them
    first if they are missing (section 3).
-3. **Apply the notes migration**:
-   - CLI: `supabase db push` (it applies only the files it has not applied yet; it should list exactly
-     `20261208000100_notes.sql`).
-   - Or SQL editor: paste the whole file, **Run**, wait for "Success". Then record it like the earlier files, so
-     the CLI does not try it again later:
-     `insert into supabase_migrations.schema_migrations (version, name) values ('20261208000100', 'notes');`
+3. **Apply the two notes migrations, in order**:
+   - CLI: `supabase db push` (it applies only the files it has not applied yet, in file order; it should list
+     exactly `20261208000100_notes.sql` then `20261208000200_notes_quieter.sql`).
+   - Or SQL editor: paste the whole of `20261208000100_notes.sql`, **Run**, wait for "Success"; then the whole of
+     `20261208000200_notes_quieter.sql`, **Run**, "Success". Then record both like the earlier files, so the CLI
+     does not try them again later:
+     `insert into supabase_migrations.schema_migrations (version, name) values ('20261208000100', 'notes'), ('20261208000200', 'notes_quieter');`
 4. **Deploy the new app** (push the branch to `main` / Cloudflare Pages deployment, section 9) and open it once on
    each phone (the installed app takes the new version on the next open, or the one after).
 5. **Pick up anything written in the old text boxes in between** (between step 3 and both phones running the new
@@ -380,6 +389,10 @@ In the SQL editor:
       `select (select count(*) from public.months where note ~ '\S') + (select count(*) from public.grocery_trips where note ~ '\S');`
       (more only if an old text was longer than 500 characters: it is split into several notes).
 - [ ] `select count(*) from public.changes where table_name = 'notes';` is 0 right after step 3 (no Historial noise).
+- [ ] Both are recorded: `select version from supabase_migrations.schema_migrations where version like '20261208%' order by version;`
+      gives `20261208000100`, `20261208000200`.
+- [ ] `select count(*) from public.change_history where not in_overview;` runs (0 right after step 3) and
+      `select board_position, folded from public.note_board_list limit 1;` runs.
 - [ ] `select tgname, tgenabled from pg_trigger where tgrelid = 'public.notes'::regclass and not tgisinternal;`
       lists five triggers, all `O` (on).
 - [ ] `select relrowsecurity from pg_class where oid = 'public.notes'::regclass;` is `true`; signed out,
@@ -391,12 +404,16 @@ On the phones:
 - [ ] Mes shows "Notas del mes" as paper notes; an old note is there, with its author's name.
 - [ ] A new note by David starts yellow and one by Pau starts blue (the first member to join gets yellow); the
       colour can be changed.
+- [ ] With notes, "+ Nueva nota" is a small button next to "n pendientes"; with none, one short dashed line.
 - [ ] Open a note: change its text and colour, "Marcar como lista" (the note goes flat with a "Lista · <name>"
-      stamp), "Reabrir", "Eliminar nota" (asks first), then Historial › Eliminados › "Restaurar".
+      stamp and moves after the open ones), "Reabrir", "Eliminar nota" (asks first), then Historial › Eliminados ›
+      "Restaurar". "Ver cambios (n)" opens the note's own history (no "Deshacer" on "Agregada").
+- [ ] Three notes marked "lista": they fold behind "Ver listas (3)"; tapping it shows them.
 - [ ] Historial shows "Nota agregada", "Nota cambiada", "Nota lista", "Nota eliminada"; "Deshacer" works on them.
-- [ ] With the month open on both phones, a note added on one appears on the other without reloading, with
-      "Actualizado · <name> agregó la nota “…”".
-- [ ] A closed month: its notes are readable, no "Nueva nota", no buttons.
+      A change of colour only is not in "Todo" but is under "Notas".
+- [ ] With the month open on both phones, a note added on one appears on the other without reloading, with a
+      two-line notice "<name> agregó la nota" / "“…”" and "Ver".
+- [ ] A closed month: its notes are readable, no "Nueva nota", no "Lista" buttons.
 - [ ] Súper: "Notas de esta compra" is a board too; after "Terminar compra" the next trip starts with no notes.
 - [ ] Offline (airplane mode, after opening the month online): the notes are readable with "Sin conexión: las
       notas se pueden leer, pero no cambiar."; nothing can be added until the connection is back.
