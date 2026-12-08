@@ -36,7 +36,8 @@ export const toMonthListItem = (r: Row): MonthListItem => ({
   remaining: num(r.remaining)
 })
 
-/** A month_summary row joined with months (rate_date, actual_rate_date, note) and the closer's name. */
+/** A month_summary row joined with months (rate_date, actual_rate_date) and the closer's name. (Its `note` column is
+ * deprecated: month notes are rows of `notes`, see noteRows.ts.) */
 export const toMonthSummary = (r: Row): MonthSummary => ({
   monthId: str(r.month_id),
   label: str(r.label),
@@ -47,7 +48,6 @@ export const toMonthSummary = (r: Row): MonthSummary => ({
   actualRate: numOrNull(r.actual_rate),
   actualRateDate: strOrNull(r.actual_rate_date),
   subsUsd: numOrNull(r.subs_usd),
-  note: strOrNull(r.note),
   closedAt: strOrNull(r.closed_at),
   closedByName: strOrNull(r.closed_by_name),
   salaryCrcPlanned: num(r.salary_crc_planned),

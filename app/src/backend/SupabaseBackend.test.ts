@@ -277,7 +277,7 @@ describe("SupabaseBackend offline reading (fake supabase-js client, network fail
     // Writes: refused up front with "offline", nothing reaches the client (no silent queueing).
     const queriesBeforeWrites = fake.queries.length
     expect((await failure(backend.setExpensePaid("e1", true))).reason).toBe("offline")
-    expect((await failure(backend.updateMonth(MONTH, { note: "x" }))).reason).toBe("offline")
+    expect((await failure(backend.updateMonth(MONTH, { subsUsd: 1 }))).reason).toBe("offline")
     expect((await failure(backend.addExpense({
       payPeriodId: "p30", name: "Pan", amountCrc: 1000, fundedBy: "salary", note: null, repeatMonthly: false
     }))).reason).toBe("offline")
@@ -409,19 +409,22 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     expect(tickUpdates(fake)).toEqual(["gone"])
   })
 
-  it("notes: sent with the product and with the trip; the trip's note is refused offline like any other write", async () => {
+  it("notes: sent with the product; a note on the trip is refused offline like any other write", async () => {
     const { backend, fake, online } = await harness({ handle: groceries() })
     await run(backend.addGroceryToTrip({ name: " Leche ", quantity: null, priceCrc: 5400, note: " sin lactosa " }, true))
     expect(fake.queries.find((q) => q.kind === "rpc" && q.table === "grocery_add_to_trip")?.values).toEqual({
       p_name: "Leche", p_quantity: null, p_price_crc: 5400, p_always: true, p_note: "sin lactosa"
     })
-    await run(backend.setGroceryTripNote("t1", "  pasar por la farmacia "))
-    await run(backend.setGroceryTripNote("t1", "   "))
-    expect(fake.queries.filter((q) => q.kind === "update" && q.table === "grocery_trips").map((q) => q.values)).toEqual([
-      { note: "pasar por la farmacia" }, { note: null }
+    await run(backend.addNote({ kind: "trip", tripId: "t1" }, { body: "  pasar por la farmacia ", color: "pink" }))
+    expect(fake.queries.filter((q) => q.kind === "insert" && q.table === "notes").map((q) => q.values)).toEqual([
+      { body: "pasar por la farmacia", color: "pink", month_id: null, grocery_trip_id: "t1" }
     ])
+    // The trip's old note column is never written any more.
+    expect(fake.queries.some((q) => q.table === "grocery_trips")).toBe(false)
     online.value = false
-    expect((await failure(backend.setGroceryTripNote("t1", "otra"))).reason).toBe("offline")
+    const sent = fake.queries.length
+    expect((await failure(backend.addNote({ kind: "trip", tripId: "t1" }, { body: "otra", color: "pink" }))).reason).toBe("offline")
+    expect(fake.queries.length).toBe(sent)
   })
 
   it("a change to a grocery table on the other phone refreshes the screens, with no history notice", async () => {
@@ -437,7 +440,7 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
 
   it("applyPendingTicks redoes the counts and sums from the lines, and leaves a synced trip alone", () => {
     const trip: GroceryTrip = {
-      id: "t", startedAt: "2026-11-30T21:00:00Z", itemCount: 3, checkedCount: 1, totalEstimated: 600, inCart: 100, leftToBuy: 500, note: null, pendingSync: 0,
+      id: "t", startedAt: "2026-11-30T21:00:00Z", itemCount: 3, checkedCount: 1, totalEstimated: 600, inCart: 100, leftToBuy: 500, pendingSync: 0,
       items: [
         { id: "x", tripId: "t", itemId: null, name: "X", quantity: null, note: null, priceCrc: 100, checkedAt: "2026-11-30T21:05:00Z", checkedByName: "Pau", sortOrder: 1 },
         { id: "y", tripId: "t", itemId: null, name: "Y", quantity: null, note: null, priceCrc: 200, checkedAt: null, checkedByName: null, sortOrder: 2 },
@@ -448,5 +451,104 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     const next = applyPendingTicks(trip, { x: false, y: true, z: true, other: true }, "David", "2026-11-30T22:00:00Z")
     expect(next).toMatchObject({ checkedCount: 2, inCart: 200, leftToBuy: 100, totalEstimated: 600, pendingSync: 4 })
     expect(next.items.map((i) => [i.checkedAt, i.checkedByName])).toEqual([[null, null], ["2026-11-30T22:00:00Z", "David"], ["2026-11-30T22:00:00Z", "David"]])
+  })
+})
+
+describe("SupabaseBackend notes (fake supabase-js client)", () => {
+  const NOTE = {
+    id: "n1", month_id: MONTH, grocery_trip_id: null, body: "Aguinaldo llega el 20", color: "yellow", done_at: null, sort_order: 1,
+    deleted_at: null, imported_from: null, created_by: DAVID.id, created_by_name: "David", created_at: "2026-11-30T21:41:00Z",
+    updated_by: DAVID.id, updated_by_name: "David", updated_at: "2026-11-30T21:41:00Z", locked: false
+  }
+  const notes = (q: FakeQuery): FakeResult => {
+    if (q.kind === "rpc" && (q.table === "month_notes" || q.table === "trip_notes")) return { data: [NOTE] }
+    if (q.kind === "rpc" && q.table === "note_board_info") {
+      return { data: [{ open_count: 1, done_count: 0, deleted_count: 2, locked: false, default_color: "blue" }] }
+    }
+    if (q.kind === "rpc" && q.table === "note_history") return { data: [] }
+    if (q.table === "note_list") return { data: NOTE }
+    if (q.kind === "insert" && q.table === "notes") return { data: { id: "n2" } }
+    return handle()(q)
+  }
+  const writes = (fake: Harness["fake"]) =>
+    fake.queries.filter((q) => (q.kind === "update" || q.kind === "insert") && q.table === "notes")
+      .map((q) => [q.kind, q.values, q.filters.map(([c, op, v]) => `${c} ${op} ${String(v)}`)])
+
+  it("reads a board through month_notes / trip_notes and note_board_info; one note from note_list", async () => {
+    const { backend, fake } = await harness({ handle: notes })
+    const board = await run(backend.getNoteBoard({ kind: "month", monthId: MONTH }))
+    expect(board).toMatchObject({ openCount: 1, doneCount: 0, deletedCount: 2, locked: false, defaultColor: "blue" })
+    expect(board.notes).toEqual([{
+      id: "n1", monthId: MONTH, tripId: null, body: "Aguinaldo llega el 20", color: "yellow", doneAt: null, doneByName: null, sortOrder: 1,
+      deletedAt: null, imported: false, createdBy: DAVID.id, createdByName: "David", createdAt: "2026-11-30T21:41:00Z",
+      updatedByName: "David", updatedAt: "2026-11-30T21:41:00Z", locked: false
+    }])
+    expect(fake.queries.filter((q) => q.kind === "rpc").map((q) => [q.table, q.values])).toEqual([
+      ["month_notes", { p_month_id: MONTH }],
+      ["note_board_info", { p_month_id: MONTH, p_trip_id: null }]
+    ])
+    await run(backend.getNoteBoard({ kind: "trip", tripId: "t1" }))
+    expect(fake.queries.filter((q) => q.kind === "rpc").slice(2).map((q) => [q.table, q.values])).toEqual([
+      ["trip_notes", { p_trip_id: "t1" }],
+      ["note_board_info", { p_month_id: null, p_trip_id: "t1" }]
+    ])
+    expect((await run(backend.getNote("n1"))).body).toBe("Aguinaldo llega el 20")
+    await run(backend.getNoteHistory("n1"))
+    expect(fake.queries.at(-1)).toMatchObject({ kind: "rpc", table: "note_history", values: { p_note_id: "n1" } })
+  })
+
+  it("writes: insert with the scope, only changed columns, lista / reabrir, delete / restore guarded; each refreshes", async () => {
+    const { backend, fake, invalidations } = await harness({ handle: notes })
+    const before = invalidations()
+    expect(await run(backend.addNote({ kind: "month", monthId: MONTH }, { body: " Llamar al banco\n", color: "green" }))).toBe("n2")
+    await run(backend.updateNote("n1", { body: "Aguinaldo llega el 20 ", color: "yellow" })) // nothing changed: no write
+    await run(backend.updateNote("n1", { body: "Aguinaldo llega el 18", color: "yellow" }))
+    await run(backend.setNoteDone("n1", true))
+    await run(backend.setNoteDone("n1", false))
+    await run(backend.deleteNote("n1"))
+    await run(backend.restoreNote("n1"))
+    const w = writes(fake)
+    expect(w[0]).toEqual(["insert", { body: "Llamar al banco", color: "green", month_id: MONTH, grocery_trip_id: null }, []])
+    expect(w[1]).toEqual(["update", { body: "Aguinaldo llega el 18" }, ["id eq n1"]])
+    expect((w[2]![1] as { done_at: string | null }).done_at).not.toBeNull()
+    expect(w[3]).toEqual(["update", { done_at: null }, ["id eq n1"]])
+    expect(w[4]![2]).toEqual(["id eq n1", "deleted_at is null"])
+    expect(w[5]).toEqual(["update", { deleted_at: null }, ["id eq n1", "deleted_at not.is null"]])
+    expect(w).toHaveLength(6)
+    expect(invalidations()).toBe(before + 6)
+  })
+
+  it("offline: the board last loaded is served; every note write is refused and never sent (not queued)", async () => {
+    const { backend, fake, online } = await harness({ handle: notes })
+    await run(backend.currentUser)
+    const board = await run(backend.getNoteBoard({ kind: "month", monthId: MONTH }))
+    const one = await run(backend.getNote("n1"))
+    fake.network.down = true
+    online.value = false
+    expect(await run(backend.getNoteBoard({ kind: "month", monthId: MONTH }))).toEqual(board)
+    expect(await run(backend.getNote("n1"))).toEqual(one)
+    expect((await failure(backend.getNoteBoard({ kind: "trip", tripId: "never-loaded" }))).reason).toBe("offline")
+    const sent = fake.queries.length
+    for (const write of [
+      backend.addNote({ kind: "month", monthId: MONTH }, { body: "x", color: "yellow" }),
+      backend.updateNote("n1", { body: "y", color: "yellow" }),
+      backend.setNoteDone("n1", true),
+      backend.deleteNote("n1"),
+      backend.restoreNote("n1")
+    ]) {
+      expect((await failure(write)).reason).toBe("offline")
+    }
+    expect(fake.queries.length).toBe(sent)
+  })
+
+  it("a note the other person writes arrives through the changes channel as a remote notice", async () => {
+    const { backend, fake, invalidations } = await harness({ handle: notes })
+    const notices = collect(backend.changes, 1)
+    await settle()
+    const before = invalidations()
+    fake.insertChange({ id: 77, table_name: "notes", month_id: MONTH, changed_by: PAU_ID })
+    const [notice] = await run(Fiber.join(notices))
+    expect(notice).toEqual<ChangeNotice>({ source: "remote", table: "notes", monthId: MONTH, changeId: 77, changedBy: PAU_ID })
+    expect(invalidations()).toBe(before + 1)
   })
 })

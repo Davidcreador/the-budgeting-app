@@ -43,7 +43,6 @@ export const MonthSummary = Schema.Struct({
   actualRate: Schema.NullOr(Schema.Number),
   actualRateDate: Schema.NullOr(IsoDate),
   subsUsd: Schema.NullOr(Schema.Number),
-  note: Schema.NullOr(Schema.String),
   closedAt: Schema.NullOr(Timestamp),
   closedByName: Schema.NullOr(Schema.String),
   salaryCrcPlanned: Schema.Number,
@@ -170,7 +169,7 @@ export const HistorySummary = Schema.Struct({
   count: Schema.Number,
   lastChangedAt: Schema.NullOr(Timestamp),
   lastChangedByName: Schema.NullOr(Schema.String),
-  /** Deleted expenses + deleted extra income of the month (the "Eliminados (n)" link). */
+  /** Deleted expenses + deleted extra income + deleted notes of the month (the "Eliminados (n)" link). */
   deletedCount: Schema.Number
 })
 export type HistorySummary = typeof HistorySummary.Type
@@ -218,8 +217,7 @@ export const MonthPatch = Schema.Struct({
   rateDate: Schema.optionalKey(Schema.NullOr(IsoDate)),
   actualRate: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   actualRateDate: Schema.optionalKey(Schema.NullOr(IsoDate)),
-  subsUsd: Schema.optionalKey(Schema.NullOr(Schema.Number)),
-  note: Schema.optionalKey(Schema.NullOr(Schema.String))
+  subsUsd: Schema.optionalKey(Schema.NullOr(Schema.Number))
 })
 export type MonthPatch = typeof MonthPatch.Type
 

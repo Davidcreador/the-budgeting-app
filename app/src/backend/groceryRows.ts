@@ -44,7 +44,6 @@ export const toGroceryTrip = (summary: Row, items: ReadonlyArray<Row>): GroceryT
   totalEstimated: num(summary.total_estimated),
   inCart: num(summary.in_cart),
   leftToBuy: num(summary.left_to_buy),
-  note: strOrNull(summary.note),
   items: items.map(toGroceryTripItem),
   pendingSync: 0
 })

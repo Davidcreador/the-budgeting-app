@@ -31,6 +31,7 @@ import { Reactivity } from "effect/reactivity"
 import { applyPendingTicks, type PendingTicks } from "#domain/Groceries"
 import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
 import { groceryColumns, toGroceryList, toGroceryTarget, toGroceryTrip } from "./groceryRows.ts"
+import { noteColumns, noteEditColumns, toNote, toNoteBoard } from "./noteRows.ts"
 import { indexedDbSnapshotStore, makeOfflineCache, type SnapshotStore } from "./OfflineCache.ts"
 import {
   type Row,
@@ -256,7 +257,7 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
             .order("id", { ascending: false })
             .limit(1)
           if (error !== null) throw error
-          const deleted = await Promise.all(["expenses", "extra_income"].map((table) =>
+          const deleted = await Promise.all(["expenses", "extra_income", "notes"].map((table) =>
             client.from(table).select("id", { count: "exact", head: true }).eq("month_id", monthId).not("deleted_at", "is", null)
           ))
           for (const d of deleted) if (d.error !== null) throw d.error
@@ -625,7 +626,7 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         client
           .from("change_history")
           .select("*")
-          .is("month_id", null)
+          .eq("table_name", "base_expenses")
           .order("changed_at", { ascending: false })
           .order("id", { ascending: false })
       ).pipe(Effect.map((rows) => rows.map(toHistoryEntry))),
@@ -712,8 +713,6 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         ),
       updateGroceryItem: (itemId, input) => update("grocery_items", itemId, groceryColumns(input)),
       setGroceryItemActive: (itemId, active) => update("grocery_items", itemId, { active }),
-      setGroceryTripNote: (tripId, note) =>
-        update("grocery_trips", tripId, { note: (note ?? "").trim() === "" ? null : (note ?? "").trim() }),
       listGroceryTargets: run<ReadonlyArray<Row>>(() =>
         client.from("grocery_expense_targets").select("*")
           .order("is_food", { ascending: false }).order("period_start").order("pay_date").order("sort_order")
@@ -729,6 +728,66 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
             ).pipe(Effect.asVoid)
           )
         ),
+
+      // ---- notes ----
+      // Reads are saved for offline like the month; every note write is refused offline
+      // (cache.guardWrite in `write` / `update`), as on the Mes screen. Only grocery ticks queue.
+      getNoteBoard: (scope) =>
+        cache.cached(
+          `notes:${scope.kind === "month" ? `month:${scope.monthId}` : `trip:${scope.tripId}`}`,
+          Effect.all({
+            notes: run<ReadonlyArray<Row>>(() =>
+              scope.kind === "month"
+                ? client.rpc("month_notes", { p_month_id: scope.monthId })
+                : client.rpc("trip_notes", { p_trip_id: scope.tripId })
+            ),
+            info: run<ReadonlyArray<Row>>(() =>
+              client.rpc("note_board_info", {
+                p_month_id: scope.kind === "month" ? scope.monthId : null,
+                p_trip_id: scope.kind === "trip" ? scope.tripId : null
+              })
+            )
+          }, { concurrency: "unbounded" }).pipe(Effect.map(({ info, notes }) => toNoteBoard(notes, info[0])))
+        ),
+      getNote: (noteId) =>
+        cache.cached(
+          `note:${noteId}`,
+          run<Row>(() => client.from("note_list").select("*").eq("id", noteId).single()).pipe(Effect.map(toNote))
+        ),
+      getNoteHistory: (noteId) =>
+        cache.cached(
+          `note-history:${noteId}`,
+          run<ReadonlyArray<Row>>(() => client.rpc("note_history", { p_note_id: noteId })).pipe(
+            Effect.map((rows) => rows.map(toHistoryEntry))
+          )
+        ),
+      addNote: (scope, input) =>
+        write(
+          "notes",
+          run<{ id: string }>(() =>
+            client
+              .from("notes")
+              .insert({
+                ...noteColumns(input),
+                month_id: scope.kind === "month" ? scope.monthId : null,
+                grocery_trip_id: scope.kind === "trip" ? scope.tripId : null
+              })
+              .select("id")
+              .single()
+          ).pipe(Effect.map((r) => r.id))
+        ),
+      updateNote: (noteId, input) =>
+        Effect.flatMap(
+          Effect.andThen(cache.guardWrite, run<Row>(() => client.from("note_list").select("*").eq("id", noteId).single())),
+          (row) => {
+            const columns = noteEditColumns(toNote(row), input)
+            return Object.keys(columns).length === 0 ? Effect.void : update("notes", noteId, columns)
+          }
+        ),
+      // Idempotent: already "lista" keeps its time (database rule), already open stays open.
+      setNoteDone: (noteId, done) => update("notes", noteId, { done_at: done ? nowIso() : null }),
+      deleteNote: (noteId) => update("notes", noteId, { deleted_at: nowIso() }, (q) => q.is("deleted_at", null)),
+      restoreNote: (noteId) => update("notes", noteId, { deleted_at: null }, (q) => q.not("deleted_at", "is", null)),
 
       // ---- live updates ----
       changes: Stream.fromPubSub(changesHub),
