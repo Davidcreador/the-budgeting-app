@@ -5,13 +5,13 @@ taken by that test (phone viewport 390×844 unless noted) against the production
 `vite preview`. Unless a row says otherwise the app runs on LocalBackend: the real migration SQL on
 PGlite in the browser.
 
-## Summary (final run on branch `build-app`)
+## Summary (final run on branch `notes-cards`, 8 Dec 2026)
 
 | Command (from the repo root) | Result |
 | --- | --- |
-| `npm test` (database tests, PGlite) | 49 passed, 0 failed |
-| `npm run test:app` (Vitest: backends, sign-in state machine, shader mood) | 44 passed, 0 failed (5 files) |
-| `npm run test:e2e` (Playwright, 3 projects: `local` 44, `webgpu` 3, `supabase` 3) | 50 passed, 0 failed |
+| `npm test` (database tests, PGlite) | 62 passed, 0 failed |
+| `npm run test:app` (Vitest: backends, sign-in state machine, shader mood, note colours and wording) | 75 passed, 0 failed (8 files) |
+| `npm run test:e2e` (Playwright, 3 projects: `local` 61, `webgpu` 3, `supabase` 6) | 70 passed, 0 failed |
 | `npm run build` (type-check + production build) | succeeds |
 
 A second `npm run test:e2e` leaves `git status` clean (see `app/README.md` › Deterministic e2e runs
@@ -99,11 +99,11 @@ inspector):
 | 2 | Move to the other split, switch to Extra (Quedarían and Usado follow the views) | Editar gasto: moving to the other split and switching to Extra | – |
 | 2 | Eliminar gasto: in-page confirmation (no browser dialog), cancel keeps it, confirm soft-deletes (`deleted_at`, history `deleted`), totals follow; a deleted expense's URL says so | Eliminar gasto asks in the page first, then soft-deletes (kept in history) | `phase-2/08-delete-confirmation.png` |
 | 4 | Agregar extra (date defaults to today in Costa Rica), Extra card (carried in, received, used, available = `extra_balance`), list with empty state, edit and soft-delete of an entry; never in Quedarían | Agregar extra: defaults to today, updates the Extra card from extra_balance; edit and delete an entry | `phase-2/09-add-extra.png`, `phase-2/10-extra-card.png` |
-| 5 | Notas del mes: explicit "Guardar nota", visible "Nota guardada", saved in `months.note`, recorded in history, survives reload | Notas del mes: explicit Guardar nota with a visible confirmation, saved and recorded | `phase-2/11-month-note-saved.png` |
+| 5 | Notas del mes (since phase 8 a board of notes, see "Phase 8: notes as paper notes"): written in the editor, saved only with "Guardar", one `notes` row, recorded in history by David, still there after a reload | Notas del mes: a note is written in the editor, saved explicitly with Guardar, recorded, and still there after a reload | `phase-2/11-month-note-saved.png` |
 | 6 | Tipo de cambio real: entry with date and salary preview (`salary_crc`), hero shows plan and real rate with salary at each, Quedarían follows the real rate (`remaining_rate_source = actual`), change, clear | Tipo de cambio real: enter it, Quedarían follows it, then change and clear it | `phase-2/12-real-rate-form.png`, `phase-2/13-month-with-real-rate.png` |
 | 6 | Editar mes: salary USD, planned rate, pay dates, subs (informational) saved together | Editar mes: salary, planned rate, pay dates and subs saved together | `phase-2/14-edit-month.png` |
-| 7 | Closed month (closed through the Backend): notice; paid toggles, add links, Agregar extra, notes, real-rate and Editar mes actions disabled or hidden; every editing screen shows the notice with disabled fields and no save/delete | a closed month disables every control of these screens, with a notice | `phase-2/15-closed-month.png`, `phase-2/16-closed-edit-expense.png` |
-| 8 | Refused writes (month closed behind the screen): reason in Spanish next to the action; paid toggle stays off; Editar gasto keeps the typed values and nothing is saved (DB unchanged); the note stays in the box, not marked saved | a write the database refuses shows the reason in Spanish and keeps the screen as it was | `phase-2/17-refused-paid-toggle.png`, `phase-2/18-refused-save.png` |
+| 7 | Closed month (closed through the Backend): notice; paid toggles, add links, Agregar extra, "Nueva nota" (the notes board says "Mes cerrado: las notas se pueden leer, pero no cambiar."), real-rate and Editar mes actions disabled or hidden; every editing screen shows the notice with disabled fields and no save/delete | a closed month disables every control of these screens, with a notice | `phase-2/15-closed-month.png`, `phase-2/16-closed-edit-expense.png` |
+| 8 | Refused writes (month closed behind the screen): reason in Spanish next to the action; paid toggle stays off; Editar gasto keeps the typed values and nothing is saved (DB unchanged); a new note keeps its text on the note editor, nothing saved | a write the database refuses shows the reason in Spanish and keeps the screen as it was | `phase-2/17-refused-paid-toggle.png`, `phase-2/18-refused-save.png` |
 
 ## Phase 3: traceability made visible
 
@@ -191,7 +191,7 @@ Accessibility and layout (`app/e2e/phase-5-a11y.spec.ts`, project `local`):
 
 | Feature | Test name | Screenshot |
 | --- | --- | --- |
-| axe-core (WCAG 2.0/2.1 A and AA tags) finds no violations on 18 screens (Entrar, Sin meses, Mes, Nuevo mes, Agregar gasto, Editar gasto, Agregar extra, Editar extra, Tipo de cambio real, Editar mes, Historial, Cerrar mes, Contra el mes anterior, Todos los meses, Gastos base, Editar / Nuevo gasto base, No encontrada); at 360, 390, 430 and 1280 px: no horizontal overflow, no clipped text, no tap target under 44 px (inline links in text excepted) | every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or small tap targets at 360, 390, 430 and 1280 px | – |
+| axe-core (WCAG 2.0/2.1 A and AA tags) finds no violations on 23 screens (Entrar, Sin meses, Mes (with a notes board: three notes, one "lista", one long), Nuevo mes, Agregar gasto, Editar gasto, Agregar extra, Editar extra, Tipo de cambio real, Editar mes, Historial, Cerrar mes, Contra el mes anterior, Todos los meses, Gastos base, Editar / Nuevo gasto base, Súper (with a trip note; added in the notes phase), Nueva nota and Nota for a month and for a trip, No encontrada); at 360, 390, 430 and 1280 px: no horizontal overflow, no clipped text, no tap target under 44 px (inline links in text excepted) | every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or small tap targets at 360, 390, 430 and 1280 px | – |
 | Keyboard focus: the same 3 px blue outline on links, buttons and fields (date inputs included) | keyboard focus is visible everywhere: the same 3 px outline on links, buttons, toggles and fields | – |
 
 Supabase mode against a **fake** Supabase API (`app/e2e/phase-5-supabase.spec.ts`, project
@@ -203,7 +203,7 @@ the real SQL views on PGlite in Node; Realtime is not available there):
 | --- | --- | --- |
 | Sign-in: email step ("Enviar enlace"); invalid address said next to the field, nothing sent; rate limit (429) message; a refused address (`otp_disabled`) gets exactly the same "Si … tiene acceso" text as an allowed one; code step; 5 digits refused locally; wrong / expired code message; right code → the month with the SQL's numbers; reload restores the session; Salir → signed out (logout request sent), stays so after reload; axe clean on both steps | sign-in (fake Supabase API): email, neutral 'sent' screen, 6-digit code, errors, session restore on reload, sign-out | `phase-5/10-sign-in-email.png`, `phase-5/11-sign-in-rate-limited.png`, `phase-5/12-sign-in-code.png`, `phase-5/13-sign-in-expired-code.png`, `phase-5/14-supabase-month-after-reload.png` |
 | Expired magic link (`#error=…&error_code=otp_expired`): Spanish notice, address cleaned to `#/` | an expired magic link opens the sign-in screen with a clear notice and a clean address | `phase-5/15-sign-in-expired-link.png` |
-| Offline: after one online load, browser offline + every request to the project refused, reload (service worker shell) → "Sin conexión · datos de 3:41 p. m." banner, the month from IndexedDB, signed in as David; paid circles, add links, real-rate, notes and close disabled or hidden; Agregar gasto reached by address refuses the save with the Spanish "Sin conexión…" reason and **no write request is made**; back online the banner goes; axe clean | offline (network failure simulated): the last loaded month opens read-only with 'Sin conexión · datos de …' and writes are refused, never queued | `phase-5/16-offline-month.png`, `phase-5/17-offline-write-refused.png` |
+| Offline: after one online load, browser offline + every request to the project refused, reload (service worker shell) → "Sin conexión · datos de 3:41 p. m." banner, the month from IndexedDB, signed in as David; paid circles, add links, real-rate and close disabled or hidden; the month's note (from the real `month_notes` / `note_board_info`) readable from the saved copy, no "Nueva nota", no buttons, "Sin conexión: las notas se pueden leer, pero no cambiar."; Agregar gasto reached by address refuses the save with the Spanish "Sin conexión…" reason and **no write request is made**; back online the banner goes; axe clean | offline (network failure simulated): the last loaded month opens read-only with 'Sin conexión · datos de …' and writes are refused, never queued | `phase-5/16-offline-month.png`, `phase-5/17-offline-write-refused.png` |
 
 Deployment and owner setup (documents and config, not executed here): `docs/SETUP.md`,
 `app/public/_headers`, `app/.nvmrc`. The build copies `_headers` into `dist/`
@@ -258,11 +258,70 @@ Database tests: `supabase/tests/groceries.test.mjs` (6). Reproduce: `npm test`, 
 | Finishing: what stayed out, the amount paid, noted on "Comida · 30 nov" (asked for the amount first); that expense is paid with the real amount, plan unchanged, one row in the month's history, none for the grocery tables; the next trip is the usual list again | same test | `phase-7/06-finish-trip.png` |
 | Rules in the database: one open trip, the other person gets the same one; a forged `checked_by` is ignored; an empty open trip takes the list once it has products; a finished trip is frozen; a closed month refuses the note and the trip stays open; non-members and signed-out clients get nothing | `supabase/tests/groceries.test.mjs` | |
 | Both backends, same contract; Supabase: grocery tables on the realtime channel; a tick made without signal is kept on the device, shown with the totals redone, survives a restart, is sent in order when back online, and is dropped if the database refuses it | `src/backend/LocalBackend.test.ts` › groceries (Súper); `src/backend/SupabaseBackend.test.ts` › SupabaseBackend groceries | |
-| Notes: a note on a product (from the usual list into the trip; changed in a trip for that trip only; shown under the product in both lists) and "Notas de esta compra", the trip's own note with its own save button, kept by the finished trip and empty in the next one | `e2e/phase-7.spec.ts` › notes: a note on a product shows under it in the checklist, and the trip has its own notes box that starts empty next time; `supabase/tests/groceries.test.mjs` › notes: …; `src/backend/LocalBackend.test.ts` › groceries: notes; `src/backend/SupabaseBackend.test.ts` › notes: … | `phase-7/07-notes.png` |
+| Notes: a note on a product (from the usual list into the trip; changed in a trip for that trip only; shown under the product in both lists) and "Notas de esta compra" (since phase 8 the trip's board of notes instead of a text box), kept by the finished trip and empty in the next one | `e2e/phase-7.spec.ts` › notes: a note on a product shows under it in the checklist, and the trip has its own notes board that starts empty next time; `supabase/tests/groceries.test.mjs` › notes: …; `src/backend/LocalBackend.test.ts` › groceries: notes; `src/backend/SupabaseBackend.test.ts` › notes: … | `phase-7/07-notes.png` |
 
 Not proven here: the list against the live Supabase project (the migration `20261204000100_groceries.sql`
 must be applied there first), realtime ticks between two phones, and ticking in a real supermarket with
 no signal (the queue is tested with a fake client and a simulated dropped connection).
+
+## Phase 8: notes as paper notes
+
+From the owner: notes were a text box whose content just got saved; he wants to see each note on its own, looking
+like a note. Both text boxes ("Notas del mes", "Notas de esta compra") are now boards of paper notes, one shared
+implementation (`components/NotesBoard.ts`, `pages/notas/NotePage.ts`). Reproduce: `npm test`, `npm run test:app`,
+`npm run test:e2e`. Screenshots: phone 390×844 unless noted.
+
+Database (`supabase/tests/notes.test.mjs`, migration `20261208000100_notes.sql`):
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| Add (trimmed, the author's default colour, top of its board), edit, colour, lista (time stamped by the database) / reabrir, soft delete / restore; created_by kept and updated_by stamped (forged values ignored); a no-op records nothing; every step in `changes` with who; history names the note by an excerpt and lists only real fields | notes: add, edit, colour, lista / reabrir, delete and restore, each recorded with who and when | – |
+| Exactly one scope; not blank, at most 500 characters; fixed colours; a note cannot move; no physical delete (privilege and trigger) | notes: one scope, a sensible text, a known colour; they never move and are never physically deleted | – |
+| Closed month locks its notes (insert, text, colour, lista, delete), reopening unlocks; a finished trip freezes its notes and keeps them; the next trip starts with none; trip notes recorded but not in a month's history | notes: a closed month locks its notes; a finished trip freezes its notes | – |
+| `undo_change` on notes: an edit's fields only, lista, a newer edit blocks an older undo, delete → restore, undo of create; refused in a closed month; the excerpt | notes: undo and restore through undo_change; refused in a closed month and on a newer edit | – |
+| Reads: board order, counts (open / lista / deleted), locked, default colour per person, who marked "lista"; non-members, signed-out clients and app roles calling the import get nothing / are refused | notes: the board reads (order, counts, locked, default colour) and history follow RLS | – |
+| **Data migration** on a database built with every earlier migration and old-style notes written through the old paths: one note per non-empty month / trip text (blank ones skipped), author = whoever last wrote it (Pau, from `changes`) or the trip's starter, time = that write, the author's colour; a closed month's note and a finished trip's note too (locked); a 640-character text becomes two notes cut at a space with nothing lost; **no `changes` rows** and the triggers back on; running it again adds nothing; a text typed afterwards in the old box is picked up once; a deleted imported note is not brought back; afterwards the notes are audited and guarded like any other | data migration: every old month note and trip note becomes a note, with its author and time, without history noise, once | – |
+
+Backends and units (`npm run test:app`):
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| LocalBackend: a month's board (default colour per person, newest first, counts), edit only what changed, lista twice is fine, reabrir, delete (off the board, counted in Eliminados, readable by id), restore, undo, the month's Historial has the note changes; blank / 501 characters / closed month refused, nothing written | `src/backend/LocalBackend.test.ts` › notes › a month's board: … | – |
+| LocalBackend: a trip's board apart from the month's, not in the month's history; a note written by Pau elsewhere arrives as a remote change notice (local NOTIFY) with its history row; base history is base expenses only | `src/backend/LocalBackend.test.ts` › notes › a trip's board, separate from the month; … | – |
+| SupabaseBackend (fake supabase-js): reads through `month_notes` / `trip_notes` / `note_board_info` / `note_list` / `note_history` with the right parameters and mapping; writes (insert with scope, only changed columns, lista / reabrir, guarded delete / restore), each refreshing the screens; **offline: the last loaded board and note are served, every note write is refused with "offline" and nothing is sent (not queued)**; a note by the other person arrives through the `changes` channel | `src/backend/SupabaseBackend.test.ts` › SupabaseBackend notes (4 tests); › groceries › notes: sent with the product; a note on the trip is refused offline like any other write | – |
+| Every paper colour keeps the note text, the footer, a "lista" note's text and its stamp at 4.5:1 or more (read from `tokens.css`) | `src/components/notesPalette.test.ts` (6 tests) | – |
+| Checks before sending (empty, 500), "ver más" threshold, Spanish wording: Nota agregada / cambiada / lista / reabierta / eliminada / restaurada, old → new text cut to 80 characters, colour names, filters, "Pau agregó la nota “…”" | `src/domain/Notes.test.ts` (3 tests) | – |
+
+Screens (`app/e2e/phase-8.spec.ts`, production build, LocalBackend, fresh database per test, screen and database
+checked; deterministic: two consecutive runs give the same pictures):
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| The text box is gone; an empty board is one dashed blank note inviting the first; the editor is the note itself (ruled paper, counter, five named swatch buttons), David's starts yellow, empty is refused next to the note; two notes by David (one green) and two by Pau (blue by default, one pink): newest first, each with its colour, tape, tilt, shadow, author and friendly time ("Pau · hoy 4:05 p. m."), "4 pendientes"; database rows and history by author; `months.note` untouched | Mes: an empty board invites the first note; David and Pau add notes in their own colours; each one is a paper note with who and when | `phase-8/01-month-empty-board.png`, `phase-8/02-editor-new-note.png`, `phase-8/03-month-board-two-authors.png` |
+| Open a note, change text and colour; "Lista" from the board (`aria-pressed`): the note lies flat, its colour drains, a "Lista · David" stamp, text not crossed out; "1 pendiente · 1 lista"; in the editor: Reabrir, "Cambios de esta nota" with old → new, Deshacer (text and colour back); delete with the in-page confirmation ("No, volver" first), Eliminados (1), the deleted note's address offers Restaurar; the full `changes` sequence | a note: edit text and colour, Lista from the board, Reabrir in the editor, delete (in-page confirmation), restore, Deshacer | `phase-8/04-done-note.png`, `phase-8/05-editor-done-note-with-history.png` (390×1540) |
+| A long note is clamped on the board with "ver más" (clamped, not cut sideways) and opens in full (the text area is as tall as the text); 501 characters: red counter, refused, nothing written | a long note is clamped on the board with 'ver más' and opens in full; more than 500 characters is refused | `phase-8/06-long-note-open.png` |
+| Closed month (by Pau, live): notes readable, "Mes cerrado: las notas se pueden leer, pero no cambiar.", no Nueva nota, no buttons; the editor shows the text read only, no swatches, save, lista, delete or Deshacer; a new note by its address is read only too; the database refuses lista and add | closed month: the notes are readable, every note action is gone, the editor is read-only, the database refuses | `phase-8/07-closed-month-note.png` |
+| Súper: the product notes unchanged; the trip's board (David yellow, Pau peach); a save on a trip finished on the other phone is refused with "Esta compra ya se terminó: ya no se puede cambiar." and the text stays; the next trip's board is empty; the finished trip keeps both notes, read only | Súper: the trip's board; the finished trip keeps its notes and the next one starts empty; a note on a trip finished behind the screen is refused | `phase-8/08-super-board.png` |
+| Historial: "Nota eliminada", "Nota agregada", "Nota lista", "Nota cambiada" (Texto: old → new, Color: Amarillo → Celeste, "Nota del mes"), filters Agregados / Eliminados, Restaurar and Deshacer change the database | Historial: note changes read 'Nota agregada', 'Nota cambiada', 'Nota lista', 'Nota eliminada'; the filters and Deshacer / Restaurar work | `phase-8/09-historial-notes.png` (390×1560) |
+| Live: a note Pau adds on her phone (local NOTIFY path) appears on David's open board without a reload (a `window` marker survives), "Actualizado · Pau agregó la nota “…”"; her edit arrives too; "Ver" opens that note | live: a note Pau adds and edits on her phone appears on David's open board without a reload, with the 'Actualizado' notice | `phase-8/10-live-note-on-the-board.png`, `phase-8/11-live-note-notice.png` |
+| **Data migration in the app**: the app opened on a database without the notes migration (`?antes=20261208000100`), old-style notes written (month by Pau, audited; trip), then the new app opens the same IndexedDB database: the migration runs on open, the boards show the old texts as notes with their authors and colours, no `changes` rows, the editor says the note came from the old notes | data migration: the old 'Notas del mes' and 'Notas de esta compra' text become notes, with their author, and the boards show them | `phase-8/12-migrated-month-note.png` |
+| `prefers-reduced-motion`: no tilt, no animation, no transition on notes, tape or stamp; without it the same notes tilt | reduced motion: notes lie flat and nothing animates (a new note, a note marked lista) | – |
+| Wide screen: four columns, the board wider than the page column | wide screen: the board uses the width, four columns of notes | `phase-8/13-wide-board.png` (1280×900) |
+| Signed in as Pau from the start: her notes blue, David's yellow | signed in as Pau from the start: her default colour is blue, David's notes stay yellow | – |
+
+Also covered elsewhere: the a11y sweep (axe, 360 / 390 / 430 / 1280 px, 44 px targets) now includes Mes with notes,
+Súper, and the note editor for a month and a trip (`phase-5-a11y.spec.ts`); the Supabase-mode offline month shows the
+notes read only (`phase-5-supabase.spec.ts`).
+
+Not proven here (this machine cannot reach the live Supabase project):
+
+| Not proven | Why | How the owner proves it |
+| --- | --- | --- |
+| The migration on the **live** database and its import of the real old notes | Not reachable from here; proven on PGlite with every earlier migration and old-style data (database test) and in the browser on an IndexedDB database (e2e) | `docs/SETUP.md` › 14 (steps and checklist) |
+| Notes through PostgREST with RLS and the real `auth.uid()` (insert with the column default colour, updates, undo) | No live project; the SupabaseBackend calls are tested against a fake client and a fake HTTP API | SETUP.md › 14 › Verification checklist |
+| Notes arriving between two phones through Supabase Realtime | No Realtime here; the local NOTIFY path (e2e) and the channel handling (unit) are proven | SETUP.md › 14 |
+| The look on real phones (Safari's handling of `rotate`, `color-mix`, `field-sizing`, line clamp) | Only Chrome here. Without `field-sizing` the editor still sizes itself from the text (`rows`) | Look at Mes and a long note on both phones |
+| Offline notes on a real phone | Simulated with the fake Supabase API (phase 5 offline test) | SETUP.md › 14 (offline item) |
 
 ## Live Supabase project
 

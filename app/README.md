@@ -51,15 +51,17 @@ src/
                      messages, HistoryText.ts Spanish text for history entries)
   backend/           Backend service, LocalBackend, SupabaseBackend, rows.ts, sql.ts, select.ts (+ LocalBackend.test.ts)
   queries/           Query.Service definitions over the Backend (BudgetQueries.ts)
-  components/        shared view functions (Ui.ts, ChangeList.ts) and small components (InstallCard.ts)
+  components/        shared view functions (Ui.ts, ChangeList.ts) and small components (InstallCard.ts, NotesBoard.ts)
   pages/             one file per route, folders mirror the URL: HomePage.ts (#/), mes/MonthPage.ts,
                      mes/agregar/AddExpensePage.ts, mes/gasto/EditExpensePage.ts, mes/extra/ExtraPage.ts
                      (add + edit extra), mes/tipo-de-cambio/RealRatePage.ts, mes/editar/EditMonthPage.ts,
                      mes/historial/HistoryPage.ts, mes/cerrar/CloseMonthPage.ts, mes/comparar/ComparePage.ts,
                      meses/MonthsPage.ts, gastos-base/BaseExpensesPage.ts + BaseExpenseEditPage.ts,
-                     nuevo-mes/NewMonthPage.ts, entrar/SignInPage.ts, PlaceholderPage.ts (only "not found" now)
+                     nuevo-mes/NewMonthPage.ts, entrar/SignInPage.ts, notas/NotePage.ts (the note editor),
+                     super/*, PlaceholderPage.ts (only "not found" now)
   pwa/               install prompt service, service worker registration
-  styles/            tokens.css (design tokens), base.css (layout), components.css (shared classes), fonts.css
+  styles/            tokens.css (design tokens), base.css (layout), components.css (shared classes), notes.css
+                     (paper notes), fonts.css
 e2e/                 Playwright tests (phase-1..4.spec.ts) + fixtures (screenshots -> docs/evidence/phase-N/)
 ```
 
@@ -102,11 +104,12 @@ imports elsewhere, with `.ts` extensions.
   refused save never leaves a half-saved state.
 - Queries: `GetExpense` (includes deleted rows), `ListExtraIncome` (not deleted).
 - `MonthPage` now has `MonthPageMessage` with `TogglePaid` (mode `queue`, `group: ["expenseId"]`; the button is
-  disabled while `h.isRunning(TogglePaid, { expenseId })`) and `SaveMonthNote`. Its view helpers are
+  disabled while `h.isRunning(TogglePaid, { expenseId })`) (`SaveMonthNote` and the notes text box were replaced
+  by the notes board in the notes phase, see "Notes as paper notes" below). Its view helpers are
   `MonthDef.fragment`s; add the close action (agent 3) the same way. Test ids used by e2e: `expense-row`
   (+ `data-expense-id`), `toggle-paid`, `split-left`, `split-paid-count`, `row-amount`, `row-plan`,
   `row-previous`, `row-note`, `row-extra`, `extra-*`, `real-rate-action`, `rate-planned`, `rate-actual`,
-  `notes`, `saved`, `closed-notice` (the "Mes cerrado" notice), `closed-month` (the "Mes cerrado por …" line).
+  `saved`, `closed-notice` (the "Mes cerrado" notice), `closed-month` (the "Mes cerrado por …" line).
 - Shared view functions in `Ui.ts`: `TextField` (label + input + error + hint, `big` for the ₡ style),
   `ChoiceGroup` (big `aria-pressed` buttons), `SwitchRow` (`role="switch"`), `FieldError`, `ClosedNotice`,
   `Saved`, `NoteIcon`. They are generic over the message type: pass the message (or `(value) => message`),
@@ -308,12 +311,52 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
   four places: `trip-new`, `trip-edit`, `list-new`, `list-edit`), `GroceryListPage` (`#/super/lista`),
   `GroceryFinishPage` (`#/super/terminar`). The bottom bar has five tabs; the fourth is labelled "Base".
 - **Notes** (migration `20261205000100_grocery_notes.sql`): `note` on `grocery_items`, `grocery_trip_items` and
-  `grocery_trips`. The product form has "Nota (opcional)"; lines show it (`grocery-note`). `GroceriesPage` has
-  "Notas de esta compra" (`grocery-notes`, `grocery-note-box`, `SaveGroceryNote` → `Backend.setGroceryTripNote`),
-  with the same draft / "Guardar nota" pattern as the month's notes. `grocery_add_to_trip` takes `p_note`.
+  `grocery_trips`. The product form has "Nota (opcional)"; lines show it (`grocery-note`). `grocery_add_to_trip`
+  takes `p_note`. The trip's own text box ("Notas de esta compra", `SaveGroceryNote`, `setGroceryTripNote`) was
+  replaced by the trip's notes board (see "Notes as paper notes"); `grocery_trips.note` is deprecated.
 - Test ids: `tab-super`, `grocery-line` (+ `data-line-id`), `grocery-toggle`, `grocery-progress`,
   `grocery-total|in-cart|left`, `grocery-pending`, `grocery-once`, `grocery-finish`, `grocery-list-item`,
   `grocery-list-count|total`, `grocery-target`, `finish-progress|in-cart|missing`.
+
+### Notes as paper notes (evidence `docs/evidence/phase-8/`)
+
+From the owner: notes should not be a text box that just gets saved; each note should look like a note.
+
+- **Database**: migration `20261208000100_notes.sql` (see `docs/data-model.md` › Notes): `notes` (one per note, on a
+  month or a trip), audited, locked with its closed month / finished trip, undoable; reads `month_notes`,
+  `trip_notes`, `note_board_info`, `note_list`, `note_history`. The old `months.note` / `grocery_trips.note`
+  texts were turned into notes by the migration and are no longer written.
+- **Domain / Backend**: `domain/Notes.ts` (`Note`, `NoteBoard`, `NoteScope` = `{ kind: "month", monthId }` |
+  `{ kind: "trip", tripId }`, colours with their Spanish names, the 500-character check), `backend/noteRows.ts`,
+  `queries/NoteQueries.ts` (`GetNoteBoard`, `GetNote`, `GetNoteHistory`), the `notes` block of `Backend.ts`.
+  Supabase mode: boards, notes and note histories are kept for offline reading; **note writes are refused
+  offline** (BackendError `offline`), like every write on the Mes screen; grocery ticks stay the only queued write.
+- **One board for both places**: `components/NotesBoard.ts` (props `scope`, `title`) is used by `MonthPage`
+  ("Notas del mes", where the text box was) and `GroceriesPage` ("Notas de esta compra", also on an empty list).
+  Each note is an `<article>` whose link (`note-open`, stretched over the card) opens the editor and whose round
+  button (`note-done`, `aria-pressed`, "Lista: …") marks it done (`ToggleNoteDone`, queued per note). Locked
+  (closed month, finished trip) or offline: no buttons, a notice (`notes-locked`).
+- **Editor**: `pages/notas/NotePage.ts`, routes `MonthNoteNew` (`#/mes/:monthId/notas/nueva`), `MonthNote`
+  (`#/mes/:monthId/notas/:noteId`), `GroceryNoteNew` (`#/super/notas/nueva`), `GroceryNote`
+  (`#/super/notas/:noteId`). Saving / deleting leave with `Leave` (back gesture as on the other forms). Read only:
+  the text as a paragraph (`note-read`), no swatches or buttons.
+- **Look** (`styles/notes.css`, colours in `tokens.css` › `--note-*`): paper colours, a kraft tape strip, a soft
+  shadow with a curled corner, a static tilt per note (`tilt-<sort_order % 4>`, so a note keeps its angle when others
+  are added); "lista" = flat, colour drained to 35 %, a "Lista · <who>" stamp, regular weight (never strikethrough).
+  CSS columns: 2 on a phone, 3 from 760 px, 4 from 1100 px (the board is wider than the page column there).
+  Long notes (> 160 characters or > 6 lines) are clamped to 8 lines with "ver más"; the editor shows the whole
+  text. Motion: `note--fresh` (created in the last 30 s) slides in; `note--just-done` stamps in; none under
+  `prefers-reduced-motion` (no tilt either). `components/notesPalette.test.ts` checks every colour at 4.5:1.
+- **History text**: `HistoryText` kinds `Nota agregada`, `Nota cambiada`, `Nota lista`, `Nota reabierta`,
+  `Nota eliminada`, `Nota restaurada`; text changes show old → new cut to 80 characters; the "Actualizado" notice
+  says "Pau agregó la nota “…”" and its "Ver" opens the note.
+- **Test mode** `?antes=<migration prefix>` (local mode only, `select.ts`): open the local database with only the
+  migrations before it, to test a migration on an existing database (the next open without it applies the rest).
+- Test ids: `notes-board` (+ `data-scope`), `notes-count`, `notes-empty`, `notes-locked`, `note-new`, `note-card`
+  (+ `data-note-id`, `data-color`, `data-done`), `note-open`, `note-body`, `note-more`, `note-author`, `note-stamp`,
+  `note-done`, `note-editor`, `note-paper`, `note-text`, `note-read`, `note-count`, `note-colors`,
+  `note-color-<key>`, `note-save`, `note-toggle-done`, `note-restore`, `note-deleted`, `note-changes`,
+  `note-no-changes`, `update-notice-link`.
 
 ## Gotchas (Effect UI and friends)
 
