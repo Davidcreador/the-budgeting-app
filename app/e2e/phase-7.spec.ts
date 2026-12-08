@@ -170,7 +170,7 @@ test("a trip: tick in the store, add for this time or always, finish noted on Co
   expect(errors).toEqual([])
 })
 
-test("notes: a note on a product shows under it in the checklist, and the trip has its own notes box that starts empty next time", async ({ page }) => {
+test("notes: a note on a product shows under it in the checklist, and the trip has its own notes board that starts empty next time", async ({ page }) => {
   const errors = collectErrors(page)
   await createDecember(page)
   await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "sin lactosa" })
@@ -194,37 +194,37 @@ test("notes: a note on a product shows under it in the checklist, and the trip h
   await expect(line(page, "Leche").getByTestId("grocery-note")).toHaveText("la de caja azul")
   expect((await localSql(page, "select note from public.grocery_items where name = 'Leche'"))[0]!.note).toBe("sin lactosa")
 
-  // The trip's notes box: nothing to save until something is typed, then saved and kept.
-  const box = page.getByTestId("grocery-note-box")
-  const save = page.getByRole("button", { name: "Guardar nota" })
-  await expect(box).toHaveValue("")
-  await expect(save).toBeDisabled()
-  await box.fill("Pasar por la farmacia. Hay oferta de café.")
-  await expect(page.getByTestId("grocery-notes")).toContainText("Sin guardar")
-  await save.click()
-  await expect(page.getByTestId("grocery-notes").getByTestId("saved")).toHaveText("Nota guardada")
-  expect((await localSql(page, "select note from public.grocery_trips where finished_at is null"))[0]!.note)
-    .toBe("Pasar por la farmacia. Hay oferta de café.")
-  await page.getByTestId("grocery-notes").scrollIntoViewIfNeeded()
+  // The trip's notes (phase 8: a board of notes): empty, then a note written and kept.
+  const board = page.getByTestId("notes-board")
+  await expect(board.getByTestId("notes-empty")).toBeVisible()
+  await board.getByTestId("notes-empty").click()
+  await page.getByRole("textbox", { name: "Texto de la nota" }).fill("Pasar por la farmacia. Hay oferta de café.")
+  await page.getByTestId("note-save").click()
+  await expect(board.getByTestId("note-body")).toHaveText("Pasar por la farmacia. Hay oferta de café.")
+  const [trip] = await localSql<{ id: string }>(page, "select id from public.grocery_trips where finished_at is null")
+  expect((await localSql(page, "select body from public.notes where grocery_trip_id = $1", [trip!.id])).map((r) => r.body))
+    .toEqual(["Pasar por la farmacia. Hay oferta de café."])
+  await page.getByTestId("grocery-line").filter({ hasText: "Leche" }).scrollIntoViewIfNeeded()
+  await page.waitForTimeout(500) // the new note's entrance
   await shot(page, "07-notes", false)
 
   // It is still there after leaving the screen and coming back.
   await page.getByTestId("tab-month").click()
   await page.getByTestId("tab-super").click()
-  await expect(box).toHaveValue("Pasar por la farmacia. Hay oferta de café.")
+  await expect(board.getByTestId("note-body")).toHaveText("Pasar por la farmacia. Hay oferta de café.")
 
   // The usual list shows product notes too.
   await page.getByRole("link", { name: "Lista de siempre" }).click()
   await expect(page.getByTestId("grocery-list-item").filter({ hasText: "Leche" }).getByTestId("grocery-note")).toHaveText("sin lactosa")
   await page.getByRole("link", { name: "Volver" }).click()
 
-  // Finish: the next trip starts with an empty box and the usual list's own notes; the finished trip keeps its note.
+  // Finish: the next trip starts with an empty board and the usual list's own notes; the finished trip keeps its note.
   await page.getByTestId("grocery-finish").click()
   await page.getByRole("button", { name: "Terminar compra" }).click()
   await expect(page.getByTestId("grocery-progress")).toHaveText("0 de 2")
-  await expect(box).toHaveValue("")
+  await expect(board.getByTestId("notes-empty")).toBeVisible()
   await expect(line(page, "Leche").getByTestId("grocery-note")).toHaveText("sin lactosa")
-  expect((await localSql(page, "select note from public.grocery_trips where finished_at is not null"))[0]!.note)
+  expect((await localSql(page, "select n.body from public.notes n join public.grocery_trips t on t.id = n.grocery_trip_id where t.finished_at is not null"))[0]!.body)
     .toBe("Pasar por la farmacia. Hay oferta de café.")
   expect(errors).toEqual([])
 })

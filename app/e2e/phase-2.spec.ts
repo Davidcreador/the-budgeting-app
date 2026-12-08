@@ -397,28 +397,34 @@ test("Agregar extra: defaults to today, updates the Extra card from extra_balanc
 
 // ---- 5. Notas del mes ----
 
-test("Notas del mes: explicit Guardar nota with a visible confirmation, saved and recorded", async ({ page }) => {
+// Since phase 8 the month's notes are individual notes on a board (e2e/phase-8.spec.ts has the
+// rest); this keeps the original promise: written explicitly, saved, recorded, still there after
+// a reload.
+test("Notas del mes: a note is written in the editor, saved explicitly with Guardar, recorded, and still there after a reload", async ({ page }) => {
   const monthId = await createDecember(page)
-  const note = page.getByLabel("Notas del mes")
-  const save = page.getByRole("button", { name: "Guardar nota" })
-  await expect(save).toBeDisabled()
-  await note.fill("Aguinaldo llega el 20")
-  await expect(page.getByText("Sin guardar")).toBeVisible()
-  await save.click()
-  await expect(page.getByTestId("saved")).toHaveText("Nota guardada")
-  await expect(save).toBeDisabled()
-  await page.getByTestId("notes").scrollIntoViewIfNeeded()
+  const board = page.getByTestId("notes-board")
+  await board.getByTestId("notes-empty").click()
+  await page.getByRole("textbox", { name: "Texto de la nota" }).fill("Aguinaldo llega el 20")
+  // Nothing is saved until Guardar.
+  expect(await localSql(page, "select 1 from public.notes")).toHaveLength(0)
+  await page.getByTestId("note-save").click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
+  const card = board.getByTestId("note-card")
+  await expect(card).toHaveCount(1)
+  await expect(card.getByTestId("note-body")).toHaveText("Aguinaldo llega el 20")
+  await board.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(500) // the new note's entrance
   await shot(page, "11-month-note-saved", false)
 
-  const [m] = await localSql<{ note: string }>(page, "select note from public.months where id = $1", [monthId])
-  expect(m!.note).toBe("Aguinaldo llega el 20")
-  const history = await historyOf(page, monthId)
-  expect(history.at(-1)).toMatchObject({ action: "updated", by: "David", fields: [{ field: "note", before: null, after: "Aguinaldo llega el 20" }] })
+  const [n] = await localSql<{ id: string; body: string; month_id: string }>(page, "select id, body, month_id from public.notes")
+  expect(n).toMatchObject({ body: "Aguinaldo llega el 20", month_id: monthId })
+  const history = await historyOf(page, n!.id)
+  expect(history).toMatchObject([{ action: "created", by: "David" }])
+  expect(history[0]!.fields.find((f) => f.field === "body")).toEqual({ field: "body", before: null, after: "Aguinaldo llega el 20" })
 
   await page.waitForTimeout(500) // PGlite relaxed durability: let IndexedDB catch up before the reload
   await page.reload()
-  await expect(page.getByLabel("Notas del mes")).toHaveValue("Aguinaldo llega el 20")
-  await expect(page.getByTestId("saved")).toHaveCount(0)
+  await expect(page.getByTestId("notes-board").getByTestId("note-body")).toHaveText("Aguinaldo llega el 20")
 })
 
 // ---- 6. Real exchange rate and Editar mes ----
@@ -521,8 +527,8 @@ test("a closed month disables every control of these screens, with a notice", as
   await expect(page.getByRole("link", { name: "Agregar extra" })).toHaveCount(0)
   await expect(page.getByTestId("real-rate-action")).toHaveCount(0)
   await expect(page.getByRole("link", { name: "Editar mes" })).toHaveCount(0)
-  await expect(page.getByLabel("Notas del mes")).toBeDisabled()
-  await expect(page.getByRole("button", { name: "Guardar nota" })).toHaveCount(0)
+  await expect(page.getByTestId("notes-locked")).toHaveText("Mes cerrado: las notas se pueden leer, pero no cambiar.")
+  await expect(page.getByTestId("notes-board").getByRole("link", { name: "Nueva nota" })).toHaveCount(0)
   await shot(page, "15-closed-month")
 
   const checks: ReadonlyArray<readonly [string, string]> = [
@@ -593,16 +599,15 @@ test("a write the database refuses shows the reason in Spanish and keeps the scr
   expect(db).toEqual({ amount_crc: 420_000, paid_at: null, actual_amount_crc: null })
   await shot(page, "18-refused-save")
 
-  // Notes: the text stays in the box, marked unsaved, with the reason.
+  // A note: the text stays on the note, with the reason; nothing is saved.
   await reopen()
   await page.getByRole("link", { name: "Cancelar" }).click()
-  await expect(page.getByLabel("Notas del mes")).toBeEnabled()
-  await page.getByLabel("Notas del mes").fill("Nota que no entra")
+  await page.getByTestId("notes-board").getByRole("link", { name: /Nueva nota/ }).click()
+  await page.getByRole("textbox", { name: "Texto de la nota" }).fill("Nota que no entra")
   await closeBehindTheScreen()
-  await page.getByRole("button", { name: "Guardar nota" }).click()
-  await expect(page.getByTestId("notes").getByRole("alert")).toHaveText("Este mes está cerrado. Reábralo para hacer cambios.")
-  await expect(page.getByLabel("Notas del mes")).toHaveValue("Nota que no entra")
-  await expect(page.getByTestId("saved")).toHaveCount(0)
-  expect((await localSql<{ note: string | null }>(page, "select note from public.months where id = $1", [monthId]))[0]!.note).toBeNull()
+  await page.getByTestId("note-save").click()
+  await expect(page.getByRole("alert")).toHaveText("Este mes está cerrado. Reábralo para hacer cambios.")
+  await expect(page.getByRole("textbox", { name: "Texto de la nota" })).toHaveValue("Nota que no entra")
+  expect(await localSql(page, "select 1 from public.notes")).toHaveLength(0)
   expect(errors).toEqual([])
 })

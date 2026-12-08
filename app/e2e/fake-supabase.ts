@@ -36,9 +36,11 @@ export const loadFakeData = async (): Promise<Record<string, ReadonlyArray<Row>>
     return await db.transaction(async (tx) => {
       await tx.exec("set local role authenticated")
       await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [DAVID.id])
-      await tx.query(
-        `select public.create_month_from_base('Diciembre 2026', '2026-12-01', 3975, 436, '2026-11-30', '2026-11-30', '2026-12-15')`
-      )
+      const monthId = (await tx.query<{ id: string }>(
+        `select public.create_month_from_base('Diciembre 2026', '2026-12-01', 3975, 436, '2026-11-30', '2026-11-30', '2026-12-15') as id`
+      )).rows[0]!.id
+      // One note on the month's board (phase 8).
+      await tx.query("insert into public.notes (month_id, body) values ($1, 'Aguinaldo llega el 20')", [monthId])
       // PGlite in Node stamps the real time: pin every timestamp to the suite's fixed instant
       // (30 Nov 2026, 3:41 p. m. Costa Rica), so the screen and the screenshots never vary.
       const FIXED = "2026-11-30T21:41:00+00:00"
@@ -54,7 +56,12 @@ export const loadFakeData = async (): Promise<Record<string, ReadonlyArray<Row>>
         extra_balance: await rows("select to_jsonb(b) as j from public.extra_balance b"),
         extra_income: [],
         change_history: await rows("select to_jsonb(h) as j from public.change_history h order by changed_at desc, id desc"),
-        base_expenses: await rows("select to_jsonb(b) as j from public.base_expenses b order by period_slot desc, sort_order")
+        base_expenses: await rows("select to_jsonb(b) as j from public.base_expenses b order by period_slot desc, sort_order"),
+        // The notes boards' reads (rpc month_notes / note_board_info), from the real functions.
+        note_list: await rows("select to_jsonb(n) as j from public.note_list n order by sort_order desc"),
+        note_board_info: await rows(
+          "select to_jsonb(i) || jsonb_build_object('month_id', m.id) as j from public.months m, public.note_board_info(m.id) i"
+        )
       }
     })
   } finally {
@@ -172,6 +179,10 @@ export const installFakeSupabase = async (page: Page, data: Record<string, Reado
       }
       const args = (request.postDataJSON() ?? {}) as Record<string, unknown>
       if (fn === "month_history") return json(route, 200, (data.change_history ?? []).filter((r) => r.month_id === args.p_month_id))
+      if (fn === "month_notes") {
+        return json(route, 200, (data.note_list ?? []).filter((r) => r.month_id === args.p_month_id && r.deleted_at === null))
+      }
+      if (fn === "note_board_info") return json(route, 200, (data.note_board_info ?? []).filter((r) => r.month_id === args.p_month_id))
       return json(route, 200, [])
     }
     if (p.startsWith("/rest/v1/")) {

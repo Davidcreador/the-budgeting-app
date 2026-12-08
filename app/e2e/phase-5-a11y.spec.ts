@@ -96,6 +96,17 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
   const extraId = await localCall(page, "addExtraIncome", { monthId, name: "Venta", amountCrc: 50000, receivedOn: "2026-11-30", note: null }) as string
   const [base] = await localSql<{ id: string }>(page, "select id from public.base_expenses where name = 'Agua'")
   await localCall(page, "updateExpense", agua!.id, { amountCrc: 50000 })
+  // Notes (phase 8): a board with notes of both colours, one "lista", one long; and a trip board.
+  const noteId = await localCall(page, "addNote", { kind: "month", monthId }, { body: "Aguinaldo llega el 20", color: "yellow" }) as string
+  await localCall(page, "addNote", { kind: "month", monthId }, {
+    body: "Lista para el banco: colillas de salario, constancia de la CCSS, estado de cuenta, cédulas, carta de la empresa, facturas del carro y preguntar por la tasa fija.",
+    color: "blue"
+  })
+  await localCall(page, "addNote", { kind: "month", monthId }, { body: "¿Cambiamos el plan del cel?", color: "pink" })
+  await localCall(page, "setNoteDone", noteId, true)
+  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "sin lactosa" })
+  const trip = await localCall(page, "getGroceryTrip") as { id: string }
+  const tripNote = await localCall(page, "addNote", { kind: "trip", tripId: trip.id }, { body: "Pasar por la farmacia", color: "green" }) as string
 
   const screens: ReadonlyArray<Screen> = [
     { name: "Mes", hash: `#/mes/${monthId}`, ready: heading("Diciembre 2026") },
@@ -113,6 +124,11 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
     { name: "Gastos base", hash: `#/gastos-base?mes=${monthId}`, ready: heading("Gastos base") },
     { name: "Editar gasto base", hash: `#/gastos-base/${base!.id}?mes=${monthId}`, ready: heading(/gasto base/i) },
     { name: "Nuevo gasto base", hash: `#/gastos-base/nuevo?mes=${monthId}`, ready: heading(/gasto base/i) },
+    { name: "Súper (con notas)", hash: "#/super", ready: heading("Súper") },
+    { name: "Nueva nota (mes)", hash: `#/mes/${monthId}/notas/nueva`, ready: heading("Nueva nota") },
+    { name: "Nota (mes, lista)", hash: `#/mes/${monthId}/notas/${noteId}`, ready: heading("Nota") },
+    { name: "Nueva nota (compra)", hash: "#/super/notas/nueva", ready: heading("Nueva nota") },
+    { name: "Nota (compra)", hash: `#/super/notas/${tripNote}`, ready: heading("Nota") },
     { name: "No encontrada", hash: "#/no-existe", ready: heading("Página no encontrada") }
   ]
   for (const screen of screens) {
