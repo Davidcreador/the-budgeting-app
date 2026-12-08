@@ -9,12 +9,12 @@ PGlite in the browser.
 
 | Command (from the repo root) | Result |
 | --- | --- |
-| `npm test` (database tests, PGlite) | 62 passed, 0 failed |
-| `npm run test:app` (Vitest: backends, sign-in state machine, shader mood, note colours and wording) | 75 passed, 0 failed (8 files) |
-| `npm run test:e2e` (Playwright, 3 projects: `local` 61, `webgpu` 3, `supabase` 6) | 70 passed, 0 failed |
+| `npm test` (database tests, PGlite) | 66 passed, 0 failed |
+| `npm run test:app` (Vitest: backends, sign-in state machine, shader mood, note colours and wording) | 77 passed, 0 failed (8 files) |
+| `npm run test:e2e` (Playwright, 3 projects: `local` 62, `webgpu` 3, `supabase` 6) | 71 passed, 0 failed |
 | `npm run build` (type-check + production build) | succeeds |
 
-A second `npm run test:e2e` leaves `git status` clean (see `app/README.md` › Deterministic e2e runs
+Two consecutive `npm run test:e2e` runs leave `git status` clean (see `app/README.md` › Deterministic e2e runs
 and › Phase 5 additions › Screenshots).
 
 Reproduce: `npm run setup` once, then the command in the row. `npm run test:e2e` runs Playwright
