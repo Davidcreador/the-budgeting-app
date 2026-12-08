@@ -96,7 +96,7 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
   const extraId = await localCall(page, "addExtraIncome", { monthId, name: "Venta", amountCrc: 50000, receivedOn: "2026-11-30", note: null }) as string
   const [base] = await localSql<{ id: string }>(page, "select id from public.base_expenses where name = 'Agua'")
   await localCall(page, "updateExpense", agua!.id, { amountCrc: 50000 })
-  // Notes (phase 8): a board with notes of both colours, one "lista", one long; and a trip board.
+  // Notes (phase 8): a board with notes of both colours, three "lista" (folded), one long; and a trip board.
   const noteId = await localCall(page, "addNote", { kind: "month", monthId }, { body: "Aguinaldo llega el 20", color: "yellow" }) as string
   await localCall(page, "addNote", { kind: "month", monthId }, {
     body: "Lista para el banco: colillas de salario, constancia de la CCSS, estado de cuenta, cédulas, carta de la empresa, facturas del carro y preguntar por la tasa fija.",
@@ -104,6 +104,10 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
   })
   await localCall(page, "addNote", { kind: "month", monthId }, { body: "¿Cambiamos el plan del cel?", color: "pink" })
   await localCall(page, "setNoteDone", noteId, true)
+  // Three "lista" notes: the board folds them behind "Ver listas (3)".
+  for (const body of ["Pagar el agua", "Llamar a la muni"]) {
+    await localCall(page, "setNoteDone", await localCall(page, "addNote", { kind: "month", monthId }, { body, color: "green" }), true)
+  }
   await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "sin lactosa" })
   const trip = await localCall(page, "getGroceryTrip") as { id: string }
   const tripNote = await localCall(page, "addNote", { kind: "trip", tripId: trip.id }, { body: "Pasar por la farmacia", color: "green" }) as string
