@@ -160,11 +160,16 @@ export const HistoryEntry = Schema.Struct({
   baseChangeId: Schema.NullOr(Schema.Number),
   /** The row's planned amount and split as recorded by this change (after, or before for a delete). */
   rowAmountCrc: Schema.NullOr(Schema.Number),
-  rowPayPeriodId: Schema.NullOr(Schema.String)
+  rowPayPeriodId: Schema.NullOr(Schema.String),
+  /**
+   * Shown in the Historial's default "Todo" view. False only for a note change that touched its
+   * colour and nothing else (still under "Notas" and in the note's own history).
+   */
+  inOverview: Schema.Boolean
 })
 export type HistoryEntry = typeof HistoryEntry.Type
 
-/** For the "Historial del mes" link card. */
+/** For the "Historial del mes" link card. Count and last change: what the default "Todo" view lists (in_overview). */
 export const HistorySummary = Schema.Struct({
   count: Schema.Number,
   lastChangedAt: Schema.NullOr(Timestamp),

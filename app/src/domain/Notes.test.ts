@@ -2,13 +2,13 @@
 // Historial, in "Cambios de esta nota" and in the "Actualizado" notice.
 import { describe, expect, it } from "vitest"
 import type { HistoryEntry } from "./Budget.ts"
-import { describeChange, historyItems, historyKind, remoteChangeText, undoLabel } from "./HistoryText.ts"
+import { describeChange, historyItems, historyKind, noteChangeText, remoteChangeText, undoLabel } from "./HistoryText.ts"
 import { isLongNote, noteBodyError, noteColorName } from "./Notes.ts"
 
 const entry = (over: Partial<HistoryEntry>): HistoryEntry => ({
   id: 1, monthId: "m", tableName: "notes", action: "created", rowId: "n", rowName: "Aguinaldo llega el 20", fields: [],
   changedBy: "p", changedByName: "Pau", changedAt: "2026-11-30T21:41:00Z", undoOf: null, undoneBy: null, txId: 1,
-  baseChangeId: null, rowAmountCrc: null, rowPayPeriodId: null, ...over
+  baseChangeId: null, rowAmountCrc: null, rowPayPeriodId: null, inOverview: true, ...over
 })
 
 describe("notes", () => {
@@ -55,11 +55,37 @@ describe("notes", () => {
     expect(undoLabel(changed, true)).toBe(null)
   })
 
-  it("the 'Actualizado' notice names the note by its text", () => {
-    expect(remoteChangeText(entry({}))).toEqual({ text: "Pau agregó la nota “Aguinaldo llega el 20”", detail: undefined })
-    expect(remoteChangeText(entry({ action: "updated", fields: [{ field: "done_at", before: null, after: "x" }] })).text)
-      .toBe("Pau marcó como lista la nota “Aguinaldo llega el 20”")
-    expect(remoteChangeText(entry({ action: "updated", fields: [{ field: "color", before: "yellow", after: "pink" }] })))
-      .toEqual({ text: "Pau cambió la nota “Aguinaldo llega el 20”", detail: "Color: Amarillo → Rosado" })
+  it("the 'Actualizado' notice is brief for a note: who and what kind of change, then the note's first 40 characters", () => {
+    const excerpt = "Aguinaldo llega el 18, no el 20 como de…" // change_history.row_name (note_excerpt)
+    const of = (over: Partial<HistoryEntry>) => remoteChangeText(entry({ rowName: excerpt, ...over }))
+    expect(of({})).toEqual({ text: "Pau agregó la nota", detail: undefined, excerpt: `“${excerpt}”` })
+    expect(of({ action: "updated", fields: [{ field: "done_at", before: null, after: "x" }] }).text).toBe("Pau marcó como lista")
+    expect(of({ action: "updated", fields: [{ field: "done_at", before: "x", after: null }] }).text).toBe("Pau reabrió la nota")
+    expect(of({ action: "updated", fields: [{ field: "color", before: "yellow", after: "pink" }] }))
+      .toEqual({ text: "Pau cambió el color de", detail: undefined, excerpt: `“${excerpt}”` })
+    // A text change: no old → new in the notice (it is in the note, one tap away).
+    const text = of({ action: "updated", fields: [{ field: "body", before: "Aguinaldo llega el 20", after: "Aguinaldo llega el 18, no el 20 como decía la carta" }] })
+    expect(text).toEqual({ text: "Pau cambió la nota", detail: undefined, excerpt: `“${excerpt}”` })
+    expect(of({ action: "deleted" }).text).toBe("Pau eliminó la nota")
+    expect(of({ action: "updated", undoOf: 3, fields: [{ field: "body", before: "a", after: "b" }] }).text).toBe("Pau deshizo un cambio en")
+    // Everything else keeps its one line with detail (and the notice its time).
+    expect(remoteChangeText(entry({ tableName: "expenses", action: "updated", rowName: "Agua", fields: [{ field: "amount_crc", before: 8000, after: 9000 }] })))
+      .toEqual({ text: "Pau cambió Agua", detail: "₡8.000 → ₡9.000" })
+  })
+
+  it("'Cambios de esta nota' says each thing once: no 'Nota lista' under 'Marcada como lista'", () => {
+    const now = new Date("2026-11-30T22:00:00Z")
+    const done = noteChangeText(entry({ action: "updated", fields: [{ field: "done_at", before: null, after: "x" }] }), now)
+    expect(done).toEqual({ lines: [{ text: "Marcada como lista" }], byline: "Pau · hoy 3:41 p. m." })
+    expect(noteChangeText(entry({ fields: [{ field: "color", before: null, after: "yellow" }] }), now))
+      .toEqual({ lines: [{ text: "Agregada · Amarillo" }], byline: "Pau · hoy 3:41 p. m." })
+    const edited = noteChangeText(entry({ action: "updated", fields: [{ field: "color", before: "yellow", after: "green" }] }), now)
+    expect(edited.lines).toEqual([{ label: "Color", before: "Amarillo", after: "Verde" }])
+    expect(edited.byline).toBe("Pau · hoy 3:41 p. m.")
+    // An undo says so; a restore says "Restaurada" once.
+    expect(noteChangeText(entry({ action: "updated", undoOf: 2, fields: [{ field: "color", before: "green", after: "yellow" }] }), now).byline)
+      .toBe("Deshecho · Pau · hoy 3:41 p. m.")
+    expect(noteChangeText(entry({ action: "restored", undoOf: 2 }), now)).toEqual({ lines: [{ text: "Restaurada" }], byline: "Pau · hoy 3:41 p. m." })
+    for (const e of [done, edited]) expect(`${e.lines.map((l) => l.text ?? "").join(" ")} ${e.byline}`).not.toMatch(/Nota (lista|cambiada|agregada)/)
   })
 })

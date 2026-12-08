@@ -23,7 +23,8 @@ export const toNote = (r: Row): Note => ({
   createdAt: str(r.created_at),
   updatedByName: strOrNull(r.updated_by_name),
   updatedAt: str(r.updated_at),
-  locked: r.locked === true
+  locked: r.locked === true,
+  folded: r.folded === true
 })
 
 /** The board: the notes from month_notes / trip_notes and the one row of note_board_info. */

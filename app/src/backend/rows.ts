@@ -141,7 +141,9 @@ export const toHistoryEntry = (r: Row): HistoryEntry => ({
   txId: numOrNull(r.tx_id),
   baseChangeId: numOrNull(r.base_change_id),
   rowAmountCrc: numOrNull(r.row_amount_crc),
-  rowPayPeriodId: strOrNull(r.row_pay_period_id)
+  rowPayPeriodId: strOrNull(r.row_pay_period_id),
+  // Missing in a copy saved before the column existed (offline cache): shown, as before.
+  inOverview: r.in_overview !== false
 })
 
 export const toBaseUpdateCount = (r: Row): BaseUpdateCount => ({

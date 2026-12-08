@@ -461,7 +461,10 @@ describe("SupabaseBackend notes (fake supabase-js client)", () => {
     updated_by: DAVID.id, updated_by_name: "David", updated_at: "2026-11-30T21:41:00Z", locked: false
   }
   const notes = (q: FakeQuery): FakeResult => {
-    if (q.kind === "rpc" && (q.table === "month_notes" || q.table === "trip_notes")) return { data: [NOTE] }
+    // The board rows carry the board's order and folding (note_board_list).
+    if (q.kind === "rpc" && (q.table === "month_notes" || q.table === "trip_notes")) {
+      return { data: [{ ...NOTE, board_position: 1, board_done_count: 3, folded: true }] }
+    }
     if (q.kind === "rpc" && q.table === "note_board_info") {
       return { data: [{ open_count: 1, done_count: 0, deleted_count: 2, locked: false, default_color: "blue" }] }
     }
@@ -481,7 +484,7 @@ describe("SupabaseBackend notes (fake supabase-js client)", () => {
     expect(board.notes).toEqual([{
       id: "n1", monthId: MONTH, tripId: null, body: "Aguinaldo llega el 20", color: "yellow", doneAt: null, doneByName: null, sortOrder: 1,
       deletedAt: null, imported: false, createdBy: DAVID.id, createdByName: "David", createdAt: "2026-11-30T21:41:00Z",
-      updatedByName: "David", updatedAt: "2026-11-30T21:41:00Z", locked: false
+      updatedByName: "David", updatedAt: "2026-11-30T21:41:00Z", locked: false, folded: true
     }])
     expect(fake.queries.filter((q) => q.kind === "rpc").map((q) => [q.table, q.values])).toEqual([
       ["month_notes", { p_month_id: MONTH }],
@@ -492,7 +495,7 @@ describe("SupabaseBackend notes (fake supabase-js client)", () => {
       ["trip_notes", { p_trip_id: "t1" }],
       ["note_board_info", { p_month_id: null, p_trip_id: "t1" }]
     ])
-    expect((await run(backend.getNote("n1"))).body).toBe("Aguinaldo llega el 20")
+    expect(await run(backend.getNote("n1"))).toMatchObject({ body: "Aguinaldo llega el 20", folded: false })
     await run(backend.getNoteHistory("n1"))
     expect(fake.queries.at(-1)).toMatchObject({ kind: "rpc", table: "note_history", values: { p_note_id: "n1" } })
   })

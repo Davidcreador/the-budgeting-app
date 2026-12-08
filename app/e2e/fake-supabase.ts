@@ -59,6 +59,9 @@ export const loadFakeData = async (): Promise<Record<string, ReadonlyArray<Row>>
         base_expenses: await rows("select to_jsonb(b) as j from public.base_expenses b order by period_slot desc, sort_order"),
         // The notes boards' reads (rpc month_notes / note_board_info), from the real functions.
         note_list: await rows("select to_jsonb(n) as j from public.note_list n order by sort_order desc"),
+        month_notes: await rows(
+          "select to_jsonb(n) as j from public.months m, public.month_notes(m.id) n order by m.period_start, n.board_position"
+        ),
         note_board_info: await rows(
           "select to_jsonb(i) || jsonb_build_object('month_id', m.id) as j from public.months m, public.note_board_info(m.id) i"
         )
@@ -180,7 +183,7 @@ export const installFakeSupabase = async (page: Page, data: Record<string, Reado
       const args = (request.postDataJSON() ?? {}) as Record<string, unknown>
       if (fn === "month_history") return json(route, 200, (data.change_history ?? []).filter((r) => r.month_id === args.p_month_id))
       if (fn === "month_notes") {
-        return json(route, 200, (data.note_list ?? []).filter((r) => r.month_id === args.p_month_id && r.deleted_at === null))
+        return json(route, 200, (data.month_notes ?? []).filter((r) => r.month_id === args.p_month_id))
       }
       if (fn === "note_board_info") return json(route, 200, (data.note_board_info ?? []).filter((r) => r.month_id === args.p_month_id))
       return json(route, 200, [])

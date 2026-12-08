@@ -253,6 +253,7 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
             .from("change_history")
             .select("changed_at, changed_by_name", { count: "exact" })
             .eq("month_id", monthId)
+            .eq("in_overview", true)
             .order("changed_at", { ascending: false })
             .order("id", { ascending: false })
             .limit(1)

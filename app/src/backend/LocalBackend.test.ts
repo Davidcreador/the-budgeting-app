@@ -686,6 +686,36 @@ describe("notes", () => {
     expect((await run(backend.getNoteBoard(scope))).notes).toHaveLength(2)
   })
 
+  it("a board in the database's order: open first, lista last; past two lista notes fold; a colour-only change stays out of the overview", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    const scope = monthScope(monthId)
+    const ids: Array<string> = []
+    for (const body of ["Uno", "Dos", "Tres", "Cuatro"]) ids.push(await run(backend.addNote(scope, { body, color: "yellow" })))
+    await run(backend.setNoteDone(ids[0]!, true))
+    await run(backend.setNoteDone(ids[2]!, true))
+    let board = await run(backend.getNoteBoard(scope))
+    expect(board.notes.map((n) => [n.body, n.doneAt !== null, n.folded])).toEqual([
+      ["Cuatro", false, false], ["Dos", false, false], ["Tres", true, false], ["Uno", true, false]
+    ])
+    await run(backend.setNoteDone(ids[3]!, true))
+    board = await run(backend.getNoteBoard(scope))
+    expect(board.notes.map((n) => [n.body, n.folded])).toEqual([["Dos", false], ["Cuatro", true], ["Tres", true], ["Uno", true]])
+    expect(board.doneCount).toBe(3)
+    // Read on its own (the editor), a note is never "folded".
+    expect((await run(backend.getNote(ids[3]!))).folded).toBe(false)
+
+    // The overview: a colour-only change is recorded, flagged, and not counted on "Historial del mes".
+    const before = (await run(backend.getHistorySummary(monthId))).count
+    await run(backend.updateNote(ids[1]!, { body: "Dos", color: "pink" }))
+    const colour = (await run(backend.getNoteHistory(ids[1]!)))[0]!
+    expect([colour.fields.map((f) => f.field), colour.inOverview]).toEqual([["color"], false])
+    expect((await run(backend.getMonthHistory(monthId))).find((h) => h.id === colour.id)!.inOverview).toBe(false)
+    expect((await run(backend.getHistorySummary(monthId))).count).toBe(before)
+    await run(backend.updateNote(ids[1]!, { body: "Dos (cambiada)", color: "pink" }))
+    expect((await run(backend.getHistorySummary(monthId))).count).toBe(before + 1)
+    expect((await run(backend.getNoteHistory(ids[1]!)))[0]!.inOverview).toBe(true)
+  })
+
   it("a trip's board, separate from the month; another person's note arrives as a remote change", async () => {
     const { backend, db, monthId } = await signedInWithDecember()
     const trip = await run(backend.getGroceryTrip)

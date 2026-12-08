@@ -55,11 +55,19 @@ export const Note = Schema.Struct({
   updatedByName: Schema.NullOr(Schema.String),
   updatedAt: Schema.String,
   /** Its month is closed or its trip finished: read only. */
-  locked: Schema.Boolean
+  locked: Schema.Boolean,
+  /**
+   * On its board, behind "Ver listas (n)": a "lista" note on a board with more than two of them
+   * (month_notes / trip_notes decide; false when the note is read on its own).
+   */
+  folded: Schema.Boolean
 })
 export type Note = typeof Note.Type
 
-/** A board: its notes (newest first, not deleted) and what the database says around them. */
+/**
+ * A board: its notes (not deleted; open ones first, newest first, then the "lista" ones, the last
+ * one done first: the database's order) and what the database says around them.
+ */
 export const NoteBoard = Schema.Struct({
   notes: Schema.Array(Note),
   openCount: Schema.Number,

@@ -160,6 +160,16 @@ export const describeChange = (entry: HistoryEntry, ctx: ChangeContext = {}): Re
 export const changeByline = (entry: HistoryEntry, now?: Date): string =>
   `${entry.changedByName ?? "Alguien"} · ${whenShort(entry.changedAt, now)}`
 
+/**
+ * One entry of "Cambios de esta nota" (the note's own history): what happened, said once
+ * ("Marcada como lista", "Texto: old → new", "Agregada · Amarillo"), then who and when. The kind
+ * ("Nota lista", "Nota cambiada") is not repeated under it; only an undo says "Deshecho".
+ */
+export const noteChangeText = (entry: HistoryEntry, now?: Date): { readonly lines: ReadonlyArray<ChangeLine>; readonly byline: string } => ({
+  lines: describeChange(entry),
+  byline: entry.undoOf !== null && entry.action !== "restored" ? `Deshecho · ${changeByline(entry, now)}` : changeByline(entry, now)
+})
+
 // ---- Historial screen (phase 3) ----
 
 /** The label of an entry on the Historial screen. */
@@ -374,21 +384,44 @@ const VERB: Readonly<Record<HistoryKind, string>> = {
   "Nota restaurada": "restauró la nota"
 }
 
+/** What the other person did to a note, for the notice: "cambió el color de la nota". */
+const noteVerb = (entry: HistoryEntry, kind: HistoryKind): string =>
+  kind === "Nota cambiada" && entry.fields.every((f) => f.field === "color")
+    ? "cambió el color de"
+    : kind === "Deshecho"
+    ? "deshizo un cambio en"
+    : kind === "Restaurado"
+    ? "restauró la nota"
+    : kind === "Nota lista"
+    ? "marcó como lista"
+    : VERB[kind]
+
 /**
  * The short text of the "Actualizado" notice for a change made by the other person, from
  * the same history row the Historial shows: "Pau cambió Agua", detail "₡8.000 → ₡9.000".
+ * A note is brief (two lines on a phone): who and what kind of change ("Pau cambió la nota"),
+ * then the note's first 40 characters (change_history.row_name) as `excerpt`; no old → new text
+ * and no time (both are one tap away, in the note).
  */
-export const remoteChangeText = (entry: HistoryEntry): { readonly text: string; readonly detail: string | undefined } => {
+export const remoteChangeText = (
+  entry: HistoryEntry
+): {
+  readonly text: string
+  readonly detail: string | undefined
+  /** A note: “Aguinaldo llega el 18, no el 20 como de…” (shown on its own line). */
+  readonly excerpt?: string | undefined
+} => {
   const kind = historyKind(entry)
   const who = entry.changedByName ?? "Alguien"
-  const name = entry.tableName === "notes"
-    ? `“${entry.rowName ?? "…"}”`
-    : entry.tableName === "pay_periods"
+  if (entry.tableName === "notes") {
+    return { text: `${who} ${noteVerb(entry, kind)}`, detail: undefined, excerpt: `“${entry.rowName ?? "…"}”` }
+  }
+  const name = entry.tableName === "pay_periods"
     ? (entry.rowName ?? "un pago").replace("Pago ", "el pago del ")
     : entry.tableName === "months" && kind === "Cambio"
     ? `los datos de ${entry.rowName ?? "el mes"}`
     : entry.rowName ?? "un dato"
-  const first = kind === "Cambio" || kind === "Deshecho" || kind === "Nota cambiada"
+  const first = kind === "Cambio" || kind === "Deshecho"
     ? describeChange(entry).find((l) => l.text !== "Cambio")
     : undefined
   const detail = first === undefined

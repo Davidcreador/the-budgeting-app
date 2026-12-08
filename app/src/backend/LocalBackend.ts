@@ -308,7 +308,7 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         .then(toExtraBalance)
     const historySummary = async (tx: Tx, monthId: string) => {
       const r = await tx.query<{ n: number; d: number; changed_at: string | null; changed_by_name: string | null }>(
-        `select (select count(*)::int from public.change_history where month_id = $1) as n,
+        `select (select count(*)::int from public.change_history where month_id = $1 and in_overview) as n,
                 (select count(*)::int from public.expenses where month_id = $1 and deleted_at is not null)
                   + (select count(*)::int from public.extra_income where month_id = $1 and deleted_at is not null)
                   + (select count(*)::int from public.notes where month_id = $1 and deleted_at is not null) as d,
@@ -316,7 +316,7 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
          from (select 1) one
          left join lateral (
            select changed_at, changed_by_name from public.change_history
-           where month_id = $1 order by changed_at desc, id desc limit 1) h on true`,
+           where month_id = $1 and in_overview order by changed_at desc, id desc limit 1) h on true`,
         [monthId]
       )
       const row = r.rows[0]
