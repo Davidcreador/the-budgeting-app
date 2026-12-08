@@ -191,7 +191,11 @@ test('notes: the board reads (order, counts, locked, default colour) and history
   await as(db, PAU, (tx) => addNote(tx, { month: monthId }, 'Segunda'));
   const c = await as(db, DAVID, (tx) => addNote(tx, { month: monthId }, 'Tercera'));
   await as(db, DAVID, (tx) => tx.query(`update public.notes set done_at = now() where id = $1`, [a]));
+  await as(db, PAU, (tx) => tx.query(`update public.notes set color = 'pink' where id = $1`, [a]));
   await as(db, DAVID, (tx) => tx.query(`update public.notes set deleted_at = now() where id = $1`, [c]));
+  // Who marked it "lista" (from its history), not who touched it last.
+  assert.deepEqual(await as(db, PAU, (tx) => one(tx, 'select done_by_name, updated_by_name from public.note_list where id = $1', [a])),
+    { done_by_name: 'David', updated_by_name: 'pau' });
   assert.deepEqual(
     (await as(db, PAU, (tx) => rows(tx, 'select body, created_by_name, done_at is not null as done from public.month_notes($1)', [monthId])))
       .map((r) => [r.body, r.created_by_name, r.done]),

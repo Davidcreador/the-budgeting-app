@@ -358,7 +358,8 @@ $$;
 -- ---------------------------------------------------------------------------
 
 -- Every note (deleted ones too: the editor says so and offers "Restaurar"), with who wrote it,
--- who last changed it, and whether its month is closed / its trip finished.
+-- who last changed it, who marked it "lista" (from its history), and whether its month is
+-- closed / its trip finished.
 create view public.note_list with (security_invoker = true) as
 select
   n.id,
@@ -376,7 +377,15 @@ select
   n.updated_by,
   up.name                                                  as updated_by_name,
   n.updated_at,
-  (m.closed_at is not null or t.finished_at is not null)   as locked
+  (m.closed_at is not null or t.finished_at is not null)   as locked,
+  case when n.done_at is not null then (
+    select dp.name from public.changes c
+    join public.profiles dp on dp.id = c.changed_by
+    where c.table_name = 'notes' and c.row_id = n.id
+      and (c.after ->> 'done_at') is not null and (c.before ->> 'done_at') is null
+    order by c.id desc
+    limit 1
+  ) end                                                    as done_by_name
 from public.notes n
 left join public.profiles cp on cp.id = n.created_by
 left join public.profiles up on up.id = n.updated_by
