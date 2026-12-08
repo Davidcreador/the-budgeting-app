@@ -28,6 +28,10 @@ export const AppRoute = Route.union({
   GroceryListItem: Route.make("/super/lista/:itemId", { params: { itemId: Schema.String } }),
   /** The usual list ("lista de siempre"). */
   GroceryList: Route.make("/super/lista"),
+  /** A new note on the trip in progress. */
+  GroceryNoteNew: Route.make("/super/notas/nueva"),
+  /** One note of a trip (open it, change it, mark it "lista", delete it, its history). */
+  GroceryNote: Route.make("/super/notas/:noteId", { params: { noteId: Schema.String } }),
   /** The trip in progress: the checklist. */
   Groceries: Route.make("/super"),
   NewMonth: Route.make("/nuevo-mes"),
@@ -53,6 +57,10 @@ export const AppRoute = Route.union({
     params: { monthId: Schema.String, extraId: Schema.String }
   }),
   AddExtra: Route.make("/mes/:monthId/extra", monthParams),
+  /** A new note on the month's board. */
+  MonthNoteNew: Route.make("/mes/:monthId/notas/nueva", monthParams),
+  /** One note of the month (open it, change it, mark it "lista", delete it, its history). */
+  MonthNote: Route.make("/mes/:monthId/notas/:noteId", { params: { monthId: Schema.String, noteId: Schema.String } }),
   RealRate: Route.make("/mes/:monthId/tipo-de-cambio", monthParams),
   EditMonth: Route.make("/mes/:monthId/editar", monthParams),
   CloseMonth: Route.make("/mes/:monthId/cerrar", monthParams),

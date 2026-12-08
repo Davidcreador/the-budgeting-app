@@ -2,8 +2,9 @@
 // Everything shown comes from queries over the database views; nothing is summed here.
 //
 // Interactive here: the paid circle of each row (a toggle button, separate from the row's
-// link to "Editar gasto"), the month notes (explicit "Guardar nota"), and links to Agregar
-// gasto / Agregar extra / each extra entry / Tipo de cambio real / Editar mes.
+// link to "Editar gasto"), the month's notes board (components/NotesBoard: paper notes, each
+// opens in the note editor), and links to Agregar gasto / Agregar extra / each extra entry /
+// Tipo de cambio real / Editar mes.
 // On a closed month all of them are disabled or hidden, with a short notice.
 // The close/reopen action and the Historial screen are separate screens (other routes).
 import { Backend } from "#backend/Backend"
@@ -32,9 +33,10 @@ import {
   Page,
   PageHeader,
   PillLink,
-  PlusIcon,
-  Saved
+  PlusIcon
 } from "#components/Ui"
+import { NotesBoard } from "#components/NotesBoard"
+import { monthScope } from "#domain/Notes"
 import { AppRoute } from "../../routes.ts"
 
 const monthParams = (monthId: string) => ({ params: { monthId } })
@@ -45,10 +47,6 @@ export const MonthPageMessage = UiSchema.TaggedEnum({
   ClickedTogglePaid: { expenseId: Schema.String, paid: Schema.Boolean },
   SucceededTogglePaid: { expenseId: Schema.String },
   FailedTogglePaid: { expenseId: Schema.String, error: BackendError },
-  UpdatedNote: { value: Schema.String },
-  ClickedSaveNote: {},
-  SucceededSaveNote: {},
-  FailedSaveNote: { error: BackendError },
   ChangedHeroShader: { status: HeroStatus },
   CompletedCloseEffect: {},
   ChangedConnection: { online: Schema.Boolean }
@@ -73,30 +71,9 @@ export class TogglePaid extends Command.Service<TogglePaid>()("budget/TogglePaid
   )
 }
 
-export class SaveMonthNote extends Command.Service<SaveMonthNote>()("budget/SaveMonthNote", {
-  args: { monthId: Schema.String, note: Schema.NullOr(Schema.String) },
-  success: MonthPageMessage
-}) {
-  static readonly layer = this.toLayer(
-    Backend.useSync((backend) => ({ monthId, note }) =>
-      backend.updateMonth(monthId, { note }).pipe(
-        Effect.match({
-          onSuccess: () => MonthPageMessage.SucceededSaveNote(),
-          onFailure: (error) => MonthPageMessage.FailedSaveNote({ error })
-        })
-      )
-    )
-  )
-}
-
 const MonthPageModel = Schema.Struct({
   /** The last refused paid toggle, shown next to its split. */
   rowError: Schema.NullOr(Schema.Struct({ expenseId: Schema.String, error: BackendError })),
-  /** What the person typed in "Notas del mes"; null = untouched (shows the saved note). */
-  noteDraft: Schema.NullOr(Schema.String),
-  savingNote: Schema.Boolean,
-  noteSaved: Schema.Boolean,
-  noteError: Schema.NullOr(BackendError),
   /** The card's shader: "unavailable" drops the canvas (the plain green card stays). */
   heroShader: HeroStatus,
   /** The one-shot closing effect has played (or had nothing to play). */
@@ -124,11 +101,6 @@ const MonthDef = Html.component({
     comparison: { query: GetMonthComparison, args: ({ props }) => ({ monthId: props.monthId }) }
   }
 })
-
-const savedNote = (s: MonthSummary) => s.note ?? ""
-const noteValue = (model: MonthPageModel, s: MonthSummary) => model.noteDraft ?? savedNote(s)
-const noteDirty = (model: MonthPageModel, s: MonthSummary) =>
-  model.noteDraft !== null && model.noteDraft.trim() !== savedNote(s).trim()
 
 // ---- sections ----
 
@@ -464,28 +436,6 @@ const ExtraCard = MonthDef.fragment((h, model: MonthPageModel, view: MonthView) 
   )
 })
 
-const NotesSection = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) => {
-  const closed = s.closedAt !== null || model.offline
-  const dirty = noteDirty(model, s)
-  return h.section.class("split").attr("data-testid", "notes").children(
-    h.label.class("section-title").attr("for", "notames").children("Notas del mes"),
-    h.textarea.class("textarea").id("notames").attr("rows", "3")
-      .attr("placeholder", closed ? "Sin notas para este mes." : "Escriba una nota para este mes…")
-      .attr("data-testid", "month-note")
-      .disabled(closed || model.savingNote)
-      .value(noteValue(model, s))
-      .on("input", ({ value }) => MonthPageMessage.UpdatedNote({ value })),
-    model.noteError !== null && Alert(h, errorText(model.noteError)),
-    !closed &&
-      h.div.class("inline-actions").children(
-        h.button.class("btn btn--outline").attr("type", "button").disabled(!dirty || model.savingNote)
-          .on("click", MonthPageMessage.ClickedSaveNote()).children(model.savingNote ? "Guardando…" : "Guardar nota"),
-        model.noteSaved && !dirty && Saved(h, "Nota guardada"),
-        dirty && !model.savingNote && h.span.class("small muted").children("Sin guardar")
-      )
-  )
-})
-
 const CloseSection = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) =>
   model.offline
     ? h.section.class("split").attr("data-testid", "close-section").children(
@@ -516,7 +466,7 @@ const MonthContent = MonthDef.fragment((h, model: MonthPageModel, view: MonthVie
     HistoryCard(h, view),
     ...view.payPeriods.map((p) => Split(h, model, s, p, view.expenses)),
     ExtraCard(h, model, view),
-    NotesSection(h, model, s),
+    NotesBoard(h, { key: `notes-${s.monthId}`, props: { scope: monthScope(s.monthId), title: "Notas del mes" } }),
     MoreSection(h, view),
     CloseSection(h, model, s)
   )
@@ -525,10 +475,6 @@ const MonthContent = MonthDef.fragment((h, model: MonthPageModel, view: MonthVie
 export const MonthPageNoDeps = MonthDef.make({
   init: () => ({
     rowError: null,
-    noteDraft: null,
-    savingNote: false,
-    noteSaved: false,
-    noteError: null,
     heroShader: "starting" as const,
     closeEffectDone: false,
     offline: false
@@ -538,18 +484,6 @@ export const MonthPageNoDeps = MonthDef.make({
       $.evolve({ rowError: null }).run(TogglePaid.make({ expenseId, paid })),
     SucceededTogglePaid: ($) => $.model,
     FailedTogglePaid: ($, { expenseId, error }) => $.evolve({ rowError: { expenseId, error } }),
-    UpdatedNote: ($, { value }) => $.evolve({ noteDraft: value, noteSaved: false, noteError: null }),
-    ClickedSaveNote: ($) => {
-      if ($.model.savingNote || $.model.noteDraft === null) return $.model
-      const note = $.model.noteDraft.trim()
-      return $.evolve({ savingNote: true, noteError: null }).run(
-        SaveMonthNote.make({ monthId: $.props.monthId, note: note === "" ? null : note })
-      )
-    },
-    SucceededSaveNote: ($) =>
-      $.evolve({ savingNote: false, noteSaved: true, noteDraft: (d) => (d === null ? d : d.trim()) }),
-    // The typed text stays in the box (not lost, not shown as saved) with the reason.
-    FailedSaveNote: ($, { error }) => $.evolve({ savingNote: false, noteError: error }),
     ChangedHeroShader: ($, { status }) => $.evolve({ heroShader: status }),
     // Done: drop ?efecto=cierre from the address, so a reload does not replay it.
     CompletedCloseEffect: ($) =>
@@ -589,7 +523,6 @@ export const MonthPage = MonthPageNoDeps.pipe(
     ListExtraIncome.layer,
     ListMonths.layer,
     GetMonthComparison.layer,
-    TogglePaid.layer,
-    SaveMonthNote.layer
+    TogglePaid.layer
   ])
 )

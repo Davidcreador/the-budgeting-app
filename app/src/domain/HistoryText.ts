@@ -3,6 +3,7 @@
 // the markup. Used by "Cambios de este gasto" (Editar gasto) and meant for the Historial screen.
 import type { HistoryEntry } from "./Budget.ts"
 import { costaRicaDate, crc, dayMonth, MONTH_NAMES, rate, usd, whenShort } from "./Format.ts"
+import { noteColorName } from "./Notes.ts"
 
 /**
  * One line of a change. Either a sentence (`text`), or a field change: optional `label`,
@@ -45,8 +46,17 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   actual_rate_date: "Fecha del tipo de cambio real",
   subs_usd: "Suscripciones",
   pay_date: "Fecha de pago",
-  default_amount_crc: "Monto base"
+  default_amount_crc: "Monto base",
+  body: "Texto",
+  color: "Color"
 }
+
+/** A note's text in one line, cut to `max` characters ("…"), for old → new lines. */
+export const noteSnippet = (text: unknown, max = 80): string => {
+  const t = asTextOrEmpty(text).replace(/\s+/g, " ").trim()
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t
+}
+const asTextOrEmpty = (v: unknown): string => (v === null || v === undefined ? "" : String(v))
 
 /** Fields that are bookkeeping, not something a person changed on purpose. */
 const SKIPPED = new Set(["sort_order", "base_synced", "base_expense_id", "month_id", "deleted_at", "closed_by", "rate_source"])
@@ -85,6 +95,10 @@ const valueText = (field: string, v: unknown, ctx: ChangeContext): string => {
       const t = asText(v)
       return t === null || t.trim() === "" ? "sin nota" : t
     }
+    case "body":
+      return noteSnippet(v) || "—"
+    case "color":
+      return asText(v) === null ? "—" : noteColorName(String(v))
     default:
       return asText(v) ?? "—"
   }
@@ -100,6 +114,9 @@ const createdLine = (entry: HistoryEntry): ChangeLine => {
   if (entry.tableName === "extra_income") {
     return { text: `Agregado · ${colonesOr(after("amount_crc"), "")}` }
   }
+  if (entry.tableName === "notes") {
+    return { text: `Agregada · ${noteColorName(String(after("color") ?? ""))}` }
+  }
   return { text: "Creado" }
 }
 
@@ -109,9 +126,9 @@ export const describeChange = (entry: HistoryEntry, ctx: ChangeContext = {}): Re
     case "created":
       return [createdLine(entry)]
     case "deleted":
-      return [{ text: "Eliminado" }]
+      return [{ text: entry.tableName === "notes" ? "Eliminada" : "Eliminado" }]
     case "restored":
-      return [{ text: "Restaurado" }]
+      return [{ text: entry.tableName === "notes" ? "Restaurada" : "Restaurado" }]
     case "updated": {
       const lines: Array<ChangeLine> = []
       for (const f of entry.fields) {
@@ -122,6 +139,8 @@ export const describeChange = (entry: HistoryEntry, ctx: ChangeContext = {}): Re
         if (SKIPPED.has(f.field)) continue
         if (f.field === "paid_at") {
           lines.push({ text: asText(f.after) !== null ? "Marcado como pagado" : "Desmarcado como pagado" })
+        } else if (f.field === "done_at" && entry.tableName === "notes") {
+          lines.push({ text: asText(f.after) !== null ? "Marcada como lista" : "Reabierta" })
         } else if (f.field === "closed_at") {
           lines.push({ text: asText(f.after) !== null ? "Mes cerrado" : "Mes reabierto" })
         } else {
@@ -153,6 +172,12 @@ export type HistoryKind =
   | "Mes cerrado"
   | "Mes reabierto"
   | "Deshecho"
+  | "Nota agregada"
+  | "Nota cambiada"
+  | "Nota lista"
+  | "Nota reabierta"
+  | "Nota eliminada"
+  | "Nota restaurada"
 
 /** The filter chip an entry belongs to ("Todo" shows all). */
 export type HistoryCategory = "agregados" | "cambios" | "eliminados"
@@ -162,8 +187,27 @@ export type HistoryTone = "add" | "edit" | "del" | "month"
 
 const closedAtField = (entry: HistoryEntry) => entry.fields.find((f) => f.field === "closed_at")
 
+const doneAtField = (entry: HistoryEntry) => entry.fields.find((f) => f.field === "done_at")
+
+const noteKind = (entry: HistoryEntry): HistoryKind => {
+  switch (entry.action) {
+    case "created":
+      return "Nota agregada"
+    case "deleted":
+      return "Nota eliminada"
+    case "restored":
+      return "Nota restaurada"
+    case "updated": {
+      const done = doneAtField(entry)
+      if (done !== undefined && entry.fields.length === 1) return asText(done.after) !== null ? "Nota lista" : "Nota reabierta"
+      return "Nota cambiada"
+    }
+  }
+}
+
 export const historyKind = (entry: HistoryEntry): HistoryKind => {
   if (entry.undoOf !== null) return entry.action === "restored" ? "Restaurado" : "Deshecho"
+  if (entry.tableName === "notes") return noteKind(entry)
   if (entry.tableName === "months") {
     if (entry.action === "created") return "Mes creado"
     const closed = closedAtField(entry)
@@ -182,11 +226,13 @@ export const historyKind = (entry: HistoryEntry): HistoryKind => {
 }
 
 export const historyCategory = (kind: HistoryKind): HistoryCategory =>
-  kind === "Agregado" || kind === "Mes creado" ? "agregados" : kind === "Eliminado" ? "eliminados" : "cambios"
+  kind === "Agregado" || kind === "Mes creado" || kind === "Nota agregada" ? "agregados"
+  : kind === "Eliminado" || kind === "Nota eliminada" ? "eliminados"
+  : "cambios"
 
 const tone = (kind: HistoryKind): HistoryTone =>
-  kind === "Agregado" || kind === "Restaurado" ? "add"
-  : kind === "Eliminado" ? "del"
+  kind === "Agregado" || kind === "Restaurado" || kind === "Nota agregada" || kind === "Nota restaurada" ? "add"
+  : kind === "Eliminado" || kind === "Nota eliminada" ? "del"
   : kind === "Mes creado" || kind === "Mes cerrado" || kind === "Mes reabierto" ? "month"
   : "edit"
 
@@ -250,6 +296,17 @@ export const historyItems = (
       items.push({ ...base, title: entry.rowName ?? "Mes", lines: [], detail: undefined })
       continue
     }
+    if (entry.tableName === "notes") {
+      // "“Pagar marchamo antes del 31…”", then what changed (text / colour); "lista" and
+      // "reabierta" are already in the kind.
+      items.push({
+        ...base,
+        title: `“${entry.rowName ?? "Nota"}”`,
+        lines: entry.action === "updated" ? describeChange(entry, ctx).filter((l) => l.text === undefined) : [],
+        detail: entry.monthId !== null ? "Nota del mes" : "Nota de la compra"
+      })
+      continue
+    }
     const name = entry.rowName ?? "—"
     const period = entry.rowPayPeriodId === null ? undefined : ctx.payPeriodLabel?.(entry.rowPayPeriodId)
     const where = entry.tableName === "extra_income"
@@ -308,7 +365,13 @@ const VERB: Readonly<Record<HistoryKind, string>> = {
   "Mes creado": "creó",
   "Mes cerrado": "cerró",
   "Mes reabierto": "reabrió",
-  "Deshecho": "deshizo un cambio en"
+  "Deshecho": "deshizo un cambio en",
+  "Nota agregada": "agregó la nota",
+  "Nota cambiada": "cambió la nota",
+  "Nota lista": "marcó como lista la nota",
+  "Nota reabierta": "reabrió la nota",
+  "Nota eliminada": "eliminó la nota",
+  "Nota restaurada": "restauró la nota"
 }
 
 /**
@@ -318,12 +381,14 @@ const VERB: Readonly<Record<HistoryKind, string>> = {
 export const remoteChangeText = (entry: HistoryEntry): { readonly text: string; readonly detail: string | undefined } => {
   const kind = historyKind(entry)
   const who = entry.changedByName ?? "Alguien"
-  const name = entry.tableName === "pay_periods"
+  const name = entry.tableName === "notes"
+    ? `“${entry.rowName ?? "…"}”`
+    : entry.tableName === "pay_periods"
     ? (entry.rowName ?? "un pago").replace("Pago ", "el pago del ")
     : entry.tableName === "months" && kind === "Cambio"
     ? `los datos de ${entry.rowName ?? "el mes"}`
     : entry.rowName ?? "un dato"
-  const first = kind === "Cambio" || kind === "Deshecho"
+  const first = kind === "Cambio" || kind === "Deshecho" || kind === "Nota cambiada"
     ? describeChange(entry).find((l) => l.text !== "Cambio")
     : undefined
   const detail = first === undefined

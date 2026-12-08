@@ -31,6 +31,7 @@ import { PlaceholderPage } from "./pages/PlaceholderPage.ts"
 import { BaseExpenseEditPage } from "./pages/gastos-base/BaseExpenseEditPage.ts"
 import { BaseExpensesPage } from "./pages/gastos-base/BaseExpensesPage.ts"
 import { MonthsPage } from "./pages/meses/MonthsPage.ts"
+import { NotePage } from "./pages/notas/NotePage.ts"
 import { CloseMonthPage } from "./pages/mes/cerrar/CloseMonthPage.ts"
 import { ComparePage } from "./pages/mes/comparar/ComparePage.ts"
 import { HistoryPage } from "./pages/mes/historial/HistoryPage.ts"
@@ -51,6 +52,8 @@ export const routeMonthId = (route: AppRoute): string | null =>
     GroceryList: () => null,
     GroceryListNew: () => null,
     GroceryListItem: () => null,
+    GroceryNoteNew: () => null,
+    GroceryNote: () => null,
     NewMonth: () => null,
     Months: () => null,
     NotFound: () => null,
@@ -62,6 +65,8 @@ export const routeMonthId = (route: AppRoute): string | null =>
     EditExpense: ({ params }) => params.monthId,
     EditExtra: ({ params }) => params.monthId,
     AddExtra: ({ params }) => params.monthId,
+    MonthNoteNew: ({ params }) => params.monthId,
+    MonthNote: ({ params }) => params.monthId,
     RealRate: ({ params }) => params.monthId,
     EditMonth: ({ params }) => params.monthId,
     CloseMonth: ({ params }) => params.monthId,
@@ -83,6 +88,8 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     EditExpense: () => "month" as const,
     EditExtra: () => "month" as const,
     AddExtra: () => "month" as const,
+    MonthNoteNew: () => "month" as const,
+    MonthNote: () => "month" as const,
     RealRate: () => "month" as const,
     EditMonth: () => "month" as const,
     CloseMonth: () => "month" as const,
@@ -99,6 +106,8 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     GroceryList: () => "super" as const,
     GroceryListNew: () => "super" as const,
     GroceryListItem: () => "super" as const,
+    GroceryNoteNew: () => "super" as const,
+    GroceryNote: () => "super" as const,
     Account: () => null,
     NotFound: () => null
   })
@@ -247,11 +256,16 @@ const UpdateNotice = AppDef.fragment((h, entry: HistoryEntry) => {
       detail !== undefined ? h.span.class("update-notice__detail").children(` (${detail})`) : "",
       h.span.class("update-notice__when").children(` · ${whenShort(entry.changedAt)}`)
     ),
-    entry.monthId !== null &&
-      h.a.class("update-notice__link").attr("href", AppRoute.MonthHistory.href({
-        params: { monthId: entry.monthId },
-        search: { cambio: String(entry.id) }
-      })).children("Ver"),
+    // A note: open it (its own history is there). Anything else of a month: its Historial entry.
+    entry.tableName === "notes"
+      ? h.a.class("update-notice__link").attr("href", entry.monthId !== null
+        ? AppRoute.MonthNote.href({ params: { monthId: entry.monthId, noteId: entry.rowId } })
+        : AppRoute.GroceryNote.href({ params: { noteId: entry.rowId } })).attr("data-testid", "update-notice-link").children("Ver")
+      : entry.monthId !== null &&
+        h.a.class("update-notice__link").attr("href", AppRoute.MonthHistory.href({
+          params: { monthId: entry.monthId },
+          search: { cambio: String(entry.id) }
+        })).children("Ver"),
     h.button.class("update-notice__close").attr("type", "button").attr("aria-label", "Cerrar aviso")
       .on("click", AppMessage.ClickedDismissUpdate()).children("×")
   )
@@ -329,6 +343,16 @@ const Screen = AppDef.fragment((h, route: AppRoute, user: User) =>
     GroceryListNew: () => GroceryProductPage(h, { key: "grocery-list-new", props: { place: "list-new", id: null } }),
     GroceryListItem: ({ params }) =>
       GroceryProductPage(h, { key: `grocery-item-${params.itemId}`, props: { place: "list-edit", id: params.itemId } }),
+    GroceryNoteNew: () => NotePage(h, { key: "grocery-note-new", props: { place: "trip", monthId: null, noteId: null } }),
+    GroceryNote: ({ params }) =>
+      NotePage(h, { key: `grocery-note-${params.noteId}`, props: { place: "trip", monthId: null, noteId: params.noteId } }),
+    MonthNoteNew: ({ params }) =>
+      NotePage(h, { key: `month-note-new-${params.monthId}`, props: { place: "month", monthId: params.monthId, noteId: null } }),
+    MonthNote: ({ params }) =>
+      NotePage(h, {
+        key: `month-note-${params.noteId}`,
+        props: { place: "month", monthId: params.monthId, noteId: params.noteId }
+      }),
     Account: () => AccountPage(h, { key: "account", props: { mode: h.props.mode, userId: user.id, name: user.name, email: user.email } }),
     Home: () => HomePage(h, { key: "home" }),
     SignIn: () => HomePage(h, { key: "home" }),
