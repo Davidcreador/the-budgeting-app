@@ -98,9 +98,3 @@ export const noteBodyError = (text: string): string | false => {
 
 /** A note long enough that its card is clamped: the card says "ver más". */
 export const isLongNote = (body: string): boolean => body.length > 160 || body.split("\n").length > 6
-
-/** Added in the last half minute: its card plays the short entrance animation. */
-export const isFreshNote = (note: Note, now: number = Date.now()): boolean => {
-  const created = Date.parse(note.createdAt)
-  return Number.isFinite(created) && now - created >= -5_000 && now - created < 30_000
-}

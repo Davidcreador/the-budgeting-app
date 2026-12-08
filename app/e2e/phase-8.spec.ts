@@ -87,7 +87,7 @@ const showBoard = async (page: Page) => {
   await expect(page.getByTestId("compare-card-detail").or(page.getByTestId("grocery-summary")).first()).not.toHaveText("Cargando…")
   await expect(page.getByText("Cargando extras…")).toHaveCount(0)
   await board(page).evaluate((el) => window.scrollTo(0, Math.round(el.getBoundingClientRect().top + window.scrollY - 80)))
-  await page.waitForTimeout(500) // the entrance of a note just added
+  await page.waitForTimeout(500) // let the scroll and the last refresh settle
 }
 
 const switchTo = async (page: Page, who: "David" | "Pau") => {
@@ -387,7 +387,7 @@ test("closed month: the notes are readable, every note action is gone, the edito
   const monthId = await createDecember(page)
   await addNote(page, "Pagar el marchamo antes del 31")
   const [note] = await localSql<{ id: string }>(page, "select id from public.notes")
-  await page.waitForTimeout(400) // the new note's short entrance
+  await page.waitForTimeout(400) // let the board settle
   // Pau closes it on her phone: the open screen follows (live update).
   await localCallAs(page, "Pau", "closeMonth", monthId)
   await expect(page.getByTestId("closed-notice")).toBeVisible()
@@ -668,7 +668,7 @@ test("reduced motion: notes lie flat and nothing animates (a new note, a note ma
   )
   expect(motion.length).toBeGreaterThan(4)
   for (const m of motion) expect(m).toMatch(/^none\|none\|0s$/)
-  // Without the preference, the same board tilts and the fresh note animates.
+  // Without the preference, the same board tilts (there is no note animation either way).
   await page.emulateMedia({ reducedMotion: "no-preference" })
   const tilted = await card(page, "Dos").evaluate((el) => getComputedStyle(el).rotate)
   expect(tilted).not.toBe("none")

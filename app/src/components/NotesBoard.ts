@@ -18,7 +18,7 @@ import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { whenShort } from "#domain/Format"
-import { isFreshNote, isLongNote, type Note, type NoteBoard, NoteScope } from "#domain/Notes"
+import { isLongNote, type Note, type NoteBoard, NoteScope } from "#domain/Notes"
 import { GetNoteBoard } from "#queries/NoteQueries"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -108,7 +108,7 @@ const lockedText = (scope: NoteScope, offline: boolean) =>
     : "Compra terminada: sus notas ya no se pueden cambiar."
 
 /** One paper note. */
-const NoteCard = NotesBoardDef.fragment((h, note: Note, readOnly: boolean, now: number) => {
+const NoteCard = NotesBoardDef.fragment((h, note: Note, readOnly: boolean) => {
   const done = note.doneAt !== null
   const busy = h.isRunning(ToggleNoteDone, { noteId: note.id })
   const long = isLongNote(note.body)
@@ -118,9 +118,7 @@ const NoteCard = NotesBoardDef.fragment((h, note: Note, readOnly: boolean, now: 
       "note",
       `note--${note.color}`,
       `tilt-${note.sortOrder % 4}`,
-      done && "is-done",
-      isFreshNote(note, now) && "note--fresh",
-      done && note.doneAt !== null && Date.parse(note.doneAt) > now - 30_000 && "note--just-done"
+      done && "is-done"
     ).attr("data-testid", "note-card").attr("data-note-id", note.id).attr("data-color", note.color)
       .attr("data-done", done ? "true" : "false").children(
         h.span.class("note__tape").attr("aria-hidden", "true"),
@@ -153,14 +151,13 @@ const NoteCard = NotesBoardDef.fragment((h, note: Note, readOnly: boolean, now: 
   )
 })
 
-const Grid = NotesBoardDef.fragment((h, notes: ReadonlyArray<Note>, readOnly: boolean, now: number, id?: string) =>
+const Grid = NotesBoardDef.fragment((h, notes: ReadonlyArray<Note>, readOnly: boolean, id?: string) =>
   h.ul.class("notes-board__grid").attr("role", "list").attr("id", id).children(
-    ...notes.map((note) => NoteCard(h, note, readOnly, now))
+    ...notes.map((note) => NoteCard(h, note, readOnly))
   ))
 
 const Board = NotesBoardDef.fragment((h, model: NotesBoardModel, board: NoteBoard) => {
   const readOnly = board.locked || model.offline
-  const now = Date.now()
   const kind = h.props.scope.kind
   const titleId = `notes-title-${kind}`
   const foldedId = `notes-folded-${kind}`
@@ -194,7 +191,7 @@ const Board = NotesBoardDef.fragment((h, model: NotesBoardModel, board: NoteBoar
               )
             )
           )
-        : shown.length > 0 && Grid(h, shown, readOnly, now),
+        : shown.length > 0 && Grid(h, shown, readOnly),
       folded.length > 0 &&
         h.button.class("btn btn--chip disclosure notes-board__fold").attr("type", "button")
           .attr("aria-expanded", model.showFolded ? "true" : "false")
@@ -203,7 +200,7 @@ const Board = NotesBoardDef.fragment((h, model: NotesBoardModel, board: NoteBoar
           .on("click", NotesBoardMessage.ToggledFolded())
           .children(model.showFolded ? "Ocultar listas" : `Ver listas (${board.doneCount})`),
       folded.length > 0 &&
-        (model.showFolded ? Grid(h, folded, readOnly, now, foldedId) : h.div.attr("id", foldedId).attr("hidden", ""))
+        (model.showFolded ? Grid(h, folded, readOnly, foldedId) : h.div.attr("id", foldedId).attr("hidden", ""))
     )
 })
 

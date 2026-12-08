@@ -324,15 +324,16 @@ checked; deterministic: two consecutive full runs leave `git status` clean):
 | Historial: a colour-only change by Pau is recorded (`in_overview = false`) and absent from "Todo"; "Nota eliminada", "Nota agregada", "Nota lista", "Nota cambiada" (Texto: old → new, Color: Amarillo → Celeste, "Nota del mes"); "Notas" lists the six note changes including "Color: Amarillo → Rosado", nothing else; axe clean; Agregados / Eliminados; Restaurar and Deshacer change the database | Historial: note changes read 'Nota agregada', 'Nota cambiada', 'Nota lista', 'Nota eliminada'; a colour-only change is only under 'Notas'; the filters and Deshacer / Restaurar work | `phase-8/11-historial-notes.png` (390×1560), `phase-8/12-historial-notes-filter.png` (390×1300) |
 | Live: a note Pau adds on her phone (local NOTIFY path) appears on David's open board without a reload (a `window` marker survives); the notice is two lines: "Pau agregó la nota" with Ver and ×, then "“Hoy cenamos donde mi mamá”"; her edit to a long text: "Pau cambió la nota" / "“Hoy cenamos donde mi mamá a las 7: llev…”" (the database's 40-character excerpt), no "→"; at 360 px, for a text change, a colour change, "marcó como lista" and "deshizo un cambio en", the first line is one line and the excerpt one line shown whole; "Ver" opens the note | live: a note Pau adds and edits on her phone appears on David's open board without a reload, with a short 'Actualizado' notice | `phase-8/13-live-note-on-the-board.png`, `phase-8/14-live-note-notice.png` |
 | **Data migration in the app**: the app opened on a database without the notes migrations (`?antes=20261208000100`), old-style notes written (month by Pau, audited; trip), then the new app opens the same IndexedDB database: both migrations run on open, the boards show the old texts as notes with their authors and colours, no `changes` rows, the editor says the note came from the old notes | data migration: the old 'Notas del mes' and 'Notas de esta compra' text become notes, with their author, and the boards show them | `phase-8/15-migrated-month-note.png` |
-| `prefers-reduced-motion`: no tilt, no animation, no transition on notes, tape or stamp; without it the same notes tilt | reduced motion: notes lie flat and nothing animates (a new note, a note marked lista) | – |
+| `prefers-reduced-motion`: no tilt, no animation, no transition on notes, tape or stamp; without it the same notes tilt (notes never animate) | reduced motion: notes lie flat and nothing animates (a new note, a note marked lista) | – |
 | Wide screen (1280 px): the board has the same left edge and width as "Más de este mes", two columns | wide screen: the board stays in the page column, like every other section | `phase-8/16-wide-board.png` (1280×900) |
 | Signed in as Pau from the start: her notes blue, David's yellow | signed in as Pau from the start: her default colour is blue, David's notes stay yellow | – |
 
 Determinism (`04-done-note.png` changed between two runs before this review): the cause and the fix are in
 `app/README.md` › Deterministic e2e runs (the notes' entrance and the stamp animated transforms; whether the "Lista"
-tap landed mid-animation left a neighbouring edge rasterised differently, up to 6 levels on a 2 px column; motion
-is now opacity only). Checked by tapping after 0, 50, 100, 150, 200, 250, 300, 450 and 1000 ms: all pictures within
-1 level of each other. The screenshot comparison (`shotIn`) was not changed.
+tap landed mid-animation left a neighbouring edge rasterised differently, up to 6 levels on a 2 px column).
+Opacity-only fades reduced it to ≤ 1 level when tapping after 0 to 1000 ms, but one full run still changed
+`16-wide-board.png` by 3 levels around the stamp and tape, so notes now have no animation at all. The screenshot
+comparison (`shotIn`) was not changed.
 
 Also covered elsewhere: the a11y sweep (axe, 360 / 390 / 430 / 1280 px, 44 px targets) now includes Mes with notes
 (five, three "lista" folded behind "Ver listas (3)", one long), Súper, and the note editor for a month and a trip

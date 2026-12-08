@@ -182,13 +182,14 @@ frozen clock nothing after the first sync reaches IndexedDB and a reload loses t
 the seconds/milliseconds of stored timestamps and the uuids (neither is on screen). Keep each screenshot
 within the first minute of its test (or after a `setClock`), or the minute shown could change.
 
-Animations must not move or scale anything (opacity only). Found with `phase-8/04-done-note.png`: the notes'
-entrance (translate + scale, replayed each time the board mounts within 30 s of a note's creation) and the "lista"
-stamp (scale 1.7, wider than its note) were still running when the test tapped "Lista"; depending on how far they
-had got when the tap's re-render landed, Chrome left a neighbouring edge rasterised slightly differently for good
-(the same 2 px column, up to 6 levels off), so the picture depended on machine load (reproduced by waiting 0 / 200 /
-600 / 1000 ms before the tap on the old build: two different stable pictures). With opacity-only motion, tapping
-after 0 to 1000 ms gives pictures within 1 level on a few dozen pixels, which `shotIn` already treats as the same.
+Notes have no animation. Found with `phase-8/04-done-note.png`: the notes' entrance (translate + scale, replayed
+each time the board mounted within 30 s of a note's creation) and the "lista" stamp (scale 1.7, wider than its note)
+were still running when the test tapped "Lista"; depending on how far they had got when the tap's re-render landed,
+Chrome left a neighbouring edge rasterised slightly differently for good (the same 2 px column, up to 6 levels off),
+so the picture depended on machine load (reproduced on the old build by waiting 0 / 200 / 600 / 1000 ms before the
+tap: two different stable pictures). Opacity-only fades shrank that to 1 level in that test, but a full run still
+produced a 3-level difference on the tilted tape / stamp of `16-wide-board.png`, so the fades were removed too
+(and the stamp is no longer rotated). Rule: no keyframe animation on tilted elements that end up in screenshots.
 
 ### Phase 5 additions (finishing layer, real services)
 
@@ -367,8 +368,7 @@ From the owner: notes should not be a text box that just gets saved; each note s
   editor is straight); "lista" = flat, colour drained to 35 %, a small "Lista · <who>" stamp, regular weight (never
   strikethrough). Two CSS columns inside the page column at every width (same left edge and width as the other
   sections). Long notes (> 160 characters or > 6 lines) are clamped to 8 lines with "ver más"; the editor shows the
-  whole text. Motion: `note--fresh` (created in the last 30 s) fades in; `note--just-done` fades its stamp in; both
-  **opacity only** (see "Deterministic e2e runs"); none under `prefers-reduced-motion` (no tilt either).
+  whole text. No motion on notes (see "Deterministic e2e runs"); under `prefers-reduced-motion` no tilt either.
   `components/notesPalette.test.ts` checks every colour at 4.5:1.
 - **History text**: `HistoryText` kinds `Nota agregada`, `Nota cambiada`, `Nota lista`, `Nota reabierta`,
   `Nota eliminada`, `Nota restaurada`; text changes show old → new cut to 80 characters. Historial chips: Todo,

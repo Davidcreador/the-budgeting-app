@@ -102,6 +102,11 @@ export interface LocalInspector {
    * the other person's phone. Used to prove live updates end to end.
    */
   readonly callAs: (userName: string, method: string, ...args: ReadonlyArray<unknown>) => Promise<unknown>
+  /**
+   * Waits until everything written so far is in IndexedDB (the database runs with relaxed
+   * durability, so a reload right after a write can otherwise lose it). For tests that reload.
+   */
+  readonly persist: () => Promise<void>
 }
 
 const USER_KEY = "presupuesto.localUser"
@@ -697,6 +702,10 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
           const effect = effectOf(method, args)
           if (effect === undefined) throw new Error(`not a Backend method: ${method}`)
           return Effect.runPromise(effect.pipe(Effect.provideService(ActingUser, user)))
+        },
+        persist: async () => {
+          await db.syncToFs()
+          await db.fs?.syncToFs(false)
         }
       }
       exposeInspector(inspector, "local")

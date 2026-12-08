@@ -6,9 +6,8 @@
    a hairline-and-soft shadow of the same weight as the app's cards, small paper corners with
    one corner a little rounder (the app's --radius-sm), as if it curled.
 
-   Motion: a short entrance for a new note, a stamp for a note just marked "lista"; the tilt is
-   static. Under prefers-reduced-motion: no tilt, no animation (base.css removes animations; the
-   tilt is removed here). */
+   No animation (see the note further down); the tilt is static. Under prefers-reduced-motion: no
+   tilt either. */
 
 /* ---- paper colours ---- */
 .note--yellow { --paper: var(--note-yellow); }
@@ -149,22 +148,13 @@
   border: 1.5px solid var(--color-accent); border-radius: 6px;
   color: var(--color-accent);
   font-size: var(--text-xs); font-weight: var(--weight-semibold);
-  rotate: -2deg;
 }
 .note__stamp svg { stroke: var(--color-accent); width: 12px; height: 12px; }
 
-/* Motion (none under reduced motion: base.css). Opacity only, so no layer is left behind
-   with a fractional offset when it ends (see docs: "Deterministic e2e runs"). */
-.note--fresh { animation: note-in 0.3s ease-out backwards; }
-.note--just-done .note__stamp { animation: stamp-in 0.3s ease-out backwards; }
-@keyframes note-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes stamp-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+/* No motion: a note is drawn in its final state at once. (Keyframe fades on new notes and on the
+   "lista" stamp were tried; even opacity-only, Chrome sometimes left the tilted note / tape edges
+   rasterised a little differently after they ended, so the same screen could give two pictures.
+   See app/README.md › Deterministic e2e runs.) */
 
 /* ---- the editor: the note itself, bigger, straight, with ruled lines ---- */
 .note--editor {
