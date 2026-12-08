@@ -8,7 +8,7 @@ const monthParams = { params: { monthId: Schema.String } }
 const fromMonth = { mes: Schema.optional(Schema.String) }
 
 /** Historial filter chips, as they appear in the URL. */
-export const HistoryFilter = Schema.Literals(["agregados", "cambios", "eliminados"])
+export const HistoryFilter = Schema.Literals(["agregados", "cambios", "eliminados", "notas"])
 export type HistoryFilter = typeof HistoryFilter.Type
 
 export const AppRoute = Route.union({

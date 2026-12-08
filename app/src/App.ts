@@ -247,7 +247,29 @@ const AccountBar = AppDef.fragment((h, user: User) => {
 
 /** Small "Actualizado" line: who changed what, from the history row; links to it in Historial. */
 const UpdateNotice = AppDef.fragment((h, entry: HistoryEntry) => {
-  const { detail, text } = remoteChangeText(entry)
+  const { detail, excerpt, text } = remoteChangeText(entry)
+  const link = entry.tableName === "notes"
+    // A note: open it (its own history is there). Anything else of a month: its Historial entry.
+    ? h.a.class("update-notice__link").attr("href", entry.monthId !== null
+      ? AppRoute.MonthNote.href({ params: { monthId: entry.monthId, noteId: entry.rowId } })
+      : AppRoute.GroceryNote.href({ params: { noteId: entry.rowId } })).attr("data-testid", "update-notice-link").children("Ver")
+    : entry.monthId !== null &&
+      h.a.class("update-notice__link").attr("href", AppRoute.MonthHistory.href({
+        params: { monthId: entry.monthId },
+        search: { cambio: String(entry.id) }
+      })).children("Ver")
+  const close = h.button.class("update-notice__close").attr("type", "button").attr("aria-label", "Cerrar aviso")
+    .on("click", AppMessage.ClickedDismissUpdate()).children("×")
+  // A note: two short lines, "Pau cambió la nota" (Ver ×), then the note's first words.
+  if (excerpt !== undefined) {
+    return h.div.class("update-notice", "update-notice--brief").attr("role", "status").attr("data-testid", "update-notice").children(
+      h.span.class("update-notice__dot").attr("aria-hidden", "true"),
+      h.span.class("update-notice__text").children(h.span.class("visually-hidden").children("Actualizado: "), text),
+      h.span.class("update-notice__excerpt").attr("data-testid", "update-notice-excerpt").children(excerpt),
+      link,
+      close
+    )
+  }
   return h.div.class("update-notice").attr("role", "status").attr("data-testid", "update-notice").children(
     h.span.class("update-notice__dot").attr("aria-hidden", "true"),
     h.span.class("update-notice__text").children(
@@ -256,18 +278,8 @@ const UpdateNotice = AppDef.fragment((h, entry: HistoryEntry) => {
       detail !== undefined ? h.span.class("update-notice__detail").children(` (${detail})`) : "",
       h.span.class("update-notice__when").children(` · ${whenShort(entry.changedAt)}`)
     ),
-    // A note: open it (its own history is there). Anything else of a month: its Historial entry.
-    entry.tableName === "notes"
-      ? h.a.class("update-notice__link").attr("href", entry.monthId !== null
-        ? AppRoute.MonthNote.href({ params: { monthId: entry.monthId, noteId: entry.rowId } })
-        : AppRoute.GroceryNote.href({ params: { noteId: entry.rowId } })).attr("data-testid", "update-notice-link").children("Ver")
-      : entry.monthId !== null &&
-        h.a.class("update-notice__link").attr("href", AppRoute.MonthHistory.href({
-          params: { monthId: entry.monthId },
-          search: { cambio: String(entry.id) }
-        })).children("Ver"),
-    h.button.class("update-notice__close").attr("type", "button").attr("aria-label", "Cerrar aviso")
-      .on("click", AppMessage.ClickedDismissUpdate()).children("×")
+    link,
+    close
   )
 })
 

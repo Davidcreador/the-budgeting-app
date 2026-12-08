@@ -5,13 +5,15 @@
 // The editor is itself a paper note: the text is written on it, the colour swatches under it
 // repaint it, "Guardar" keeps it and goes back to the board. An existing note also has
 // "Marcar como lista" / "Reabrir", "Eliminar nota" (in-page confirmation, soft delete) and
-// "Cambios de esta nota" (its own history, with Deshacer / Restaurar). A deleted note says so
-// and offers "Restaurar". Closed month / finished trip / offline: readable, nothing to press.
+// "Cambios de esta nota" (its own history, folded behind "Ver cambios (n)"; Deshacer on text,
+// colour and lista changes, Restaurar on a delete, nothing on the note's creation: deleting the
+// note is how it goes away). A deleted note says so and offers "Restaurar". Closed month /
+// finished trip / offline: readable, nothing to press.
 import { Backend } from "#backend/Backend"
 import { BackendError, type HistoryEntry } from "#domain/Budget"
 import { errorText, undoErrorText } from "#domain/Errors"
 import { whenShort } from "#domain/Format"
-import { changeByline, describeChange, historyKind, undoLabel } from "#domain/HistoryText"
+import { changeByline, noteChangeText, undoLabel } from "#domain/HistoryText"
 import {
   NOTE_COLORS,
   NOTE_MAX_LENGTH,
@@ -53,6 +55,7 @@ export const NoteMessage = UiSchema.TaggedEnum({
   ClickedRestore: {},
   SucceededRestore: {},
   FailedRestore: { error: BackendError },
+  ToggledChanges: {},
   ClickedUndo: { changeId: Schema.Number, label: Schema.String },
   SucceededUndo: { changeId: Schema.Number, label: Schema.String },
   FailedUndo: { changeId: Schema.Number, error: BackendError },
@@ -168,6 +171,8 @@ const NoteModel = Schema.Struct({
   restoreError: Schema.NullOr(BackendError),
   undoDone: Schema.Array(Schema.Struct({ changeId: Schema.Number, label: Schema.String })),
   undoErrors: Schema.Array(Schema.Struct({ changeId: Schema.Number, error: BackendError })),
+  /** "Ver cambios (n)" opened. Closed at first: the note comes first. */
+  showChanges: Schema.Boolean,
   offline: Schema.Boolean
 })
 type NoteModel = typeof NoteModel.Type
@@ -332,15 +337,27 @@ const Actions = NoteDef.fragment((h, model: NoteModel, note: Note) => {
   )
 })
 
-/** "Cambios de esta nota": who did what, with Deshacer / Restaurar where the database allows it. */
-const History = NoteDef.fragment((h, model: NoteModel, note: Note, readOnly: boolean) =>
-  h.section.class("split").attr("aria-labelledby", "note-changes-title").attr("data-testid", "note-changes").children(
-    h.div.class("split__head").children(
-      h.h2.class("section-title").attr("id", "note-changes-title").children("Cambios de esta nota"),
-      h.props.place === "month" && h.props.monthId !== null &&
-        h.a.class("text-link").attr("href", AppRoute.MonthHistory.href({ params: { monthId: h.props.monthId } })).children("Ver todo")
-    ),
-    AsyncResult.match(h.queries.history, {
+/** Deshacer / Restaurar for one entry of the note's history; none on the note's creation. */
+const undoFor = (entry: HistoryEntry, readOnly: boolean) =>
+  entry.action === "created" && entry.undoOf === null ? null : undoLabel(entry, readOnly)
+
+/**
+ * "Cambios de esta nota": closed behind "Ver cambios (n)" (a button with aria-expanded); open,
+ * who did what, each said once, with Deshacer / Restaurar where it makes sense.
+ */
+const History = NoteDef.fragment((h, model: NoteModel, note: Note, readOnly: boolean) => {
+  const history = h.queries.history
+  const count = AsyncResult.isSuccess(history) ? history.value.length : 0
+  return h.section.class("split note-changes").attr("aria-labelledby", "note-changes-title").attr("data-testid", "note-changes").children(
+    h.h2.class("section-title").attr("id", "note-changes-title").children("Cambios de esta nota"),
+    count > 0 &&
+        h.button.class("btn btn--chip disclosure").attr("type", "button")
+          .attr("aria-expanded", model.showChanges ? "true" : "false")
+          .attr("aria-controls", "note-changes-list")
+          .attr("data-testid", "note-changes-toggle")
+          .on("click", NoteMessage.ToggledChanges())
+          .children(model.showChanges ? "Ocultar cambios" : `Ver cambios (${count})`),
+    AsyncResult.match(history, {
       onInitial: () => Loading(h, "Cargando cambios…"),
       onFailure: () => Alert(h, "No se pudieron cargar los cambios."),
       onSuccess: ({ value }: { readonly value: ReadonlyArray<HistoryEntry> }) =>
@@ -350,35 +367,44 @@ const History = NoteDef.fragment((h, model: NoteModel, note: Note, readOnly: boo
               ? "Viene de las notas de antes (el cuadro de texto): desde entonces, sin cambios."
               : "Sin cambios todavía."
           )
-          : ChangeList(h, value.slice(0, 8).map((entry) => {
-            const label = undoLabel(entry, readOnly)
-            const undoneBy = entry.undoneBy === null ? undefined : value.find((e) => e.id === entry.undoneBy)
-            const error = model.undoErrors.find((x) => x.changeId === entry.id)?.error ?? null
-            const done = model.undoDone.find((x) => x.changeId === entry.id)?.label ?? null
-            const target = `nota “${entry.rowName ?? ""}”`
-            return {
-              key: String(entry.id),
-              lines: describeChange(entry),
-              byline: `${historyKind(entry)} · ${changeByline(entry)}`,
-              note: undoneBy !== undefined
-                ? `${undoneBy.action === "restored" ? "Restaurada" : "Deshecho"} después: ${changeByline(undoneBy)}`
-                : undefined,
-              undo: label === null
-                ? (error !== null || done !== null
-                  ? { label: "Deshacer" as const, target, onClick: NoteMessage.ClickedUndo({ changeId: entry.id, label: "Deshecho" }), busy: false, done, error: error !== null ? undoErrorText(error) : null }
-                  : null)
-                : {
-                  label,
-                  target,
-                  onClick: NoteMessage.ClickedUndo({ changeId: entry.id, label: label === "Restaurar" ? "Restaurada" : "Deshecho" }),
-                  busy: h.isRunning(UndoNoteChange, { changeId: entry.id }),
-                  done,
-                  error: error !== null ? undoErrorText(error) : null
-                }
-            }
-          }))
+          : !model.showChanges
+          ? h.div.attr("id", "note-changes-list").attr("hidden", "")
+          : h.div.class("stack stack--tight").attr("id", "note-changes-list").children(
+            ChangeList(h, value.map((entry) => {
+              const label = undoFor(entry, readOnly)
+              const undoneBy = entry.undoneBy === null ? undefined : value.find((e) => e.id === entry.undoneBy)
+              const error = model.undoErrors.find((x) => x.changeId === entry.id)?.error ?? null
+              const done = model.undoDone.find((x) => x.changeId === entry.id)?.label ?? null
+              const target = `nota “${entry.rowName ?? ""}”`
+              const { byline, lines } = noteChangeText(entry)
+              return {
+                key: String(entry.id),
+                lines,
+                byline,
+                note: undoneBy !== undefined
+                  ? `${undoneBy.action === "restored" ? "Restaurada" : "Deshecho"} después: ${changeByline(undoneBy)}`
+                  : undefined,
+                undo: label === null
+                  ? (error !== null || done !== null
+                    ? { label: "Deshacer" as const, target, onClick: NoteMessage.ClickedUndo({ changeId: entry.id, label: "Deshecho" }), busy: false, done, error: error !== null ? undoErrorText(error) : null }
+                    : null)
+                  : {
+                    label,
+                    target,
+                    onClick: NoteMessage.ClickedUndo({ changeId: entry.id, label: label === "Restaurar" ? "Restaurada" : "Deshecho" }),
+                    busy: h.isRunning(UndoNoteChange, { changeId: entry.id }),
+                    done,
+                    error: error !== null ? undoErrorText(error) : null
+                  }
+              }
+            })),
+            h.props.place === "month" && h.props.monthId !== null &&
+              h.a.class("text-link").attr("href", AppRoute.MonthHistory.href({ params: { monthId: h.props.monthId }, search: { filtro: "notas" } }))
+                .children("Ver las notas en el Historial")
+          )
     })
-  ))
+  )
+})
 
 const Existing = NoteDef.fragment((h, model: NoteModel, note: Note) => {
   const readOnly = note.locked || model.offline
@@ -425,6 +451,7 @@ export const NotePageNoDeps = NoteDef.make({
     restoreError: null,
     undoDone: [],
     undoErrors: [],
+    showChanges: false,
     offline: false
   }),
   update: {
@@ -469,6 +496,7 @@ export const NotePageNoDeps = NoteDef.make({
         : $.evolve({ restoring: true, restoreError: null }).run(RestoreNote.make({ noteId: $.props.noteId })),
     SucceededRestore: ($) => $.evolve({ restoring: false, touched: false }),
     FailedRestore: ($, { error }) => $.evolve({ restoring: false, restoreError: error }),
+    ToggledChanges: ($) => $.evolve({ showChanges: !$.model.showChanges }),
     ClickedUndo: ($, { changeId, label }) =>
       $.evolve({ undoErrors: (xs) => xs.filter((x) => x.changeId !== changeId) }).run(UndoNoteChange.make({ changeId, label })),
     // The note shows the values from before: reload it from the database.

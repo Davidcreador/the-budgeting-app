@@ -1,16 +1,19 @@
 // The notes board: a month's notes (Mes) or a shopping trip's notes (Súper), each one shown as
 // a paper note. One component for both places; the scope says which board it is.
 //
-//   - "+ Nueva nota" is a blank (dashed) note that opens the note editor (pages/notas/NotePage).
-//     With no notes it is the whole empty state.
-//   - Each note: its colour, a strip of tape, a slight static tilt, the text (long ones are
+//   - The header row: the title, "n pendientes · n listas" and a small "+ Nueva nota" link-button
+//     that opens the note editor (pages/notas/NotePage). With no notes, the board is only a
+//     short dashed "Nueva nota" line instead (the empty state).
+//   - Each note: its colour, a strip of tape, a barely-there static tilt, the text (long ones are
 //     clamped with "ver más"; the editor shows all of it), who wrote it and when, and a round
 //     "Lista" button. Tapping the note opens it in the editor.
-//   - A "lista" (done) note stays where it is, but lies flat, loses its colour and carries a
-//     "Lista" stamp with who marked it. (Not by crossing the text out: crossed-out text means
-//     "old value" in this app.)
+//   - A "lista" (done) note lies flat, loses its colour and carries a small "Lista" stamp with
+//     who marked it (not crossed out: crossed-out text means "old value" in this app). Done
+//     notes come after the open ones; past two they fold behind "Ver listas (n)" (a button with
+//     aria-expanded, closed at first).
 //   - Locked (closed month, finished trip) or offline: readable, no buttons, a short notice.
-// Everything shown comes from the database (month_notes / trip_notes, note_board_info).
+// Everything shown comes from the database, in its order: month_notes / trip_notes (open first,
+// then done; `folded`), note_board_info (the counts). The board neither sorts nor counts.
 import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
@@ -28,7 +31,8 @@ export const NotesBoardMessage = UiSchema.TaggedEnum({
   ClickedDone: { noteId: Schema.String, done: Schema.Boolean },
   SucceededDone: { noteId: Schema.String },
   FailedDone: { noteId: Schema.String, error: BackendError },
-  ChangedConnection: { online: Schema.Boolean }
+  ChangedConnection: { online: Schema.Boolean },
+  ToggledFolded: {}
 })
 
 /** "Lista" / "Reabrir" from the board. Queued per note so quick double taps apply in order. */
@@ -54,7 +58,9 @@ const NotesBoardModel = Schema.Struct({
   /** The last refused "Lista", shown above the board. */
   error: Schema.NullOr(BackendError),
   /** Supabase mode without network: read only. */
-  offline: Schema.Boolean
+  offline: Schema.Boolean,
+  /** "Ver listas (n)" opened. */
+  showFolded: Schema.Boolean
 })
 type NotesBoardModel = typeof NotesBoardModel.Type
 
@@ -147,50 +153,68 @@ const NoteCard = NotesBoardDef.fragment((h, note: Note, readOnly: boolean, now: 
   )
 })
 
+const Grid = NotesBoardDef.fragment((h, notes: ReadonlyArray<Note>, readOnly: boolean, now: number, id?: string) =>
+  h.ul.class("notes-board__grid").attr("role", "list").attr("id", id).children(
+    ...notes.map((note) => NoteCard(h, note, readOnly, now))
+  ))
+
 const Board = NotesBoardDef.fragment((h, model: NotesBoardModel, board: NoteBoard) => {
   const readOnly = board.locked || model.offline
   const now = Date.now()
-  const titleId = `notes-title-${h.props.scope.kind}`
+  const kind = h.props.scope.kind
+  const titleId = `notes-title-${kind}`
+  const foldedId = `notes-folded-${kind}`
   const empty = board.notes.length === 0
+  // The database's order and folding (month_notes / trip_notes): shown as they come.
+  const shown = board.notes.filter((n) => !n.folded)
+  const folded = board.notes.filter((n) => n.folded)
   return h.section.class("notes-board").attr("aria-labelledby", titleId).attr("data-testid", "notes-board")
-    .attr("data-scope", h.props.scope.kind).children(
+    .attr("data-scope", kind).children(
       h.div.class("notes-board__head").children(
-        h.h2.class("section-title").attr("id", titleId).children(h.props.title),
-        !empty && h.span.class("small muted").attr("data-testid", "notes-count").children(countLine(board))
+        h.div.class("notes-board__title").children(
+          h.h2.class("section-title").attr("id", titleId).children(h.props.title),
+          !empty && h.span.class("small muted").attr("data-testid", "notes-count").children(countLine(board))
+        ),
+        !empty && !readOnly &&
+          h.a.class("pill-link notes-board__new").attr("href", newNoteHref(h.props.scope)).attr("data-testid", "note-new")
+            .children(PlusIcon(h), "Nueva nota")
       ),
       readOnly && h.p.class("notice").attr("role", "status").attr("data-testid", "notes-locked").children(lockedText(h.props.scope, model.offline)),
       model.error !== null && Alert(h, errorText(model.error)),
-      h.div.class("notes-board__surface").children(
-        empty && readOnly
+      empty
+        ? readOnly
           ? h.p.class("notes-board__none muted").attr("data-testid", "notes-empty").children("Sin notas.")
-          : h.ul.class("notes-board__grid", empty && "is-empty").attr("role", "list").children(
-            !readOnly &&
-              h.li.key("new").class("notes-board__item", empty && "notes-board__item--wide").children(
-                h.a.class("note note--blank").attr("href", newNoteHref(h.props.scope))
-                  .attr("data-testid", empty ? "notes-empty" : "note-new").children(
-                    h.span.class("note--blank__plus").children(PlusIcon(h)),
-                    h.span.class("note--blank__title").children("Nueva nota"),
-                    empty &&
-                      h.span.class("note--blank__hint").children(
-                        h.props.scope.kind === "month"
-                          ? "Todavía no hay notas este mes. Un recordatorio, algo que hablar, una idea: cada nota va aparte."
-                          : "Todavía no hay notas para esta compra. Algo que no está en la lista, una oferta, un encargo."
-                      )
-                  )
-              ),
-            ...board.notes.map((note) => NoteCard(h, note, readOnly, now))
+          // The empty state: one short dashed line inviting the first note.
+          : h.a.class("notes-board__empty").attr("href", newNoteHref(h.props.scope)).attr("data-testid", "notes-empty").children(
+            h.span.class("notes-board__plus").children(PlusIcon(h)),
+            h.span.class("notes-board__empty-text").children(
+              h.strong.children("Nueva nota"),
+              h.span.class("muted").children(
+                kind === "month" ? "Todavía no hay notas este mes." : "Todavía no hay notas para esta compra."
+              )
+            )
           )
-      )
+        : shown.length > 0 && Grid(h, shown, readOnly, now),
+      folded.length > 0 &&
+        h.button.class("btn btn--chip disclosure notes-board__fold").attr("type", "button")
+          .attr("aria-expanded", model.showFolded ? "true" : "false")
+          .attr("aria-controls", foldedId)
+          .attr("data-testid", "notes-folded-toggle")
+          .on("click", NotesBoardMessage.ToggledFolded())
+          .children(model.showFolded ? "Ocultar listas" : `Ver listas (${board.doneCount})`),
+      folded.length > 0 &&
+        (model.showFolded ? Grid(h, folded, readOnly, now, foldedId) : h.div.attr("id", foldedId).attr("hidden", ""))
     )
 })
 
 export const NotesBoardNoDeps = NotesBoardDef.make({
-  init: () => ({ error: null, offline: false }),
+  init: () => ({ error: null, offline: false, showFolded: false }),
   update: {
     ClickedDone: ($, { done, noteId }) => $.evolve({ error: null }).run(ToggleNoteDone.make({ noteId, done })),
     SucceededDone: ($) => $.model,
     FailedDone: ($, { error }) => $.evolve({ error }),
-    ChangedConnection: ($, { online }) => $.evolve({ offline: !online })
+    ChangedConnection: ($, { online }) => $.evolve({ offline: !online }),
+    ToggledFolded: ($) => $.evolve({ showFolded: !$.model.showFolded })
   },
   subscriptions: () => [
     Subscription.make(

@@ -250,7 +250,10 @@ const MoreSection = MonthDef.fragment((h, view: MonthView) => {
         MoreLink(h, {
           href: AppRoute.MonthHistory.href({ params: { monthId }, search: { filtro: "eliminados" } }),
           title: `Eliminados (${deleted})`,
-          detail: deleted === 1 ? "1 gasto o extra eliminado: se puede restaurar." : `${deleted} gastos o extras eliminados: se pueden restaurar.`,
+          // Expenses, extra income and notes (HistorySummary.deletedCount).
+          detail: deleted === 1
+            ? "Un gasto, extra o nota que se puede restaurar."
+            : `${deleted} gastos, extras o notas que se pueden restaurar.`,
           testId: "deleted-link"
         }),
       MoreLink(h, {

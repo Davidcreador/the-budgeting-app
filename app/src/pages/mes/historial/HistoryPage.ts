@@ -1,7 +1,9 @@
 // "Historial" (#/mes/:monthId/historial?filtro=&cambio=): every change of the month, newest
 // first, grouped by day in Costa Rica time. Each entry: kind (Agregado / Cambio / Eliminado /
 // Restaurado / Mes creado / Mes cerrado / Mes reabierto / Deshecho), who, time, the row, and the
-// changed fields as old (crossed out) → new. Filter chips: Todo, Agregados, Cambios, Eliminados.
+// changed fields as old (crossed out) → new. Filter chips: Todo, Agregados, Cambios, Eliminados,
+// Notas. "Notas" shows every change of the month's notes; the others list only what the database
+// marks `in_overview` (a note whose colour alone changed is recorded, but is not news).
 //
 // "Deshacer" / "Restaurar" call the database's undo_change; the outcome ("Deshecho" /
 // "Restaurado") or the refusal reason shows next to the entry, and the undo appears as its
@@ -28,14 +30,15 @@ import { ChangeLineView, UndoControlView } from "#components/ChangeList"
 import { Alert, Loading, Page, PageHeader, TextLink } from "#components/Ui"
 import { AppRoute, HistoryFilter } from "../../../routes.ts"
 
-const Filter = Schema.Literals(["todo", "agregados", "cambios", "eliminados"])
+const Filter = Schema.Literals(["todo", "agregados", "cambios", "eliminados", "notas"])
 type Filter = typeof Filter.Type
 
 const FILTERS: ReadonlyArray<{ readonly id: Filter; readonly label: string }> = [
   { id: "todo", label: "Todo" },
   { id: "agregados", label: "Agregados" },
   { id: "cambios", label: "Cambios" },
-  { id: "eliminados", label: "Eliminados" }
+  { id: "eliminados", label: "Eliminados" },
+  { id: "notas", label: "Notas" }
 ]
 
 export const HistoryMessage = UiSchema.TaggedEnum({
@@ -168,15 +171,17 @@ const Timeline = HistoryDef.fragment((h, model: HistoryModel, view: MonthView, e
     : new Set([focus.id, focus.undoOf, focus.undoneBy].filter((x): x is number => x !== null))
   const items = focusIds !== null
     ? all.filter((i) => focusIds.has(i.entry.id))
-    : model.filter === "todo"
-    ? all
-    : all.filter((i) => i.category === (model.filter as HistoryCategory))
+    : model.filter === "notas"
+    ? all.filter((i) => i.entry.tableName === "notes")
+    : all.filter((i) => i.entry.inOverview && (model.filter === "todo" || i.category === (model.filter as HistoryCategory)))
   if (items.length === 0) {
     return h.p.class("card muted").attr("data-testid", "history-empty").children(
       entries.length === 0
         ? "Sin cambios todavía."
         : model.filter === "eliminados"
         ? "No hay nada eliminado en este mes."
+        : model.filter === "notas"
+        ? "Las notas de este mes no tienen cambios."
         : "No hay cambios de este tipo."
     )
   }
