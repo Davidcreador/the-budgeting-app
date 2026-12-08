@@ -25,7 +25,9 @@
 .notes-board__none { margin: 0 0 var(--space-4); text-align: center; }
 /* Notes of different heights flow down two columns (more on wide screens). */
 .notes-board__grid { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: var(--space-4); }
-.notes-board__item { break-inside: avoid; padding-top: 8px; margin-bottom: var(--space-6); }
+/* padding-top: room for the tape inside the item, so a column break never leaves a strip of
+   tape at the bottom of the previous column. */
+.notes-board__item { break-inside: avoid; padding-top: 14px; margin-bottom: var(--space-4); }
 .notes-board__item--wide { column-span: all; }
 .notes-board__grid.is-empty { columns: 1; }
 
@@ -44,7 +46,8 @@
     0 10px 16px -12px rgba(22, 33, 28, 0.45),
     inset 0 -18px 22px -22px rgba(22, 33, 28, 0.22);
   rotate: var(--tilt);
-  transition: rotate 0.3s ease, background-color 0.3s ease, box-shadow 0.3s ease;
+  /* No transitions: a note is drawn in its final state at once (the motion is the two
+     keyframe animations below), so nothing is ever caught half-way. */
 }
 /* A slightly different angle per note (from its place on the board, so it keeps its angle when
    other notes are added), as if pinned by hand. */
@@ -126,8 +129,10 @@
 .note__stamp svg { stroke: var(--color-accent); }
 
 /* Motion (none under reduced motion: base.css). */
-.note--fresh { animation: note-in 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.note--just-done .note__stamp { animation: stamp-in 0.36s cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+/* fill-mode backwards: once finished, the animation lets go of the element entirely (with
+   "both" the browser keeps it on its own layer, painted as it was mid-way). */
+.note--fresh { animation: note-in 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.note--just-done .note__stamp { animation: stamp-in 0.36s cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
 @keyframes note-in {
   from { opacity: 0; transform: translateY(-14px) scale(0.94); }
   to { opacity: 1; transform: none; }
@@ -159,7 +164,7 @@
 
 /* ---- the editor: the note itself, bigger, with ruled lines ---- */
 .note--editor {
-  --tilt: -0.6deg;
+  --tilt: 0deg;            /* straight while writing on it (the board's notes lean) */
   padding: var(--space-8) var(--space-6) var(--space-3);
   min-height: 0;
 }

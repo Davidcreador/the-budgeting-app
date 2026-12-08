@@ -412,7 +412,9 @@ test("Notas del mes: a note is written in the editor, saved explicitly with Guar
   const card = board.getByTestId("note-card")
   await expect(card).toHaveCount(1)
   await expect(card.getByTestId("note-body")).toHaveText("Aguinaldo llega el 20")
-  await board.scrollIntoViewIfNeeded()
+  // The same place on screen on every run: what loads around the board first, then scroll to it.
+  await expect(page.getByTestId("compare-card-detail")).not.toHaveText("Cargando…")
+  await board.evaluate((el) => window.scrollTo(0, Math.round(el.getBoundingClientRect().top + window.scrollY - 80)))
   await page.waitForTimeout(500) // the new note's entrance
   await shot(page, "11-month-note-saved", false)
 

@@ -43,6 +43,18 @@ const notesInDb = (page: Page) =>
      from public.notes n left join public.profiles p on p.id = n.created_by order by n.sort_order`
   )
 
+/**
+ * Puts the board at the same place on screen on every run: waits for what loads around it (the
+ * extras above, the comparison below), then scrolls its title to 80 px from the top.
+ */
+const showBoard = async (page: Page) => {
+  await expect(board(page)).toBeVisible()
+  await expect(page.getByTestId("compare-card-detail").or(page.getByTestId("grocery-summary")).first()).not.toHaveText("Cargando…")
+  await expect(page.getByText("Cargando extras…")).toHaveCount(0)
+  await board(page).evaluate((el) => window.scrollTo(0, Math.round(el.getBoundingClientRect().top + window.scrollY - 80)))
+  await page.waitForTimeout(500) // the entrance of a note just added
+}
+
 const switchTo = async (page: Page, who: "David" | "Pau") => {
   await page.getByRole("button", { name: `Cambiar a ${who}` }).click()
   await expect(page.getByTestId("current-user")).toHaveText(who)
@@ -58,7 +70,7 @@ test("Mes: an empty board invites the first note; David and Pau add notes in the
   await expect(empty).toContainText("Nueva nota")
   await expect(empty).toContainText("Todavía no hay notas este mes")
   await expect(board(page).getByTestId("note-card")).toHaveCount(0)
-  await board(page).scrollIntoViewIfNeeded()
+  await showBoard(page)
   await shot(page, "01-month-empty-board", false)
 
   // David: the editor is a note, yellow (his colour) until he picks another.
@@ -124,8 +136,7 @@ test("Mes: an empty board invites the first note; David and Pau add notes in the
   ])
   // Nothing goes to the old column any more.
   expect((await localSql(page, "select note from public.months where id = $1", [monthId]))[0]!.note).toBeNull()
-  await board(page).scrollIntoViewIfNeeded()
-  await page.waitForTimeout(500) // the entrance animation of the last note
+  await showBoard(page)
   await shot(page, "03-month-board-two-authors", false)
   expect(errors).toEqual([])
 })
@@ -157,15 +168,14 @@ test("a note: edit text and colour, Lista from the board, Reabrir in the editor,
   await expect(resolved).toHaveAttribute("data-done", "true")
   await expect(resolved.getByTestId("note-stamp")).toHaveText("Lista · David")
   await expect(board(page).getByTestId("notes-count")).toHaveText("1 pendiente · 1 lista")
-  // It settles flat (a 0.3 s transition), keeps its text un-crossed and readable.
+  // It lies flat, keeps its text un-crossed and readable.
   await expect.poll(() => resolved.evaluate((el) => {
     const s = getComputedStyle(el)
     const body = getComputedStyle(el.querySelector("[data-testid=note-body]")!)
     return { rotate: s.rotate, line: body.textDecorationLine, color: body.color }
   })).toEqual({ rotate: "0deg", line: "none", color: "rgb(58, 68, 63)" })
   expect((await localSql<{ done: boolean }>(page, "select done_at is not null as done from public.notes where id = $1", [luz!.id]))[0]!.done).toBe(true)
-  await board(page).scrollIntoViewIfNeeded()
-  await page.waitForTimeout(500)
+  await showBoard(page)
   await shot(page, "04-done-note", false)
 
   // Reabrir in the editor; its history says who did what.
@@ -301,8 +311,7 @@ test("Súper: the trip's board; the finished trip keeps its notes and the next o
   await page.getByTestId("tab-super").click()
   await addNote(page, "Hay 2x1 en café los jueves", "Durazno")
   await expect(board(page).getByTestId("note-card")).toHaveCount(2)
-  await board(page).scrollIntoViewIfNeeded()
-  await page.waitForTimeout(500)
+  await showBoard(page)
   await shot(page, "08-super-board", false)
   const [trip] = await localSql<{ id: string }>(page, "select id from public.grocery_trips where finished_at is null")
   const rows = await notesInDb(page)
@@ -398,7 +407,7 @@ test("live: a note Pau adds and edits on her phone appears on David's open board
   await expect(arrived.getByTestId("note-author")).toHaveText("Pauhoy 4:05 p. m.")
   const notice = page.getByTestId("update-notice")
   await expect(notice).toContainText("Actualizado · Pau agregó la nota “Hoy cenamos donde mi mamá” · hoy 4:05 p. m.")
-  await page.waitForTimeout(500)
+  await showBoard(page)
   await shot(page, "10-live-note-on-the-board", false)
   await page.evaluate(() => window.scrollTo(0, 0))
   await shot(page, "11-live-note-notice", false)
@@ -441,7 +450,7 @@ test("data migration: the old 'Notas del mes' and 'Notas de esta compra' text be
   await expect(migrated.getByTestId("note-body")).toHaveText("Aguinaldo llega el 20.\nNo olvidar el marchamo.")
   await expect(migrated.getByTestId("note-author")).toContainText("Pau")
   await expect(migrated).toHaveAttribute("data-color", "blue")
-  await board(page).scrollIntoViewIfNeeded()
+  await showBoard(page)
   await shot(page, "12-migrated-month-note", false)
   const rows = await localSql<{ body: string; by: string; imported_from: string; month_id: string | null; trip_id: string | null }>(page,
     `select n.body, p.name as by, n.imported_from, n.month_id, n.grocery_trip_id as trip_id
@@ -495,12 +504,11 @@ test("wide screen: the board uses the width, four columns of notes", async ({ pa
   for (const [body, color] of notes) await addNote(page, body, color)
   await card(page, "regalos").getByRole("button", { name: /^Lista: Comprar los regalos/ }).click()
   await page.setViewportSize({ width: 1280, height: 900 })
-  await board(page).scrollIntoViewIfNeeded()
+  await showBoard(page)
   const columns = await page.locator(".notes-board__grid").evaluate((el) => getComputedStyle(el).columnCount)
   expect(columns).toBe("4")
   const width = await board(page).evaluate((el) => el.getBoundingClientRect().width)
   expect(width).toBeGreaterThan(900)
-  await page.waitForTimeout(600)
   await shot(page, "13-wide-board", false)
   expect(errors).toEqual([])
 })
