@@ -39,6 +39,7 @@ import type {
   User
 } from "#domain/Budget"
 import type { GroceryList, GroceryProductInput, GroceryTarget, GroceryTrip } from "#domain/Groceries"
+import type { Note, NoteBoard, NoteInput, NoteScope } from "#domain/Notes"
 import { Context, type Effect, type Option, type Stream } from "effect"
 
 export type BackendMode = "local" | "supabase"
@@ -173,7 +174,7 @@ export interface BackendShape {
   /** month_history: newest first. */
   readonly getMonthHistory: (monthId: string) => Effect.Effect<ReadonlyArray<HistoryEntry>, BackendError>
   readonly getHistorySummary: (monthId: string) => Effect.Effect<HistorySummary, BackendError>
-  /** Base expense changes (month_id null), newest first. */
+  /** Base expense changes, newest first. */
   readonly getBaseHistory: Effect.Effect<ReadonlyArray<HistoryEntry>, BackendError>
   /** One change_history row by id (the "Actualizado" notice says who changed what). */
   readonly getChange: (changeId: number) => Effect.Effect<HistoryEntry, BackendError>
@@ -209,8 +210,6 @@ export interface BackendShape {
   readonly updateGroceryItem: (itemId: string, input: GroceryProductInput) => Effect.Effect<void, BackendError>
   /** Removes a product from the usual list (active false) or brings it back. */
   readonly setGroceryItemActive: (itemId: string, active: boolean) => Effect.Effect<void, BackendError>
-  /** The trip's own note (null or empty clears it). Refused once the trip is finished. */
-  readonly setGroceryTripNote: (tripId: string, note: string | null) => Effect.Effect<void, BackendError>
   /** The unpaid expenses of open months a trip can be noted on, food first. */
   readonly listGroceryTargets: Effect.Effect<ReadonlyArray<GroceryTarget>, BackendError>
   /**
@@ -222,6 +221,22 @@ export interface BackendShape {
     paidCrc: number | null,
     expenseId: string | null
   ) => Effect.Effect<void, BackendError>
+
+  // ---- notes ("notas", on a month or on a shopping trip) ----
+  /** The board: notes not deleted (newest first) with the open / done counts, lock and default colour. */
+  readonly getNoteBoard: (scope: NoteScope) => Effect.Effect<NoteBoard, BackendError>
+  /** One note, deleted or not (note_list). */
+  readonly getNote: (noteId: string) => Effect.Effect<Note, BackendError>
+  /** note_history: the note's own changes, newest first. */
+  readonly getNoteHistory: (noteId: string) => Effect.Effect<ReadonlyArray<HistoryEntry>, BackendError>
+  /** Adds a note on top of the board. Returns its id. Refused in a closed month / finished trip. */
+  readonly addNote: (scope: NoteScope, input: NoteInput) => Effect.Effect<string, BackendError>
+  /** Text and colour; only what changed is written (nothing changed = no write). */
+  readonly updateNote: (noteId: string, input: NoteInput) => Effect.Effect<void, BackendError>
+  /** "Lista" (the database stamps the time) / "Reabrir". */
+  readonly setNoteDone: (noteId: string, done: boolean) => Effect.Effect<void, BackendError>
+  readonly deleteNote: (noteId: string) => Effect.Effect<void, BackendError>
+  readonly restoreNote: (noteId: string) => Effect.Effect<void, BackendError>
 
   // ---- live updates ----
   /** Emits after every data change (own writes and remote ones). Queries refresh via Reactivity anyway. */

@@ -11,13 +11,14 @@ Colones are whole numbers (`bigint`); USD and rates are `numeric`. Ids are `gen_
   name from `allowed_emails.name`, else `raw_user_meta_data.name`/`full_name`, else the email local part.
 - `months`: a budget month. `period_start` is the first day of the month (unique). Salary in USD,
   planned BAC compra rate, optional actual rate, informational `subs_usd`, close stamp.
+  `months.note` is **deprecated** (see "Notes" below): kept for the record, no longer written by the app.
 - `pay_periods`: the two expense splits of a month, `slot` 30 or 15, one each per month.
 - `base_expenses`: the template copied into new months. Deactivate with `active = false`.
 - `expenses`: a month's expenses in a split. Planned `amount_crc`; real `actual_amount_crc` only
   while paid (never overwrites planned); `funded_by` salary or extra; optional link to a base expense;
   `base_synced` (trigger-maintained, see propagation); soft delete.
 - `extra_income`: income outside the salary for a month; soft delete.
-- `changes`: append-only history of every insert/update/delete on the five budgeting tables.
+- `changes`: append-only history of every insert/update/delete on the five budgeting tables and on `notes`.
   `undo_of` links a change made by `undo_change` to the change it undid.
 - `allowed_emails`: the email allowlist (second lock behind invite-only sign-up). Not reachable
   through the API at all.
@@ -26,7 +27,7 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
 
 ## Rules enforced in the database
 
-- **Audit**: trigger `t90_audit` on months, pay_periods, expenses, extra_income, base_expenses writes
+- **Audit**: trigger `t90_audit` on months, pay_periods, expenses, extra_income, base_expenses (and notes) writes
   one `changes` row per change with full `before`/`after` rows and `changed_by = auth.uid()`.
   On soft-deletable tables `deleted_at` null→value is `deleted`, value→null is `restored`.
   No-op updates (nothing but `updated_at` changed) write nothing. `changes.month_id` is the row's
@@ -186,7 +187,88 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
   `actual_amount_crc = paid` on it, an ordinary audited write refused in a closed month; then closes the trip.
 - Notes (migration `20261205000100_grocery_notes.sql`): `note` on a product (copied into the trip with the
   quantity and price, then changeable for that trip only) and on a trip (each trip its own; frozen with it).
+  The trip's `note` is **deprecated** since `20261208000100_notes.sql`: a trip's notes are rows of `notes`
+  (product notes are unchanged).
 - Access: household members only (RLS), no deletes. Not written to `changes`, on purpose.
+
+## Notes (migration `20261208000100_notes.sql`)
+
+Each note is its own row, shown as a paper note on the Mes board or the Súper board.
+
+- `notes`: `month_id` **or** `grocery_trip_id` (CHECK `notes_one_scope`: exactly one), `body` (trimmed of spaces
+  and line breaks by trigger; CHECK `notes_body_length`: not blank, at most 500 characters), `color`
+  (CHECK: `yellow`, `blue`, `green`, `pink`, `peach`; the app names them Amarillo, Celeste, Verde, Rosado,
+  Durazno), `done_at` ("lista"), `sort_order` (set on insert: the top of its board), `deleted_at` (soft
+  delete only), `imported_from` (only on notes made from the old text boxes), `created_by` / `updated_by`
+  (stamped from `auth.uid()`; client values ignored; `updated_by` moves only when something else changed),
+  `created_at` / `updated_at`.
+- **Default colour per person**: the column default is `note_default_color()`: the household members ranked by
+  `profiles.created_at`, then name, take yellow, blue, … So the first member (David) writes yellow and the second
+  (Pau) blue unless they pick another colour.
+- **Rules** (triggers `t10_fill`, `t20_guard`, `t30_no_hard_delete`, `t40_stamp`, `t90_audit`):
+  - a note cannot move to another month or trip;
+  - `done_at` is stamped by the database (`now()`), a client time is ignored; marking an already "lista" note keeps
+    its time;
+  - month notes follow the **closed-month lock** (insert / update / delete refused while the month is closed,
+    including undo); trip notes follow the **finished-trip freeze** (the rule `grocery_trips` and
+    `grocery_trip_items` follow): refused once the trip is finished;
+  - physical DELETE is refused (no privilege for app roles; the trigger stops the owner too);
+  - RLS: household members select / insert / update, like the budget tables; nobody else sees anything.
+- **History**: every create / edit / lista / reabrir / delete / restore is a `changes` row with who and when.
+  Month notes have `changes.month_id` = their month, so they appear in that month's Historial. Trip notes have
+  `changes.month_id` = null (like base expenses): they are recorded and undoable, shown in each note's own
+  history, but not in a month's Historial (grocery changes stay out of the budget's history, as decided for Súper).
+  `change_history.row_name` for a note is `note_excerpt(body)` (first 40 characters on one line, "…");
+  `updated_by`, `grocery_trip_id` and `imported_from` are bookkeeping and never listed in `fields`.
+- **Undo**: `undo_change` (redefined here, same behaviour otherwise) supports notes: an update writes back its
+  fields (`updated_by` is never written back nor compared), `created` soft-deletes, `deleted` ⇄ `restored`.
+- **Reads** (security invoker): `note_list` (every note, deleted ones too, with `created_by_name`,
+  `updated_by_name`, `done_by_name` = who last marked it "lista", from its history, and `locked` = month closed or
+  trip finished); `month_notes(month)` / `trip_notes(trip)` (the board; since `20261208000200`, see below);
+  `note_board_info(month, trip)` (`open_count`, `done_count`, `deleted_count`, `locked`, `default_color` for the
+  signed-in person); `note_history(note)`. Month `Eliminados (n)` counts deleted notes too.
+- **Realtime**: nothing new; note changes land in `changes`, which is already published.
+
+### The old text boxes (`months.note`, `grocery_trips.note`): deprecated
+
+Both columns stay (nothing is dropped) but the app no longer writes them (column comments say so).
+`import_legacy_notes()` (owner only; run once by the migration, safe to run again) makes one note from every
+non-empty old text, or several for a text over 500 characters (cut at a space after the 300th character, in
+order). Decisions:
+
+- **Author**: for a month, whoever made the **last recorded change of `months.note`** (from `changes`), else the
+  month's creator. For a trip, the trip's creator (whoever started it): trips are not in `changes`, so nothing
+  more precise exists. The note's colour is that author's default colour.
+- **Time** (`created_at` = `updated_at`): the time of that last recorded change of the note when there is one (more
+  precise than the month's `updated_at`, which also moves when the month is closed or its rate changes), else the
+  parent's `updated_at` (months and trips alike).
+- **No history noise**: the import switches the `notes` triggers off for its own insert (same transaction; they are
+  on again before it ends), so no "Nota agregada" by nobody appears in the Historial, and notes of closed months
+  and finished trips are brought over too. A migrated note's own history is empty; the editor says it came from
+  the old notes.
+- **Idempotent**: a piece is skipped when a note imported from the same box of the same month / trip with the same
+  text already exists (deleted or not). Running it again after the new app is live picks up a text typed in the old
+  app in the meantime as one more note, and never brings back an imported note that was deleted.
+
+Tests: `supabase/tests/notes.test.mjs` (6), including the import on a database built with every earlier migration.
+
+### Board order and a quieter history (migration `20261208000200_notes_quieter.sql`)
+
+Added after a design review; the first notes migration is left as it was (history stays linear). Writes no data.
+
+- **`note_board_list`** (view, security invoker): every note not deleted, as `note_list`, plus `board_position`
+  (1, 2, … per board: open notes first, newest first by `sort_order`; then the "lista" notes, the most recently
+  done first), `board_done_count` and `folded` (a "lista" note on a board with **more than two** "lista" notes: the
+  app shows it behind "Ver listas (n)", n = `note_board_info.done_count`). `month_notes(month)` /
+  `trip_notes(trip)` now return these rows ordered by `board_position` (dropped and created again: their return
+  type changed; same names, same parameters, same grants). The app neither sorts nor counts notes.
+- **`change_history.in_overview`** (new last column; `month_history` and `note_history` return it too): `false`
+  only for a note change whose only changed field is `color` (an undo of one included). The Historial's "Todo"
+  (and Agregados / Cambios / Eliminados) list `in_overview` entries; "Notas" lists every note change; the note's
+  own history lists everything. "Historial del mes" (n cambios, último …) counts `in_overview` entries.
+
+Tests: `supabase/tests/notes-quieter.test.mjs` (4), including the migration applied on a database that already has
+notes.
 
 ## Deviations from the spec
 
@@ -196,6 +278,9 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
 - `changes.month_id` has no FK to `months`, on purpose: history must outlive the rows.
 - A closed month rejects *every* update except reopening, including no-op updates.
 - Added `expenses.base_synced` and `changes.undo_of` (migrations `20261201000200`, `20261201000500`).
+- `notes.imported_from` (not in the notes request): marks the notes made from the old text boxes, so the import
+  is idempotent and the editor can say where the note came from. `note_list.done_by_name` (derived from history)
+  so a "lista" note names who marked it.
 - The test harness allowlists its two test emails before creating the test users (test data only).
 - Test stub `auth.uid()` uses `nullif(..., '')` because an unset GUC reads as `''` after a
   transaction, which would not cast to uuid. Supabase's real `auth.uid()` does the same.

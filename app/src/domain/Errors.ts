@@ -20,6 +20,10 @@ export const errorText = (error: BackendError): string => {
         ? "Este gasto está eliminado."
         : /duplicate key/.test(error.message)
         ? "Ese mes ya existe."
+        : /trip is finished/.test(error.message)
+        ? "Esta compra ya se terminó: ya no se puede cambiar."
+        : /notes_body_length/.test(error.message)
+        ? "La nota no puede quedar vacía ni pasar de 500 caracteres."
         : "Los datos no son válidos."
     case "unsupported":
       return "Esto no se puede hacer aquí."
@@ -43,6 +47,10 @@ export const undoErrorText = (error: BackendError): string => {
   switch (error.reason) {
     case "closed":
       return "No se puede deshacer: el mes está cerrado. Reábralo primero."
+    case "invalid":
+      return /trip is finished/.test(error.message)
+        ? "No se puede deshacer: la compra ya se terminó."
+        : errorText(error)
     case "conflict":
       return /not deleted/.test(error.message)
         ? "Ya estaba restaurado."

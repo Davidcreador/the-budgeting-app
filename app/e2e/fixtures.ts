@@ -66,6 +66,12 @@ export const localSql = async <R = Record<string, unknown>>(page: Page, query: s
     [query, params] as const
   )) as ReadonlyArray<R>
 
+/** Waits until the browser's local database has written everything to IndexedDB (before a reload). */
+export const localPersist = async (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { __presupuestoLocal: { persist: () => Promise<void> } }).__presupuestoLocal.persist()
+  )
+
 /** A Backend method run as the signed-in user, like the app does (the app refreshes). */
 export const localCall = async (page: Page, method: string, ...args: ReadonlyArray<unknown>) =>
   page.evaluate(

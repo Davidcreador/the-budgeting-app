@@ -51,15 +51,17 @@ src/
                      messages, HistoryText.ts Spanish text for history entries)
   backend/           Backend service, LocalBackend, SupabaseBackend, rows.ts, sql.ts, select.ts (+ LocalBackend.test.ts)
   queries/           Query.Service definitions over the Backend (BudgetQueries.ts)
-  components/        shared view functions (Ui.ts, ChangeList.ts) and small components (InstallCard.ts)
+  components/        shared view functions (Ui.ts, ChangeList.ts) and small components (InstallCard.ts, NotesBoard.ts)
   pages/             one file per route, folders mirror the URL: HomePage.ts (#/), mes/MonthPage.ts,
                      mes/agregar/AddExpensePage.ts, mes/gasto/EditExpensePage.ts, mes/extra/ExtraPage.ts
                      (add + edit extra), mes/tipo-de-cambio/RealRatePage.ts, mes/editar/EditMonthPage.ts,
                      mes/historial/HistoryPage.ts, mes/cerrar/CloseMonthPage.ts, mes/comparar/ComparePage.ts,
                      meses/MonthsPage.ts, gastos-base/BaseExpensesPage.ts + BaseExpenseEditPage.ts,
-                     nuevo-mes/NewMonthPage.ts, entrar/SignInPage.ts, PlaceholderPage.ts (only "not found" now)
+                     nuevo-mes/NewMonthPage.ts, entrar/SignInPage.ts, notas/NotePage.ts (the note editor),
+                     super/*, PlaceholderPage.ts (only "not found" now)
   pwa/               install prompt service, service worker registration
-  styles/            tokens.css (design tokens), base.css (layout), components.css (shared classes), fonts.css
+  styles/            tokens.css (design tokens), base.css (layout), components.css (shared classes), notes.css
+                     (paper notes), fonts.css
 e2e/                 Playwright tests (phase-1..4.spec.ts) + fixtures (screenshots -> docs/evidence/phase-N/)
 ```
 
@@ -102,11 +104,12 @@ imports elsewhere, with `.ts` extensions.
   refused save never leaves a half-saved state.
 - Queries: `GetExpense` (includes deleted rows), `ListExtraIncome` (not deleted).
 - `MonthPage` now has `MonthPageMessage` with `TogglePaid` (mode `queue`, `group: ["expenseId"]`; the button is
-  disabled while `h.isRunning(TogglePaid, { expenseId })`) and `SaveMonthNote`. Its view helpers are
+  disabled while `h.isRunning(TogglePaid, { expenseId })`) (`SaveMonthNote` and the notes text box were replaced
+  by the notes board in the notes phase, see "Notes as paper notes" below). Its view helpers are
   `MonthDef.fragment`s; add the close action (agent 3) the same way. Test ids used by e2e: `expense-row`
   (+ `data-expense-id`), `toggle-paid`, `split-left`, `split-paid-count`, `row-amount`, `row-plan`,
   `row-previous`, `row-note`, `row-extra`, `extra-*`, `real-rate-action`, `rate-planned`, `rate-actual`,
-  `notes`, `saved`, `closed-notice` (the "Mes cerrado" notice), `closed-month` (the "Mes cerrado por …" line).
+  `saved`, `closed-notice` (the "Mes cerrado" notice), `closed-month` (the "Mes cerrado por …" line).
 - Shared view functions in `Ui.ts`: `TextField` (label + input + error + hint, `big` for the ₡ style),
   `ChoiceGroup` (big `aria-pressed` buttons), `SwitchRow` (`role="switch"`), `FieldError`, `ClosedNotice`,
   `Saved`, `NoteIcon`. They are generic over the message type: pass the message (or `(value) => message`),
@@ -178,6 +181,15 @@ Do NOT use `clock.setFixedTime`: Emscripten's IDBFS persists only files whose mt
 frozen clock nothing after the first sync reaches IndexedDB and a reload loses the data. What still varies:
 the seconds/milliseconds of stored timestamps and the uuids (neither is on screen). Keep each screenshot
 within the first minute of its test (or after a `setClock`), or the minute shown could change.
+
+Notes have no animation. Found with `phase-8/04-done-note.png`: the notes' entrance (translate + scale, replayed
+each time the board mounted within 30 s of a note's creation) and the "lista" stamp (scale 1.7, wider than its note)
+were still running when the test tapped "Lista"; depending on how far they had got when the tap's re-render landed,
+Chrome left a neighbouring edge rasterised slightly differently for good (the same 2 px column, up to 6 levels off),
+so the picture depended on machine load (reproduced on the old build by waiting 0 / 200 / 600 / 1000 ms before the
+tap: two different stable pictures). Opacity-only fades shrank that to 1 level in that test, but a full run still
+produced a 3-level difference on the tilted tape / stamp of `16-wide-board.png`, so the fades were removed too
+(and the stamp is no longer rotated). Rule: no keyframe animation on tilted elements that end up in screenshots.
 
 ### Phase 5 additions (finishing layer, real services)
 
@@ -308,12 +320,73 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
   four places: `trip-new`, `trip-edit`, `list-new`, `list-edit`), `GroceryListPage` (`#/super/lista`),
   `GroceryFinishPage` (`#/super/terminar`). The bottom bar has five tabs; the fourth is labelled "Base".
 - **Notes** (migration `20261205000100_grocery_notes.sql`): `note` on `grocery_items`, `grocery_trip_items` and
-  `grocery_trips`. The product form has "Nota (opcional)"; lines show it (`grocery-note`). `GroceriesPage` has
-  "Notas de esta compra" (`grocery-notes`, `grocery-note-box`, `SaveGroceryNote` → `Backend.setGroceryTripNote`),
-  with the same draft / "Guardar nota" pattern as the month's notes. `grocery_add_to_trip` takes `p_note`.
+  `grocery_trips`. The product form has "Nota (opcional)"; lines show it (`grocery-note`). `grocery_add_to_trip`
+  takes `p_note`. The trip's own text box ("Notas de esta compra", `SaveGroceryNote`, `setGroceryTripNote`) was
+  replaced by the trip's notes board (see "Notes as paper notes"); `grocery_trips.note` is deprecated.
 - Test ids: `tab-super`, `grocery-line` (+ `data-line-id`), `grocery-toggle`, `grocery-progress`,
   `grocery-total|in-cart|left`, `grocery-pending`, `grocery-once`, `grocery-finish`, `grocery-list-item`,
   `grocery-list-count|total`, `grocery-target`, `finish-progress|in-cart|missing`.
+
+### Notes as paper notes (evidence `docs/evidence/phase-8/`)
+
+From the owner: notes should not be a text box that just gets saved; each note should look like a note.
+
+- **Database**: migration `20261208000100_notes.sql` (see `docs/data-model.md` › Notes): `notes` (one per note, on a
+  month or a trip), audited, locked with its closed month / finished trip, undoable; reads `month_notes`,
+  `trip_notes`, `note_board_info`, `note_list`, `note_history`. The old `months.note` / `grocery_trips.note`
+  texts were turned into notes by the migration and are no longer written.
+  Then `20261208000200_notes_quieter.sql`: `month_notes` / `trip_notes` return `note_board_list` rows (open first,
+  "lista" last, `folded` past two "lista" notes) and `change_history.in_overview` (false for a colour-only note
+  change). Order, folding and counts come from these reads; the board does not sort or count.
+- **Domain / Backend**: `domain/Notes.ts` (`Note`, `NoteBoard`, `NoteScope` = `{ kind: "month", monthId }` |
+  `{ kind: "trip", tripId }`, colours with their Spanish names, the 500-character check), `backend/noteRows.ts`,
+  `queries/NoteQueries.ts` (`GetNoteBoard`, `GetNote`, `GetNoteHistory`), the `notes` block of `Backend.ts`.
+  Supabase mode: boards, notes and note histories are kept for offline reading; **note writes are refused
+  offline** (BackendError `offline`), like every write on the Mes screen; grocery ticks stay the only queued write.
+- **One board for both places**: `components/NotesBoard.ts` (props `scope`, `title`) is used by `MonthPage`
+  ("Notas del mes", where the text box was) and `GroceriesPage` ("Notas de esta compra", also on an empty list).
+  Header row: the title, "n pendientes · n listas" and, with at least one note, a small "+ Nueva nota" pill
+  (`note-new`). With no notes the board is one short dashed line ("Nueva nota" / "Todavía no hay notas este mes.",
+  `notes-empty`). Each note is an `<article>` whose link (`note-open`, stretched over the card) opens the editor and
+  whose round button (`note-done`, `aria-pressed`, "Lista: …") marks it done (`ToggleNoteDone`, queued per note).
+  "Lista" notes come after the open ones; the ones the database marks `folded` (more than two "lista" notes) sit
+  behind "Ver listas (n)" (`notes-folded-toggle`, a button with `aria-expanded` / `aria-controls`, closed at first).
+  Locked (closed month, finished trip) or offline: no "Nueva nota", no "Lista" buttons, a notice (`notes-locked`);
+  the fold still opens.
+- **Editor**: `pages/notas/NotePage.ts`, routes `MonthNoteNew` (`#/mes/:monthId/notas/nueva`), `MonthNote`
+  (`#/mes/:monthId/notas/:noteId`), `GroceryNoteNew` (`#/super/notas/nueva`), `GroceryNote`
+  (`#/super/notas/:noteId`). Saving / deleting leave with `Leave` (back gesture as on the other forms). Read only:
+  the text as a paragraph (`note-read`), no swatches or buttons. "Cambios de esta nota" is folded behind
+  "Ver cambios (n)" (`note-changes-toggle`, `aria-expanded`); open, each entry says what happened once
+  (`HistoryText.noteChangeText`: "Marcada como lista" / "David · hoy 3:41 p. m.", no "Nota lista" under it), with
+  Deshacer on text / colour / lista changes, Restaurar on a delete, and nothing on the note's creation (deleting the
+  note removes it). A month note links to the Historial's "Notas" filter.
+- **Look** (`styles/notes.css`, colours in `tokens.css` › `--note-*`): the notes sit on the page ground like any
+  other section (no board panel). Slightly muted paper colours, a kraft tape strip, a hairline plus a soft shadow (as
+  light as the app's cards), small paper corners with the bottom-right one at `--radius-sm` (curled), a barely-there
+  static tilt per note (at most 0.5°, `tilt-<sort_order % 4>`, so a note keeps its angle when others are added; the
+  editor is straight); "lista" = flat, colour drained to 35 %, a small "Lista · <who>" stamp, regular weight (never
+  strikethrough). Two CSS columns inside the page column at every width (same left edge and width as the other
+  sections). Long notes (> 160 characters or > 6 lines) are clamped to 8 lines with "ver más"; the editor shows the
+  whole text. No motion on notes (see "Deterministic e2e runs"); under `prefers-reduced-motion` no tilt either.
+  `components/notesPalette.test.ts` checks every colour at 4.5:1.
+- **History text**: `HistoryText` kinds `Nota agregada`, `Nota cambiada`, `Nota lista`, `Nota reabierta`,
+  `Nota eliminada`, `Nota restaurada`; text changes show old → new cut to 80 characters. Historial chips: Todo,
+  Agregados, Cambios, Eliminados (these list only `inOverview` entries: a colour-only note change is left out) and
+  Notas (every change of the month's notes; `?filtro=notas`). "Historial del mes" counts `inOverview` entries. The
+  "Actualizado" notice for a note is two lines (`update-notice--brief`): "Pau cambió la nota" (or "agregó la nota",
+  "cambió el color de", "marcó como lista", …) with "Ver" and ×, then the note's first 40 characters
+  (`change_history.row_name`, `update-notice-excerpt`); no old → new text and no time ("Actualizado" is read out
+  to screen readers, not shown). "Ver" opens the note.
+- **Eliminados (n)** on Mes counts deleted expenses, extras and notes ("Un gasto, extra o nota que se puede
+  restaurar."); Historial › Eliminados lists a deleted note with Restaurar like any deleted row.
+- **Test mode** `?antes=<migration prefix>` (local mode only, `select.ts`): open the local database with only the
+  migrations before it, to test a migration on an existing database (the next open without it applies the rest).
+- Test ids: `notes-board` (+ `data-scope`), `notes-count`, `notes-empty`, `notes-locked`, `note-new`, `note-card`
+  (+ `data-note-id`, `data-color`, `data-done`), `note-open`, `note-body`, `note-more`, `note-author`, `note-stamp`,
+  `note-done`, `note-editor`, `note-paper`, `note-text`, `note-read`, `note-count`, `note-colors`,
+  `note-color-<key>`, `note-save`, `note-toggle-done`, `note-restore`, `note-deleted`, `note-changes`,
+  `note-changes-toggle`, `note-no-changes`, `notes-folded-toggle`, `update-notice-link`, `update-notice-excerpt`.
 
 ## Gotchas (Effect UI and friends)
 

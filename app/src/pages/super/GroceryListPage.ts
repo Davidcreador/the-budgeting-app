@@ -48,13 +48,14 @@ export const GroceryListPageNoDeps = Html.component({
               ...value.items.map((item) =>
                 h.a.key(item.id).class("row row__link").attr("data-testid", "grocery-list-item")
                   .attr("href", AppRoute.GroceryListItem.href({ params: { itemId: item.id } }))
-                  .attr("aria-label", `${item.name}${item.priceCrc !== null ? `, ${crc(item.priceCrc)}` : ""}. Editar`).children(
+                  .children(
                     h.span.class("grocery-name").children(
                       h.span.class("row__name").children(item.name),
                       item.quantity !== null && h.span.class("small muted").children(item.quantity),
                       item.note !== null && h.span.class("grocery-note").attr("data-testid", "grocery-note").children(item.note)
                     ),
                     item.priceCrc !== null && h.span.class("row__amount").children(crc(item.priceCrc)),
+                    h.span.class("visually-hidden").children(". Editar"),
                     ChevronIcon(h)
                   )
               ),

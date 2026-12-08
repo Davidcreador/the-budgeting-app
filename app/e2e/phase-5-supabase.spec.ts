@@ -148,7 +148,11 @@ test("offline (network failure simulated): the last loaded month opens read-only
   for (const toggle of await toggles.all()) await expect(toggle).toBeDisabled()
   await expect(page.getByRole("link", { name: "Agregar gasto" })).toHaveCount(0)
   await expect(page.getByTestId("real-rate-action")).toHaveCount(0)
-  await expect(page.getByTestId("month-note")).toBeDisabled()
+  // The month's notes, from the saved copy: readable, nothing to press.
+  await expect(page.getByTestId("notes-board").getByTestId("note-body")).toHaveText("Aguinaldo llega el 20")
+  await expect(page.getByTestId("notes-locked")).toHaveText("Sin conexión: las notas se pueden leer, pero no cambiar.")
+  await expect(page.getByTestId("notes-board").getByRole("button")).toHaveCount(0)
+  await expect(page.getByTestId("notes-board").getByRole("link", { name: /Nueva nota/ })).toHaveCount(0)
   await expect(page.getByTestId("close-action")).toHaveCount(0)
   await expect(page.getByTestId("close-section")).toContainText("Sin conexión")
   expect(await axeViolations(page)).toEqual([])

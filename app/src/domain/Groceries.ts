@@ -48,8 +48,6 @@ export const GroceryTrip = Schema.Struct({
   totalEstimated: Schema.Number,
   inCart: Schema.Number,
   leftToBuy: Schema.Number,
-  /** The trip's own note; a new trip starts with none. */
-  note: Schema.NullOr(Schema.String),
   items: Schema.Array(GroceryTripItem),
   /** Ticks made without signal that have not reached the database yet. */
   pendingSync: Schema.Number

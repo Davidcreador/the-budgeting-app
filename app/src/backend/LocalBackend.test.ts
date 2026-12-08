@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { Backend, type BackendShape } from "./Backend.ts"
 import { LOCAL_USERS, makeLocalBackend, memoryKeyStore, openLocalDatabase } from "./LocalBackend.ts"
 import { sqlSources } from "./sql.ts"
+import { monthScope, tripScope } from "#domain/Notes"
 
 const [DAVID, PAU] = LOCAL_USERS
 
@@ -152,15 +153,14 @@ describe("LocalBackend months", () => {
     expect(await run(backend.previewSalaryCrc(3975, 440.5))).toBe(1_750_988)
   })
 
-  it("updates the month (real rate switches Quedarían), note, pay dates; closes and reopens", async () => {
+  it("updates the month (real rate switches Quedarían), pay dates; closes and reopens", async () => {
     const { backend, monthId } = await signedInWithDecember()
-    await run(backend.updateMonth(monthId, { actualRate: 440.5, actualRateDate: "2026-11-30", note: "Aguinaldo", subsUsd: 150 }))
+    await run(backend.updateMonth(monthId, { actualRate: 440.5, actualRateDate: "2026-11-30", subsUsd: 150 }))
     let s = await run(backend.getMonthSummary(monthId))
     expect(s.actualRate).toBe(440.5)
     expect(s.salaryCrcActual).toBe(1_750_988)
     expect(s.remainingRateSource).toBe("actual")
     expect(s.remaining).toBe(1_750_988 - s.totalExpensesSalary)
-    expect(s.note).toBe("Aguinaldo")
     expect(s.subsUsd).toBe(150)
 
     const [p30] = await run(backend.getPayPeriods(monthId))
@@ -172,7 +172,7 @@ describe("LocalBackend months", () => {
     s = await run(backend.getMonthSummary(monthId))
     expect(s.closedAt).not.toBeNull()
     expect(s.closedByName).toBe("Pau")
-    expect((await fail(backend.updateMonth(monthId, { note: "x" }))).reason).toBe("closed")
+    expect((await fail(backend.updateMonth(monthId, { subsUsd: 1 }))).reason).toBe("closed")
     expect((await fail(backend.closeMonth(monthId))).reason).toBe("not_found")
     await run(backend.reopenMonth(monthId))
     expect((await run(backend.getMonthSummary(monthId))).closedAt).toBeNull()
@@ -449,13 +449,13 @@ describe("LocalBackend live updates", () => {
     reactivity.registerUnsafe(["budget"], () => invalidations++)
     const notices = Effect.runFork(Stream.runCollect(Stream.take(backend.changes, 2)))
     await new Promise((r) => setTimeout(r, 10))
-    await run(backend.updateMonth(monthId, { note: "uno" }))
+    await run(backend.updateMonth(monthId, { subsUsd: 100 }))
     await run(backend.closeMonth(monthId))
     const got = await Effect.runPromise(Fiber.join(notices))
     expect(got.map((n) => [n.source, n.table])).toEqual([["self", "months"], ["self", "months"]])
     expect(invalidations).toBe(2)
     // a failed write publishes nothing
-    await fail(backend.updateMonth(monthId, { note: "dos" }))
+    await fail(backend.updateMonth(monthId, { subsUsd: 200 }))
     expect(invalidations).toBe(2)
   })
 
@@ -469,7 +469,7 @@ describe("LocalBackend live updates", () => {
     await db.transaction(async (tx) => {
       await tx.exec("set local role authenticated")
       await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [PAU.id])
-      await tx.query("update public.months set note = 'de Pau' where id = $1", [monthId])
+      await tx.query("update public.months set subs_usd = 120 where id = $1", [monthId])
     })
     const [notice] = await Effect.runPromise(Fiber.join(notices))
     expect(notice).toMatchObject({ source: "remote", table: "months", monthId, changedBy: PAU.id })
@@ -477,10 +477,10 @@ describe("LocalBackend live updates", () => {
     const entry = await run(backend.getChange(notice!.changeId!))
     expect(entry).toMatchObject({ changedByName: "Pau", tableName: "months", action: "updated" })
     // The signed-in user's own writes are not announced twice; a quiet write is not announced.
-    await run(backend.updateMonth(monthId, { note: "de David" }))
+    await run(backend.updateMonth(monthId, { subsUsd: 130 }))
     await db.transaction(async (tx) => {
       await tx.query("select set_config('presupuesto.quiet', 'on', true)")
-      await tx.query("update public.months set note = 'callado' where id = $1", [monthId])
+      await tx.query("update public.months set subs_usd = 140 where id = $1", [monthId])
     })
     await new Promise((r) => setTimeout(r, 20))
     expect(invalidations).toBe(2)
@@ -576,13 +576,13 @@ describe("groceries (Súper)", () => {
 })
 
 describe("groceries: notes", () => {
-  it("a product note goes from the usual list into the trip; the trip has its own note, and the next trip starts without it", async () => {
+  it("a product note goes from the usual list into the trip; the trip has its own notes, and the next trip starts without them", async () => {
     const { backend } = await signedInWithDecember()
     await run(backend.addGroceryItem({ name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "  sin lactosa " }))
     await run(backend.addGroceryItem({ name: "Arroz", quantity: null, priceCrc: null, note: "   " }))
     expect((await run(backend.getGroceryList)).items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null]])
     const trip = await run(backend.getGroceryTrip)
-    expect(trip.note).toBe(null)
+    expect((await run(backend.getNoteBoard(tripScope(trip.id)))).notes).toEqual([])
     expect(trip.items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null]])
 
     // A note changed in the trip is for this trip only; one added with the product, once or always.
@@ -597,16 +597,150 @@ describe("groceries: notes", () => {
       ["Leche", "sin lactosa"], ["Arroz", null], ["Café", "molido"]
     ])
 
-    // The trip's note: saved trimmed, cleared with an empty text, refused once the trip is finished.
-    await run(backend.setGroceryTripNote(trip.id, "  pasar por la farmacia  "))
-    expect((await run(backend.getGroceryTrip)).note).toBe("pasar por la farmacia")
-    await run(backend.setGroceryTripNote(trip.id, "   "))
-    expect((await run(backend.getGroceryTrip)).note).toBe(null)
-    await run(backend.setGroceryTripNote(trip.id, "pasar por la farmacia"))
+    // The trip's notes: kept by the finished trip (frozen), none on the next one.
+    const farmacia = await run(backend.addNote(tripScope(trip.id), { body: "  pasar por la farmacia  ", color: "yellow" }))
     await run(backend.finishGroceryTrip(trip.id, null, null))
-    expect((await fail(backend.setGroceryTripNote(trip.id, "otra"))).reason).toBe("invalid")
+    const frozen = await run(backend.getNoteBoard(tripScope(trip.id)))
+    expect(frozen).toMatchObject({ locked: true, openCount: 1 })
+    expect(frozen.notes.map((n) => [n.body, n.locked])).toEqual([["pasar por la farmacia", true]])
+    expect((await fail(backend.setNoteDone(farmacia, true))).reason).toBe("invalid")
+    expect((await fail(backend.addNote(tripScope(trip.id), { body: "otra", color: "yellow" }))).reason).toBe("invalid")
     const next = await run(backend.getGroceryTrip)
-    expect(next.note).toBe(null)
+    expect((await run(backend.getNoteBoard(tripScope(next.id)))).notes).toEqual([])
     expect(next.items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null], ["Café", "molido"]])
+  })
+})
+
+describe("notes", () => {
+  it("a month's board: add (author colour), edit only what changed, lista / reabrir, delete and restore, counts from the database", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    const scope = monthScope(monthId)
+    expect(await run(backend.getNoteBoard(scope))).toEqual({
+      notes: [], openCount: 0, doneCount: 0, deletedCount: 0, locked: false, defaultColor: "yellow"
+    })
+    const aguinaldo = await run(backend.addNote(scope, { body: "  Aguinaldo llega el 20 \n", color: "yellow" }))
+    await run(backend.signInAs(PAU.id))
+    expect((await run(backend.getNoteBoard(scope))).defaultColor).toBe("blue")
+    const marchamo = await run(backend.addNote(scope, { body: "Pagar marchamo", color: "blue" }))
+
+    let board = await run(backend.getNoteBoard(scope))
+    expect(board.notes.map((n) => [n.body, n.color, n.createdByName, n.doneAt, n.locked])).toEqual([
+      ["Pagar marchamo", "blue", "Pau", null, false],
+      ["Aguinaldo llega el 20", "yellow", "David", null, false]
+    ])
+    expect(board).toMatchObject({ openCount: 2, doneCount: 0, locked: false })
+
+    // Pau changes David's note: colour only -> one change with one field.
+    await run(backend.updateNote(aguinaldo, { body: "Aguinaldo llega el 20", color: "green" }))
+    await run(backend.updateNote(aguinaldo, { body: " Aguinaldo llega el 20 ", color: "green" })) // nothing changed
+    let note = await run(backend.getNote(aguinaldo))
+    expect(note).toMatchObject({ color: "green", createdByName: "David", updatedByName: "Pau", monthId, tripId: null, imported: false })
+    let history = await run(backend.getNoteHistory(aguinaldo))
+    expect(history.map((h) => [h.action, h.changedByName, h.fields.map((f) => f.field)])).toEqual([
+      ["updated", "Pau", ["color"]],
+      ["created", "David", ["body", "color", "sort_order"]]
+    ])
+    expect(history[1]!.rowName).toBe("Aguinaldo llega el 20")
+
+    // Lista (twice is fine), reabrir.
+    await run(backend.setNoteDone(marchamo, true))
+    await run(backend.setNoteDone(marchamo, true))
+    board = await run(backend.getNoteBoard(scope))
+    expect(board).toMatchObject({ openCount: 1, doneCount: 1 })
+    expect(board.notes.find((n) => n.id === marchamo)).toMatchObject({ doneByName: "Pau" })
+    expect(board.notes.find((n) => n.id === marchamo)!.doneAt).not.toBeNull()
+    await run(backend.setNoteDone(marchamo, false))
+    expect((await run(backend.getNoteBoard(scope))).doneCount).toBe(0)
+
+    // Delete: off the board, still readable by id; counted for "Eliminados"; restore.
+    await run(backend.deleteNote(aguinaldo))
+    board = await run(backend.getNoteBoard(scope))
+    expect(board.notes.map((n) => n.id)).toEqual([marchamo])
+    expect(board.deletedCount).toBe(1)
+    expect((await run(backend.getNote(aguinaldo))).deletedAt).not.toBeNull()
+    expect((await run(backend.getMonthView(monthId))).history.deletedCount).toBe(1)
+    expect((await fail(backend.deleteNote(aguinaldo))).reason).toBe("not_found")
+    await run(backend.restoreNote(aguinaldo))
+    expect((await run(backend.getNoteBoard(scope))).notes).toHaveLength(2)
+
+    // Undo through history; the month's Historial has the notes.
+    history = await run(backend.getNoteHistory(aguinaldo))
+    const colourChange = history.find((h) => h.fields.some((f) => f.field === "color") && h.action === "updated")!
+    await run(backend.undoChange(colourChange.id))
+    expect((await run(backend.getNote(aguinaldo))).color).toBe("yellow")
+    const monthHistory = await run(backend.getMonthHistory(monthId))
+    expect(monthHistory.filter((h) => h.tableName === "notes").map((h) => h.action)).toEqual([
+      "updated", "restored", "deleted", "updated", "updated", "updated", "created", "created"
+    ])
+
+    // Refused: blank, too long, closed month (and nothing written).
+    expect((await fail(backend.addNote(scope, { body: "   ", color: "yellow" }))).reason).toBe("invalid")
+    expect((await fail(backend.addNote(scope, { body: "x".repeat(501), color: "yellow" }))).reason).toBe("invalid")
+    await run(backend.closeMonth(monthId))
+    expect((await run(backend.getNoteBoard(scope))).locked).toBe(true)
+    expect((await run(backend.getNote(marchamo))).locked).toBe(true)
+    expect((await fail(backend.addNote(scope, { body: "tarde", color: "yellow" }))).reason).toBe("closed")
+    expect((await fail(backend.updateNote(marchamo, { body: "otra", color: "pink" }))).reason).toBe("closed")
+    expect((await fail(backend.setNoteDone(marchamo, true))).reason).toBe("closed")
+    expect((await fail(backend.deleteNote(marchamo))).reason).toBe("closed")
+    expect((await run(backend.getNoteBoard(scope))).notes).toHaveLength(2)
+  })
+
+  it("a board in the database's order: open first, lista last; past two lista notes fold; a colour-only change stays out of the overview", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    const scope = monthScope(monthId)
+    const ids: Array<string> = []
+    for (const body of ["Uno", "Dos", "Tres", "Cuatro"]) ids.push(await run(backend.addNote(scope, { body, color: "yellow" })))
+    await run(backend.setNoteDone(ids[0]!, true))
+    await run(backend.setNoteDone(ids[2]!, true))
+    let board = await run(backend.getNoteBoard(scope))
+    expect(board.notes.map((n) => [n.body, n.doneAt !== null, n.folded])).toEqual([
+      ["Cuatro", false, false], ["Dos", false, false], ["Tres", true, false], ["Uno", true, false]
+    ])
+    await run(backend.setNoteDone(ids[3]!, true))
+    board = await run(backend.getNoteBoard(scope))
+    expect(board.notes.map((n) => [n.body, n.folded])).toEqual([["Dos", false], ["Cuatro", true], ["Tres", true], ["Uno", true]])
+    expect(board.doneCount).toBe(3)
+    // Read on its own (the editor), a note is never "folded".
+    expect((await run(backend.getNote(ids[3]!))).folded).toBe(false)
+
+    // The overview: a colour-only change is recorded, flagged, and not counted on "Historial del mes".
+    const before = (await run(backend.getHistorySummary(monthId))).count
+    await run(backend.updateNote(ids[1]!, { body: "Dos", color: "pink" }))
+    const colour = (await run(backend.getNoteHistory(ids[1]!)))[0]!
+    expect([colour.fields.map((f) => f.field), colour.inOverview]).toEqual([["color"], false])
+    expect((await run(backend.getMonthHistory(monthId))).find((h) => h.id === colour.id)!.inOverview).toBe(false)
+    expect((await run(backend.getHistorySummary(monthId))).count).toBe(before)
+    await run(backend.updateNote(ids[1]!, { body: "Dos (cambiada)", color: "pink" }))
+    expect((await run(backend.getHistorySummary(monthId))).count).toBe(before + 1)
+    expect((await run(backend.getNoteHistory(ids[1]!)))[0]!.inOverview).toBe(true)
+  })
+
+  it("a trip's board, separate from the month; another person's note arrives as a remote change", async () => {
+    const { backend, db, monthId } = await signedInWithDecember()
+    const trip = await run(backend.getGroceryTrip)
+    await run(backend.addNote(tripScope(trip.id), { body: "Hay oferta de café", color: "peach" }))
+    expect((await run(backend.getNoteBoard(tripScope(trip.id)))).notes.map((n) => [n.body, n.color, n.tripId])).toEqual([
+      ["Hay oferta de café", "peach", trip.id]
+    ])
+    expect((await run(backend.getNoteBoard(monthScope(monthId)))).notes).toEqual([])
+    // Trip notes are not in the month's Historial.
+    expect((await run(backend.getMonthHistory(monthId))).some((h) => h.tableName === "notes")).toBe(false)
+
+    const notices = Effect.runFork(Stream.runCollect(Stream.take(backend.changes, 1)))
+    await new Promise((r) => setTimeout(r, 10))
+    await db.transaction(async (tx) => {
+      await tx.exec("set local role authenticated")
+      await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [PAU.id])
+      await tx.query("insert into public.notes (month_id, body) values ($1, 'Llamar al banco')", [monthId])
+    })
+    const [notice] = await Effect.runPromise(Fiber.join(notices))
+    expect(notice).toMatchObject({ source: "remote", table: "notes", monthId, changedBy: PAU.id })
+    expect(await run(backend.getChange(notice!.changeId!))).toMatchObject({ tableName: "notes", action: "created", rowName: "Llamar al banco", changedByName: "Pau" })
+    expect((await run(backend.getNoteBoard(monthScope(monthId)))).notes.map((n) => [n.body, n.color, n.createdByName])).toEqual([
+      ["Llamar al banco", "blue", "Pau"]
+    ])
+    // Base expense history is only base expenses (trip notes also have no month).
+    expect((await run(backend.getBaseHistory)).every((h) => h.tableName === "base_expenses")).toBe(true)
   })
 })

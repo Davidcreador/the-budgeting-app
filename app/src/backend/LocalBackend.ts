@@ -39,6 +39,7 @@ import {
   toPayPeriod
 } from "./rows.ts"
 import { groceryColumns, toGroceryList, toGroceryTarget, toGroceryTrip } from "./groceryRows.ts"
+import { noteColumns, noteEditColumns, toNote, toNoteBoard } from "./noteRows.ts"
 import { exposeInspector } from "./inspector.ts"
 import type { SqlSources } from "./sql.ts"
 
@@ -101,6 +102,11 @@ export interface LocalInspector {
    * the other person's phone. Used to prove live updates end to end.
    */
   readonly callAs: (userName: string, method: string, ...args: ReadonlyArray<unknown>) => Promise<unknown>
+  /**
+   * Waits until everything written so far is in IndexedDB (the database runs with relaxed
+   * durability, so a reload right after a write can otherwise lose it). For tests that reload.
+   */
+  readonly persist: () => Promise<void>
 }
 
 const USER_KEY = "presupuesto.localUser"
@@ -307,14 +313,15 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         .then(toExtraBalance)
     const historySummary = async (tx: Tx, monthId: string) => {
       const r = await tx.query<{ n: number; d: number; changed_at: string | null; changed_by_name: string | null }>(
-        `select (select count(*)::int from public.change_history where month_id = $1) as n,
+        `select (select count(*)::int from public.change_history where month_id = $1 and in_overview) as n,
                 (select count(*)::int from public.expenses where month_id = $1 and deleted_at is not null)
-                  + (select count(*)::int from public.extra_income where month_id = $1 and deleted_at is not null) as d,
+                  + (select count(*)::int from public.extra_income where month_id = $1 and deleted_at is not null)
+                  + (select count(*)::int from public.notes where month_id = $1 and deleted_at is not null) as d,
                 to_jsonb(h.changed_at) #>> '{}' as changed_at, h.changed_by_name
          from (select 1) one
          left join lateral (
            select changed_at, changed_by_name from public.change_history
-           where month_id = $1 order by changed_at desc, id desc limit 1) h on true`,
+           where month_id = $1 and in_overview order by changed_at desc, id desc limit 1) h on true`,
         [monthId]
       )
       const row = r.rows[0]
@@ -543,7 +550,8 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
       getBaseHistory: asUser((tx) =>
         json(
           tx,
-          "select to_jsonb(h) as j from public.change_history h where h.month_id is null order by h.changed_at desc, h.id desc"
+          `select to_jsonb(h) as j from public.change_history h where h.table_name = 'base_expenses'
+           order by h.changed_at desc, h.id desc`
         ).then((rows) => rows.map(toHistoryEntry))
       ),
       undoChange: (changeId) =>
@@ -609,8 +617,6 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, groceryColumns(input))),
       setGroceryItemActive: (itemId, active) =>
         write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, { active })),
-      setGroceryTripNote: (tripId, note) =>
-        write("grocery_trips", (tx) => updateById(tx, "grocery_trips", tripId, { note: (note ?? "").trim() === "" ? null : (note ?? "").trim() })),
       listGroceryTargets: asUser((tx) =>
         json(
           tx,
@@ -622,6 +628,51 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         write("grocery_trips", async (tx) => {
           await tx.query("select public.grocery_finish_trip($1, $2, $3)", [tripId, paidCrc, expenseId])
         }),
+
+      // ---- notes ----
+      getNoteBoard: (scope) =>
+        asUser(async (tx) => {
+          const [monthId, tripId] = scope.kind === "month" ? [scope.monthId, null] : [null, scope.tripId]
+          const notes = await json(
+            tx,
+            scope.kind === "month"
+              ? "select to_jsonb(n) as j from public.month_notes($1) n"
+              : "select to_jsonb(n) as j from public.trip_notes($1) n",
+            [scope.kind === "month" ? scope.monthId : scope.tripId]
+          )
+          const info = await json(tx, "select to_jsonb(i) as j from public.note_board_info($1, $2) i", [monthId, tripId])
+          return toNoteBoard(notes, info[0])
+        }),
+      getNote: (noteId) =>
+        asUser((tx) => jsonOne(tx, "select to_jsonb(n) as j from public.note_list n where n.id = $1", [noteId]))
+          .pipe(Effect.map(toNote)),
+      getNoteHistory: (noteId) =>
+        asUser((tx) =>
+          json(tx, "select to_jsonb(h) as j from public.note_history($1) h", [noteId]).then((rows) => rows.map(toHistoryEntry))
+        ),
+      addNote: (scope, input) => {
+        const c = noteColumns(input)
+        return write("notes", (tx) =>
+          scalar<string>(
+            tx,
+            "insert into public.notes (month_id, grocery_trip_id, body, color) values ($1, $2, $3, $4) returning id as v",
+            [scope.kind === "month" ? scope.monthId : null, scope.kind === "trip" ? scope.tripId : null, c.body, c.color]
+          ))
+      },
+      updateNote: (noteId, input) =>
+        write("notes", async (tx) => {
+          const current = toNote(await jsonOne(tx, "select to_jsonb(n) as j from public.note_list n where n.id = $1", [noteId]))
+          const columns = noteEditColumns(current, input)
+          if (Object.keys(columns).length > 0) await updateById(tx, "notes", noteId, columns)
+        }),
+      setNoteDone: (noteId, done) =>
+        write("notes", (tx) =>
+          // Idempotent: already "lista" keeps its time (database rule), already open stays open.
+          updateById(tx, "notes", noteId, { done_at: done ? nowIso() : null })),
+      deleteNote: (noteId) =>
+        write("notes", (tx) => updateById(tx, "notes", noteId, { deleted_at: nowIso() }, "and deleted_at is null")),
+      restoreNote: (noteId) =>
+        write("notes", (tx) => updateById(tx, "notes", noteId, { deleted_at: null }, "and deleted_at is not null")),
 
       // ---- live updates ----
       changes: Stream.fromPubSub(changesHub),
@@ -651,6 +702,10 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
           const effect = effectOf(method, args)
           if (effect === undefined) throw new Error(`not a Backend method: ${method}`)
           return Effect.runPromise(effect.pipe(Effect.provideService(ActingUser, user)))
+        },
+        persist: async () => {
+          await db.syncToFs()
+          await db.fs?.syncToFs(false)
         }
       }
       exposeInspector(inspector, "local")

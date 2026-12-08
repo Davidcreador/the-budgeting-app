@@ -15,6 +15,12 @@ export interface BackendChoice {
   readonly reset: boolean
   /** Local mode, tests only (?delay=<ms>): every read waits this long, so loading states show. */
   readonly readDelayMs: number
+  /**
+   * Local mode, tests only (?antes=<migration file prefix>): apply only the migrations whose file
+   * name sorts before it, so a test can build a database as it was before a migration, then
+   * reload without it (the migration is applied on open, as on the live project).
+   */
+  readonly migrationsBefore: string | null
 }
 
 export const chooseBackend = (env: ImportMetaEnv, search: string): BackendChoice => {
@@ -27,7 +33,8 @@ export const chooseBackend = (env: ImportMetaEnv, search: string): BackendChoice
   return {
     mode,
     reset: params.has("reset"),
-    readDelayMs: mode === "local" && Number.isFinite(delay) && delay > 0 ? Math.min(delay, 10_000) : 0
+    readDelayMs: mode === "local" && Number.isFinite(delay) && delay > 0 ? Math.min(delay, 10_000) : 0,
+    migrationsBefore: mode === "local" && /^\d{8,14}/.test(params.get("antes") ?? "") ? params.get("antes") : null
   }
 }
 
@@ -77,7 +84,11 @@ export const backendLayer = (
       Effect.gen(function*() {
         if (choice.reset) yield* deleteLocalDatabase
         const [local, sql] = yield* Effect.promise(() => Promise.all([import("./LocalBackend.ts"), import("./sql.ts")]))
-        const layer = local.layer({ sql: sql.sqlSources, dataDir: LOCAL_DB, keyStore: local.localStorageKeyStore, exposeInspector: true })
+        const before = choice.migrationsBefore
+        const sources = before === null
+          ? sql.sqlSources
+          : { ...sql.sqlSources, migrations: sql.sqlSources.migrations.filter((m) => m.name < before) }
+        const layer = local.layer({ sql: sources, dataDir: LOCAL_DB, keyStore: local.localStorageKeyStore, exposeInspector: true })
         return choice.readDelayMs > 0
           ? Layer.effect(Backend, Backend.useSync((b) => delayReads(b, choice.readDelayMs))).pipe(Layer.provide(layer))
           : layer

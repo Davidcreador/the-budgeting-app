@@ -1,0 +1,213 @@
+/* Notes: the board of paper notes (components/NotesBoard.ts) and the note editor
+   (pages/notas/NotePage.ts). Colours only from tokens.css (--note-*).
+
+   The notes sit on the page ground like every other section (no board panel) and stay quiet
+   next to the white cards: paper colours a little muted, a strip of tape, a barely-there tilt,
+   a hairline-and-soft shadow of the same weight as the app's cards, small paper corners with
+   one corner a little rounder (the app's --radius-sm), as if it curled.
+
+   No animation (see the note further down); the tilt is static. Under prefers-reduced-motion: no
+   tilt either. */
+
+/* ---- paper colours ---- */
+.note--yellow { --paper: var(--note-yellow); }
+.note--blue   { --paper: var(--note-blue); }
+.note--green  { --paper: var(--note-green); }
+.note--pink   { --paper: var(--note-pink); }
+.note--peach  { --paper: var(--note-peach); }
+
+/* ---- the board: a section like the others ---- */
+.notes-board { display: flex; flex-direction: column; gap: var(--space-4); }
+.notes-board__head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); }
+.notes-board__title { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.notes-board__new { flex: none; gap: var(--space-2); padding: 0 var(--space-5) 0 var(--space-4); }
+.notes-board__none { margin: 0; }
+
+/* The empty state: one short dashed line (like the app's other dashed invitations). */
+.notes-board__empty {
+  display: flex; align-items: center; gap: var(--space-4);
+  min-height: 64px; padding: var(--space-3) var(--space-6);
+  border: 1px dashed var(--color-dashed); border-radius: var(--radius-card);
+  color: var(--color-ink); text-decoration: none;
+}
+.notes-board__empty:hover { background: var(--color-surface); color: var(--color-ink); }
+.notes-board__plus {
+  flex: none; width: 32px; height: 32px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--color-accent); color: var(--color-on-accent);
+}
+.notes-board__empty-text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; font-size: var(--text-md); }
+.notes-board__empty-text strong { color: var(--color-accent); font-size: var(--text-base); font-weight: var(--weight-semibold); }
+
+/* Notes of different heights flow down two columns, inside the page column. */
+.notes-board__grid { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: var(--space-4); }
+/* padding-top: room for the tape inside the item, so a column break never leaves a strip of
+   tape at the bottom of the previous column. */
+.notes-board__item { break-inside: avoid; padding-top: 9px; margin-bottom: var(--space-3); }
+/* The last row of notes needs no gap under it. */
+.notes-board__grid { margin-bottom: calc(-1 * var(--space-3)); }
+
+/* "Ver listas (n)" / "Ver cambios (n)": a chip with a chevron that turns when open. */
+.disclosure { align-self: flex-start; gap: var(--space-3); }
+.disclosure::after {
+  content: ""; width: 7px; height: 7px; margin: -3px 2px 0;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+.disclosure[aria-expanded="true"]::after { transform: rotate(-135deg); margin-top: 3px; }
+
+/* ---- one note ---- */
+.note {
+  --tilt: 0deg;
+  position: relative;
+  display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-6) var(--space-4) var(--space-1);
+  background: var(--paper, var(--note-yellow));
+  color: var(--note-ink);
+  /* Paper: small corners, the bottom right one a little rounder (curled). */
+  border-radius: 3px 3px var(--radius-sm) 3px;
+  box-shadow:
+    0 0 0 1px rgba(22, 33, 28, 0.05),
+    0 1px 2px rgba(22, 33, 28, 0.08),
+    0 3px 6px -4px rgba(22, 33, 28, 0.16);
+  rotate: var(--tilt);
+  /* No transitions: a note is drawn in its final state at once (the motion is the two
+     keyframe animations below), so nothing is ever caught half-way. */
+}
+/* A barely different angle per note (from its place on the board, so it keeps its angle when
+   other notes are added). */
+.note.tilt-0 { --tilt: -0.5deg; }
+.note.tilt-1 { --tilt: 0.35deg; }
+.note.tilt-2 { --tilt: -0.2deg; }
+.note.tilt-3 { --tilt: 0.5deg; }
+
+/* A strip of tape across the top edge, with torn ends. */
+.note__tape {
+  position: absolute; top: -8px; left: 50%;
+  width: 52px; height: 17px; margin-left: -26px;
+  background: var(--note-tape);
+  rotate: -2deg;
+  clip-path: polygon(0 8%, 6% 0, 12% 10%, 18% 0, 82% 0, 88% 10%, 94% 0, 100% 8%, 100% 92%, 94% 100%, 88% 90%, 82% 100%, 18% 100%, 12% 90%, 6% 100%, 0 92%);
+}
+.note.tilt-1 .note__tape, .note.tilt-3 .note__tape { rotate: 2.5deg; left: 44%; }
+
+/* The whole note opens it: the link covers the card; the "Lista" button sits above it. */
+.note__open {
+  color: inherit; display: flex; flex-direction: column; gap: var(--space-2); text-decoration: none;
+  min-height: var(--touch);   /* a one-line note is still a full-size target (the whole card is, too) */
+}
+.note__open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.note__open:hover { color: inherit; }
+.note__body {
+  font-size: var(--text-base); line-height: 1.4; font-weight: var(--weight-medium);
+  white-space: pre-line; overflow-wrap: anywhere;
+}
+.note__body.is-long {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; line-clamp: 8; overflow: hidden;
+}
+.note__more { font-size: var(--text-sm); font-weight: var(--weight-semibold); text-decoration: underline; text-underline-offset: 3px; }
+
+.note__foot {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+  min-height: var(--touch);   /* the same with or without the "Lista" button (read only) */
+  margin-top: auto; padding-top: var(--space-1);
+  border-top: 1px solid rgba(22, 33, 28, 0.08);
+  color: var(--note-ink-soft); font-size: var(--text-xs); line-height: 1.3;
+}
+.note__who { display: flex; flex-direction: column; min-width: 0; }
+.note__who strong { color: var(--note-ink); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+
+/* "Lista": a round button on the note (like the paid circle of an expense). */
+.note__check {
+  position: relative; z-index: 1;
+  flex: none; width: var(--touch); height: var(--touch); margin-right: -8px;
+  display: grid; place-items: center;
+  background: none; border: none; padding: 0; border-radius: 50%;
+}
+.note__circle {
+  width: 24px; height: 24px; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 2px solid var(--note-ink-soft); background: rgba(255, 255, 255, 0.5);
+}
+.note__check[aria-pressed="true"] .note__circle { background: var(--color-accent); border-color: var(--color-accent); }
+.note__check:disabled { opacity: 0.6; }
+
+/* A "lista" note: it lies flat, its colour drains, it carries a small stamp. The text stays readable. */
+.note.is-done {
+  --tilt: 0deg !important;
+  background: color-mix(in srgb, var(--paper) 35%, var(--note-done));
+  color: var(--note-ink-done);
+  box-shadow: 0 0 0 1px rgba(22, 33, 28, 0.05);
+}
+.note.is-done .note__body { font-weight: var(--weight-regular); }
+.note.is-done .note__tape { opacity: 0.5; }
+.note__stamp {
+  align-self: flex-start;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 7px 1px 4px;
+  border: 1.5px solid var(--color-accent); border-radius: 6px;
+  color: var(--color-accent);
+  font-size: var(--text-xs); font-weight: var(--weight-semibold);
+}
+.note__stamp svg { stroke: var(--color-accent); width: 12px; height: 12px; }
+
+/* No motion: a note is drawn in its final state at once. (Keyframe fades on new notes and on the
+   "lista" stamp were tried; even opacity-only, Chrome sometimes left the tilted note / tape edges
+   rasterised a little differently after they ended, so the same screen could give two pictures.
+   See app/README.md › Deterministic e2e runs.) */
+
+/* ---- the editor: the note itself, bigger, straight, with ruled lines ---- */
+.note--editor {
+  --tilt: 0deg;            /* straight while writing on it */
+  padding: var(--space-8) var(--space-6) var(--space-3);
+  gap: var(--space-3);
+  border-radius: 3px 3px var(--radius-md) 3px;
+}
+.note--editor .note__tape { width: 72px; margin-left: -36px; top: -9px; height: 19px; rotate: -1.5deg; left: 50%; }
+.note--editor .note__foot { font-size: var(--text-sm); }
+.note-editor__text {
+  width: 100%; min-height: 216px; resize: none; field-sizing: content;
+  border: none; border-radius: 4px; padding: 0;
+  background: transparent;
+  background-image: repeating-linear-gradient(transparent 0 26px, rgba(22, 33, 28, 0.08) 26px 27px);
+  background-attachment: local;
+  font-size: var(--text-lg); line-height: 27px; font-weight: var(--weight-medium); color: var(--note-ink);
+}
+.note-editor__text::placeholder { color: var(--note-ink-soft); }
+.note-editor__text:disabled { color: var(--note-ink-done); }
+.note-editor__read {
+  margin: 0; min-height: 81px;
+  font-size: var(--text-lg); line-height: 27px; font-weight: var(--weight-medium);
+  white-space: pre-line; overflow-wrap: anywhere;
+}
+.note-editor__foot { min-height: var(--touch); }
+.note-editor__count { font-variant-numeric: tabular-nums; }
+.note-editor__count.is-over { color: var(--color-danger); font-weight: var(--weight-semibold); }
+
+
+/* Colour swatches: real buttons with their names. */
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatch {
+  min-width: 56px; min-height: var(--touch);
+  display: inline-flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 6px 4px 4px;
+  background: none; border: 2px solid transparent; border-radius: var(--radius-md);
+  font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--color-ink);
+}
+.swatch__dot {
+  width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--paper); border: 1px solid rgba(22, 33, 28, 0.25);
+}
+.swatch__dot svg { stroke: var(--note-ink); }
+.swatch[aria-pressed="true"] { border-color: var(--color-ink); background: var(--color-surface); }
+
+@media (max-width: 380px) {
+  .note { padding-left: var(--space-3); padding-right: var(--space-3); }
+  .note__body { font-size: var(--text-md); }
+}
+
+/* No tilt with reduced motion (animations are already off in base.css). */
+@media (prefers-reduced-motion: reduce) {
+  .note, .note__tape, .note__stamp { rotate: none !important; }
+}

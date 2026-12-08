@@ -4,7 +4,7 @@
 //    shader chunk never delays the first paint; reduced motion loads nothing
 //  - coverage left from earlier phases: loading states (?delay), the empty split, redo
 import type { Page } from "@playwright/test"
-import { collectErrors, colones, createDecember, expect, localCall, localCallAs, localSql, setClock, shotIn, test } from "./fixtures.ts"
+import { collectErrors, colones, createDecember, expect, localCall, localCallAs, localPersist, localSql, setClock, shotIn, test } from "./fixtures.ts"
 
 const shot = shotIn("phase-5")
 
@@ -134,6 +134,7 @@ test("loading states: with a slow backend (?delay=1500) every screen says 'Carga
   const monthId = await createDecember(page)
   const aguaId = await expenseId(page, "Agua")
   await page.waitForTimeout(500) // let PGlite persist before the reload
+  await localPersist(page) // and make sure it did (under load 500 ms was sometimes not enough)
   // A different delay each time changes the query string, so each goto is a real reload.
   let n = 0
   const slow = (hash: string) => page.goto(`./?local=1&delay=${1500 + n++}${hash}`)

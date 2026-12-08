@@ -22,6 +22,20 @@
   --color-dashed: #9AA39D;
   --color-focus: #1D4E89;
 
+  /* Notes: paper colours (keys = notes.color), a little muted so they sit on the ground
+     (#F4F5F2) next to the white cards and the green accent. Every one keeps --note-ink and
+     --note-ink-soft at 4.5:1 or more, done or not (src/components/notesPalette.test.ts). */
+  --note-yellow: #FAF0C0;
+  --note-blue: #DEE8F1;
+  --note-green: #DEEBD6;
+  --note-pink: #F3E0E5;
+  --note-peach: #F8E3D0;
+  --note-done: #ECEDE8;            /* a "lista" note: 35 % of its colour over this */
+  --note-ink: #16211C;
+  --note-ink-soft: #45504A;        /* author, date, counter */
+  --note-ink-done: #3A443F;        /* text of a "lista" note */
+  --note-tape: rgba(214, 204, 176, 0.62);   /* kraft-paper tape, see-through */
+
   /* Type */
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Space Grotesk", var(--font-body);

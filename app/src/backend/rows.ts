@@ -36,7 +36,8 @@ export const toMonthListItem = (r: Row): MonthListItem => ({
   remaining: num(r.remaining)
 })
 
-/** A month_summary row joined with months (rate_date, actual_rate_date, note) and the closer's name. */
+/** A month_summary row joined with months (rate_date, actual_rate_date) and the closer's name. (Its `note` column is
+ * deprecated: month notes are rows of `notes`, see noteRows.ts.) */
 export const toMonthSummary = (r: Row): MonthSummary => ({
   monthId: str(r.month_id),
   label: str(r.label),
@@ -47,7 +48,6 @@ export const toMonthSummary = (r: Row): MonthSummary => ({
   actualRate: numOrNull(r.actual_rate),
   actualRateDate: strOrNull(r.actual_rate_date),
   subsUsd: numOrNull(r.subs_usd),
-  note: strOrNull(r.note),
   closedAt: strOrNull(r.closed_at),
   closedByName: strOrNull(r.closed_by_name),
   salaryCrcPlanned: num(r.salary_crc_planned),
@@ -141,7 +141,9 @@ export const toHistoryEntry = (r: Row): HistoryEntry => ({
   txId: numOrNull(r.tx_id),
   baseChangeId: numOrNull(r.base_change_id),
   rowAmountCrc: numOrNull(r.row_amount_crc),
-  rowPayPeriodId: strOrNull(r.row_pay_period_id)
+  rowPayPeriodId: strOrNull(r.row_pay_period_id),
+  // Missing in a copy saved before the column existed (offline cache): shown, as before.
+  inOverview: r.in_overview !== false
 })
 
 export const toBaseUpdateCount = (r: Row): BaseUpdateCount => ({
