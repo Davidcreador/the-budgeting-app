@@ -30,7 +30,7 @@ import { Effect, Layer, Option, PubSub, Queue, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { applyPendingTicks, type PendingTicks } from "#domain/Groceries"
 import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
-import { groceryColumns, toGroceryList, toGroceryTarget, toGroceryTrip } from "./groceryRows.ts"
+import { groceryColumns, toGroceryList, toGroceryPastTrip, toGroceryTarget, toGroceryTrip, toGroceryTripItem } from "./groceryRows.ts"
 import { noteColumns, noteEditColumns, toNote, toNoteBoard } from "./noteRows.ts"
 import { indexedDbSnapshotStore, makeOfflineCache, type SnapshotStore } from "./OfflineCache.ts"
 import {
@@ -714,6 +714,22 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         ),
       updateGroceryItem: (itemId, input) => update("grocery_items", itemId, groceryColumns(input)),
       setGroceryItemActive: (itemId, active) => update("grocery_items", itemId, { active }),
+      listGroceryHistory: cache.cached(
+        "grocery-history",
+        run<ReadonlyArray<Row>>(() => client.from("grocery_trip_history").select("*").order("finished_at", { ascending: false }))
+          .pipe(Effect.map((rows) => rows.map(toGroceryPastTrip)))
+      ),
+      getGroceryPastTrip: (tripId) =>
+        cache.cached(
+          `grocery-past-trip:${tripId}`,
+          Effect.all({
+            trip: run<Row>(() => client.from("grocery_trip_history").select("*").eq("trip_id", tripId).single()),
+            items: run<ReadonlyArray<Row>>(() =>
+              client.from("grocery_trip_list").select("*").eq("trip_id", tripId).order("sort_order").order("created_at"))
+          }, { concurrency: "unbounded" }).pipe(
+            Effect.map(({ items, trip }) => ({ trip: toGroceryPastTrip(trip), items: items.map(toGroceryTripItem) }))
+          )
+        ),
       listGroceryTargets: run<ReadonlyArray<Row>>(() =>
         client.from("grocery_expense_targets").select("*")
           .order("is_food", { ascending: false }).order("period_start").order("pay_date").order("sort_order")

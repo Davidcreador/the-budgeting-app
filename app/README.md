@@ -328,6 +328,10 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
   price, worked out by the database (`price_crc`); the form shows it while typing (`grocery-line-total`,
   `linePreview` in `domain/Groceries.ts`, the same rule as `grocery_quantity_units`). Rows show "4 × ₡1.000"
   under the name (`grocery-detail`, `quantityText`).
+- **Compras anteriores** (migration `20261214000200_grocery_history.sql`): `#/super/compras` lists the finished
+  trips (`grocery_trip_history`, latest first) and `#/super/compras/:tripId` shows one, read only: what was
+  bought (with who ticked it), what was not, paid / estimated, and its notes. Linked from the bottom of "Súper"
+  (`grocery-history-link`). Pages in `pages/super/GroceryHistoryPage.ts`.
 - Test ids: `tab-super`, `grocery-line` (+ `data-line-id`), `grocery-toggle`, `grocery-progress`,
   `grocery-total|in-cart|left`, `grocery-pending`, `grocery-once`, `grocery-finish`, `grocery-list-item`,
   `grocery-list-count|total`, `grocery-target`, `finish-progress|in-cart|missing`.

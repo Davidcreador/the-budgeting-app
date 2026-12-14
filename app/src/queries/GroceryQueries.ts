@@ -2,7 +2,7 @@
 // backends invalidate them after every write and when the other phone changes something.
 import { Backend } from "#backend/Backend"
 import { BackendError, BudgetKeys } from "#domain/Budget"
-import { GroceryList, GroceryTarget, GroceryTrip } from "#domain/Groceries"
+import { GroceryList, GroceryPastTrip, GroceryPastTripDetail, GroceryTarget, GroceryTrip } from "#domain/Groceries"
 import { Query } from "@effect/ui"
 import { Schema } from "effect"
 
@@ -26,6 +26,27 @@ export class GetGroceryList extends Query.Service<GetGroceryList>()("groceries/G
   reactivityKeys: () => BudgetKeys
 }) {
   static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.getGroceryList))
+}
+
+/** The finished trips, the latest first. */
+export class ListGroceryHistory extends Query.Service<ListGroceryHistory>()("groceries/ListGroceryHistory", {
+  success: Schema.Array(GroceryPastTrip),
+  error: BackendError,
+  staleTime: STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.listGroceryHistory))
+}
+
+/** One finished trip with its lines. */
+export class GetGroceryPastTrip extends Query.Service<GetGroceryPastTrip>()("groceries/GetGroceryPastTrip", {
+  args: { tripId: Schema.String },
+  success: GroceryPastTripDetail,
+  error: BackendError,
+  staleTime: STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(Backend.useSync((backend) => ({ tripId }) => backend.getGroceryPastTrip(tripId)))
 }
 
 /** The unpaid expenses a finished trip can be noted on. */

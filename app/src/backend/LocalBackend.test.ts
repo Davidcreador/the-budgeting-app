@@ -541,7 +541,15 @@ describe("groceries (Súper)", () => {
       ["Comida", "2026-12-15", 130000, true, "Diciembre 2026"]
     ])
     const historyBefore = (await run(backend.getMonthHistory(monthId))).length
+    expect(await run(backend.listGroceryHistory)).toEqual([])
     await run(backend.finishGroceryTrip(now.id, 53850, targets[0]!.expenseId))
+    const past = await run(backend.listGroceryHistory)
+    expect(past).toHaveLength(1)
+    expect(past[0]).toMatchObject({ id: now.id, paidCrc: 53850, expenseName: "Comida", itemCount: now.itemCount, finishedByName: "Pau" })
+    const opened = await run(backend.getGroceryPastTrip(now.id))
+    expect(opened.trip).toEqual(past[0])
+    expect(opened.items.map((i) => i.name)).toEqual(now.items.map((i) => i.name))
+    expect((await fail(backend.getGroceryPastTrip("00000000-0000-4000-8000-000000000001"))).reason).toBe("not_found")
     const comida = await run(backend.getExpense(targets[0]!.expenseId))
     expect(comida).toMatchObject({ amountCrc: 130000, actualAmountCrc: 53850 })
     expect(comida.paidAt).not.toBe(null)

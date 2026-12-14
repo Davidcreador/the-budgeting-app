@@ -60,6 +60,28 @@ export const GroceryTrip = Schema.Struct({
 })
 export type GroceryTrip = typeof GroceryTrip.Type
 
+/** A finished shopping trip with its totals (grocery_trip_history). */
+export const GroceryPastTrip = Schema.Struct({
+  id: Schema.String,
+  startedAt: Schema.String,
+  finishedAt: Schema.String,
+  finishedByName: Schema.NullOr(Schema.String),
+  /** What was paid at the till, when it was noted. */
+  paidCrc: Schema.NullOr(Schema.Number),
+  /** The expense it was noted on, when there is one. */
+  expenseName: Schema.NullOr(Schema.String),
+  monthLabel: Schema.NullOr(Schema.String),
+  itemCount: Schema.Number,
+  checkedCount: Schema.Number,
+  totalEstimated: Schema.Number,
+  inCart: Schema.Number
+})
+export type GroceryPastTrip = typeof GroceryPastTrip.Type
+
+/** A finished trip opened: its totals and its lines as they were left. */
+export const GroceryPastTripDetail = Schema.Struct({ trip: GroceryPastTrip, items: Schema.Array(GroceryTripItem) })
+export type GroceryPastTripDetail = typeof GroceryPastTripDetail.Type
+
 /** An unpaid expense a finished trip can be noted on (grocery_expense_targets). */
 export const GroceryTarget = Schema.Struct({
   expenseId: Schema.String,

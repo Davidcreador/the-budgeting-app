@@ -1,5 +1,13 @@
 // Row mapping for the grocery tables and views (same JSON shape from PostgREST and to_jsonb).
-import type { GroceryItem, GroceryList, GroceryProductInput, GroceryTarget, GroceryTrip, GroceryTripItem } from "#domain/Groceries"
+import type {
+  GroceryItem,
+  GroceryList,
+  GroceryPastTrip,
+  GroceryProductInput,
+  GroceryTarget,
+  GroceryTrip,
+  GroceryTripItem
+} from "#domain/Groceries"
 import type { Row } from "./rows.ts"
 
 const str = (v: unknown): string => (v === null || v === undefined ? "" : String(v))
@@ -48,6 +56,20 @@ export const toGroceryTrip = (summary: Row, items: ReadonlyArray<Row>): GroceryT
   leftToBuy: num(summary.left_to_buy),
   items: items.map(toGroceryTripItem),
   pendingSync: 0
+})
+
+export const toGroceryPastTrip = (r: Row): GroceryPastTrip => ({
+  id: str(r.trip_id),
+  startedAt: str(r.started_at),
+  finishedAt: str(r.finished_at),
+  finishedByName: strOrNull(r.finished_by_name),
+  paidCrc: numOrNull(r.paid_crc),
+  expenseName: strOrNull(r.expense_name),
+  monthLabel: strOrNull(r.month_label),
+  itemCount: num(r.item_count),
+  checkedCount: num(r.checked_count),
+  totalEstimated: num(r.total_estimated),
+  inCart: num(r.in_cart)
 })
 
 export const toGroceryTarget = (r: Row): GroceryTarget => ({

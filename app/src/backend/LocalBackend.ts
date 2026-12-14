@@ -38,7 +38,7 @@ import {
   toMonthSummary,
   toPayPeriod
 } from "./rows.ts"
-import { groceryColumns, toGroceryList, toGroceryTarget, toGroceryTrip } from "./groceryRows.ts"
+import { groceryColumns, toGroceryList, toGroceryPastTrip, toGroceryTarget, toGroceryTrip, toGroceryTripItem } from "./groceryRows.ts"
 import { noteColumns, noteEditColumns, toNote, toNoteBoard } from "./noteRows.ts"
 import { exposeInspector } from "./inspector.ts"
 import type { SqlSources } from "./sql.ts"
@@ -617,6 +617,21 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, groceryColumns(input))),
       setGroceryItemActive: (itemId, active) =>
         write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, { active })),
+      listGroceryHistory: asUser((tx) =>
+        json(tx, "select to_jsonb(h) as j from public.grocery_trip_history h order by h.finished_at desc").then((rows) =>
+          rows.map(toGroceryPastTrip)
+        )
+      ),
+      getGroceryPastTrip: (tripId) =>
+        asUser(async (tx) => {
+          const trip = await jsonOne(tx, "select to_jsonb(h) as j from public.grocery_trip_history h where h.trip_id = $1", [tripId])
+          const items = await json(
+            tx,
+            "select to_jsonb(i) as j from public.grocery_trip_list i where i.trip_id = $1 order by i.sort_order, i.created_at",
+            [tripId]
+          )
+          return { trip: toGroceryPastTrip(trip), items: items.map(toGroceryTripItem) }
+        }),
       listGroceryTargets: asUser((tx) =>
         json(
           tx,

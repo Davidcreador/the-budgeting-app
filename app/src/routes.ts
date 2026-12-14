@@ -28,6 +28,10 @@ export const AppRoute = Route.union({
   GroceryListItem: Route.make("/super/lista/:itemId", { params: { itemId: Schema.String } }),
   /** The usual list ("lista de siempre"). */
   GroceryList: Route.make("/super/lista"),
+  /** One finished trip: what was bought, what was not, what was paid. */
+  GroceryPastTrip: Route.make("/super/compras/:tripId", { params: { tripId: Schema.String } }),
+  /** The finished trips ("Compras anteriores"). */
+  GroceryHistory: Route.make("/super/compras"),
   /** A new note on the trip in progress. */
   GroceryNoteNew: Route.make("/super/notas/nueva"),
   /** One note of a trip (open it, change it, mark it "lista", delete it, its history). */

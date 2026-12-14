@@ -18,6 +18,7 @@ import { AccountPage } from "./pages/cuenta/AccountPage.ts"
 import { SignInPage } from "./pages/entrar/SignInPage.ts"
 import { GroceriesPage } from "./pages/super/GroceriesPage.ts"
 import { GroceryFinishPage } from "./pages/super/GroceryFinishPage.ts"
+import { GroceryHistoryPage, GroceryPastTripPage } from "./pages/super/GroceryHistoryPage.ts"
 import { GroceryListPage } from "./pages/super/GroceryListPage.ts"
 import { GroceryProductPage } from "./pages/super/GroceryProductPage.ts"
 import { AddExpensePage } from "./pages/mes/agregar/AddExpensePage.ts"
@@ -52,6 +53,8 @@ export const routeMonthId = (route: AppRoute): string | null =>
     GroceryList: () => null,
     GroceryListNew: () => null,
     GroceryListItem: () => null,
+    GroceryHistory: () => null,
+    GroceryPastTrip: () => null,
     GroceryNoteNew: () => null,
     GroceryNote: () => null,
     NewMonth: () => null,
@@ -106,6 +109,8 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     GroceryList: () => "super" as const,
     GroceryListNew: () => "super" as const,
     GroceryListItem: () => "super" as const,
+    GroceryHistory: () => "super" as const,
+    GroceryPastTrip: () => "super" as const,
     GroceryNoteNew: () => "super" as const,
     GroceryNote: () => "super" as const,
     Account: () => null,
@@ -355,6 +360,8 @@ const Screen = AppDef.fragment((h, route: AppRoute, user: User) =>
     GroceryListNew: () => GroceryProductPage(h, { key: "grocery-list-new", props: { place: "list-new", id: null } }),
     GroceryListItem: ({ params }) =>
       GroceryProductPage(h, { key: `grocery-item-${params.itemId}`, props: { place: "list-edit", id: params.itemId } }),
+    GroceryHistory: () => GroceryHistoryPage(h, { key: "grocery-history" }),
+    GroceryPastTrip: ({ params }) => GroceryPastTripPage(h, { key: `grocery-past-${params.tripId}`, props: { tripId: params.tripId } }),
     GroceryNoteNew: () => NotePage(h, { key: "grocery-note-new", props: { place: "trip", monthId: null, noteId: null } }),
     GroceryNote: ({ params }) =>
       NotePage(h, { key: `grocery-note-${params.noteId}`, props: { place: "trip", monthId: null, noteId: params.noteId } }),

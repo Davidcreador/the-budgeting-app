@@ -1,7 +1,7 @@
 // Phase 9 e2e: "Súper" works out a line from its quantity and the price of one unit.
 // Production build, LocalBackend; screen AND database checked.
 // Screenshots: docs/evidence/phase-9/.
-import { collectErrors, createDecember, expect, localSql, shotIn, test } from "./fixtures.ts"
+import { collectErrors, createDecember, expect, localCall, localSql, shotIn, test } from "./fixtures.ts"
 
 const shot = shotIn("phase-9")
 
@@ -68,5 +68,63 @@ test("quantity x unit price: the total is worked out in the form, in the list an
   expect(
     await localSql(page, "select total_estimated::int total from public.grocery_trip_summary where finished_at is null")
   ).toEqual([{ total: 5500 }])
+  expect(errors).toEqual([])
+})
+
+test("Compras anteriores: a finished trip stays to look at, with what was bought, what was not and what was paid", async ({ page }) => {
+  const errors = collectErrors(page)
+  await createDecember(page)
+  for (const [name, quantity, unitPriceCrc] of [["Arroz", "2", 1600], ["Leche", "3 l", 3500], ["Huevos", null, 4500]] as const) {
+    await localCall(page, "addGroceryItem", { name, quantity, unitPriceCrc, note: null })
+  }
+  await page.getByTestId("tab-super").click()
+
+  // Nothing finished yet.
+  await page.getByTestId("grocery-history-link").click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Compras anteriores")
+  await expect(page.getByTestId("grocery-history-empty")).toContainText("Todavía no hay compras terminadas")
+  await page.getByRole("link", { name: "Volver" }).click()
+
+  // A trip: two of three in the cart, paid 6.900 at the till, not noted on an expense.
+  for (const name of ["Arroz", "Leche"]) await page.getByRole("button", { name: `En el carrito: ${name}`, exact: true }).click()
+  await expect(page.getByTestId("grocery-progress")).toHaveText("2 de 3")
+  await page.getByTestId("grocery-finish").click()
+  await page.getByRole("textbox", { name: "¿Cuánto pagó en caja? (opcional)" }).fill("6900")
+  await page.getByRole("button", { name: "Terminar compra" }).click()
+  await expect(page.getByTestId("grocery-progress")).toHaveText("0 de 3")
+
+  // The list of finished trips.
+  await page.getByTestId("grocery-history-link").click()
+  const trips = page.getByTestId("grocery-history-trip")
+  await expect(trips).toHaveCount(1)
+  await expect(trips.first()).toContainText("2 de 3 productos · David")
+  await expect(trips.first()).toContainText("₡6.900")
+  await expect(trips.first()).toContainText("pagado")
+  await shot(page, "04-past-trips", false)
+
+  // One trip, read only.
+  await trips.first().click()
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Compra · hoy")
+  await expect(page.getByTestId("past-trip-count")).toHaveText("2 de 3")
+  await expect(page.getByTestId("past-trip-paid")).toHaveText("₡6.900")
+  await expect(page.getByTestId("past-trip-estimated")).toHaveText("₡6.700")
+  await expect(page.getByTestId("past-trip-left")).toHaveText("₡4.500")
+  await expect(page.getByTestId("past-trip-bought").getByTestId("past-line")).toHaveText([/Arroz.*2 × ₡1\.600 · David.*₡3\.200/, /Leche.*3 l · David.*₡3\.500/])
+  await expect(page.getByTestId("past-trip-missing-list").getByTestId("past-line")).toHaveText([/Huevos.*₡4\.500/])
+  await expect(page.getByRole("button", { name: /En el carrito/ })).toHaveCount(0)
+  await shot(page, "05-past-trip")
+  expect(
+    await localSql(
+      page,
+      `select item_count::int n, checked_count::int c, total_estimated::int total, in_cart::int cart, paid_crc::int paid, finished_by_name who
+       from public.grocery_trip_history`
+    )
+  ).toEqual([{ n: 3, c: 2, total: 11200, cart: 6700, paid: 6900, who: "David" }])
+
+  // Back with the header link, and an address that is not a finished trip says so.
+  await page.getByRole("link", { name: "Volver" }).click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Compras anteriores")
+  await page.evaluate(() => { location.hash = "#/super/compras/00000000-0000-4000-8000-000000000001" })
+  await expect(page.getByTestId("past-trip-missing")).toContainText("Esta compra no está entre las terminadas.")
   expect(errors).toEqual([])
 })

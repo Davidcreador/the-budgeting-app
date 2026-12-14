@@ -229,3 +229,33 @@ test('unit price: the line is units x unit price, worked out by the database; a 
   assert.deepEqual(await as(db, DAVID, (tx) => one(tx, `select unit_price_crc::int unit, price_crc::int price from public.grocery_items where name = 'Aguacates'`)),
     { unit: 600, price: 2400 });
 });
+
+test('history: finished trips with their totals, who finished them and the expense; the open trip is not in it', async () => {
+  const db = await freshDb();
+  await as(db, DAVID, usual);
+  const monthId = await as(db, DAVID, createDecember);
+  const history = (tx) => rows(tx, `select trip_id, finished_by_name who, paid_crc::int paid, expense_name, month_label,
+      item_count::int n, checked_count::int c, total_estimated::int total, in_cart::int cart
+    from public.grocery_trip_history order by finished_at desc`);
+  const first = await as(db, DAVID, trip);
+  assert.deepEqual(await as(db, DAVID, history), []);
+
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_trip_items set checked_at = now() where trip_id = $1 and name in ('Arroz', 'Huevos')`, [first]));
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_trip_items set removed_at = now() where trip_id = $1 and name = 'Sal'`, [first]));
+  const comida = await as(db, DAVID, (tx) => expenseId(tx, monthId, 'Comida', 30));
+  await as(db, PAU, (tx) => tx.query('select public.grocery_finish_trip($1, 8100, $2)', [first, comida]));
+  const second = await as(db, DAVID, trip);
+  await as(db, DAVID, (tx) => tx.query('select public.grocery_finish_trip($1, null, null)', [second]));
+  await as(db, DAVID, trip);   // a third one, open
+
+  const month = (await one(db, 'select label from public.months')).label;
+  assert.deepEqual(await as(db, DAVID, history), [
+    { trip_id: second, who: 'David', paid: null, expense_name: null, month_label: null, n: 4, c: 0, total: 9600, cart: 0 },
+    { trip_id: first, who: 'pau', paid: 8100, expense_name: 'Comida', month_label: month, n: 3, c: 2, total: 9600, cart: 7700 },
+  ]);
+  // The lines of a past trip, with who ticked them.
+  assert.deepEqual(await as(db, DAVID, (tx) => rows(tx, `select name, checked_by_name who from public.grocery_trip_list where trip_id = $1 order by sort_order`, [first])),
+    [{ name: 'Arroz', who: 'pau' }, { name: 'Frijoles', who: null }, { name: 'Huevos', who: 'pau' }]);
+  assert.deepEqual(await as(db, STRANGER, history), []);
+  await rejects(asAnon(db, history), /permission denied/);
+});

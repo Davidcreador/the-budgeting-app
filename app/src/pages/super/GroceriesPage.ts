@@ -12,7 +12,7 @@ import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Alert, CheckIcon, Loading, Page, PageHeader, PillLink, PlusIcon } from "#components/Ui"
+import { Alert, CheckIcon, ChevronIcon, Loading, Page, PageHeader, PillLink, PlusIcon } from "#components/Ui"
 import { NotesBoard } from "#components/NotesBoard"
 import { tripScope } from "#domain/Notes"
 import { AppRoute } from "../../routes.ts"
@@ -133,6 +133,10 @@ const Content = GroceriesDef.fragment((h, model: GroceriesModel, trip: GroceryTr
         h.a.class("btn btn--primary").attr("href", AppRoute.GroceryListNew.href()).children("Agregar a la lista de siempre"),
         h.a.class("text-link").attr("href", addHref).children("Agregar algo solo para esta compra")
       ),
+      h.div.class("rows").children(
+        h.a.class("row row__link row--last").attr("href", AppRoute.GroceryHistory.href()).attr("data-testid", "grocery-history-link")
+          .children(h.span.class("row__name").children("Compras anteriores"), ChevronIcon(h))
+      ),
       // The trip's notes, even before there is anything on the list.
       NotesBoard(h, { key: `notes-${trip.id}`, props: { scope: tripScope(trip.id), title: "Notas de esta compra" } })
     )
@@ -161,7 +165,11 @@ const Content = GroceriesDef.fragment((h, model: GroceriesModel, trip: GroceryTr
       h.a.class("btn btn--outline btn--block").attr("href", AppRoute.GroceryFinish.href()).attr("data-testid", "grocery-finish")
         .children("Terminar compra"),
       h.span.class("small muted center").children("La próxima compra empieza otra vez con la lista de siempre.")
-    )
+    ),
+    h.div.class("rows").children(
+        h.a.class("row row__link row--last").attr("href", AppRoute.GroceryHistory.href()).attr("data-testid", "grocery-history-link")
+          .children(h.span.class("row__name").children("Compras anteriores"), ChevronIcon(h))
+      )
   )
 })
 

@@ -197,6 +197,9 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
   price changes, so the totals (which sum `price_crc`) need no change. A write that only gives `price_crc`
   keeps it and works the unit price back; rows from before the migration were converted that way (same line
   price). The app writes only the unit price. `grocery_add_to_trip` takes `p_unit_price_crc`.
+- History (migration `20261214000200_grocery_history.sql`): `grocery_trip_history`, one row per finished trip
+  (totals, who finished it, what was paid, the expense it was noted on). The lines of a past trip are read
+  from `grocery_trip_list`.
 - Access: household members only (RLS), no deletes. Not written to `changes`, on purpose.
 
 ## Notes (migration `20261208000100_notes.sql`)

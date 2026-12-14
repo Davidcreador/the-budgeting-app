@@ -455,4 +455,7 @@ a.btn--outline, a.btn--outline:hover { color: var(--color-ink); }
 .choice--detail[aria-pressed="true"] .small { color: var(--color-on-accent-muted); }
 .grocery-note { font-size: var(--text-sm); color: var(--color-blue); overflow-wrap: anywhere; }
 .row--paid .grocery-note { color: var(--color-muted); }
+.row--last { border-bottom: 0; }
+.past-amount { display: flex; flex-direction: column; align-items: flex-end; }
+.row__check--static { pointer-events: none; }
 .line-total { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin: 0; }

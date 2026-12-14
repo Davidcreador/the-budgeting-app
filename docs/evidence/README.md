@@ -9,9 +9,9 @@ PGlite in the browser.
 
 | Command (from the repo root) | Result |
 | --- | --- |
-| `npm test` (database tests, PGlite) | 67 passed, 0 failed |
+| `npm test` (database tests, PGlite) | 68 passed, 0 failed |
 | `npm run test:app` (Vitest: backends, sign-in state machine, shader mood, note colours and wording, grocery units) | 81 passed, 0 failed (9 files) |
-| `npm run test:e2e` (Playwright, 3 projects: `local` 63, `webgpu` 3, `supabase` 6) | 72 passed, 0 failed |
+| `npm run test:e2e` (Playwright, 3 projects: `local` 64, `webgpu` 3, `supabase` 6) | 73 passed, 0 failed |
 | `npm run build` (type-check + production build) | succeeds |
 
 Two consecutive `npm run test:e2e` runs leave `git status` clean (see `app/README.md` › Deterministic e2e runs
@@ -271,6 +271,7 @@ From the owner: to buy 4 of a product, the app should multiply by the price of o
 | What is shown | Test | Evidence |
 | --- | --- | --- |
 | The form asks "Precio por unidad (₡)" and shows "Total estimado ₡4.000 (4 × ₡1.000)" while typing; "3 l" is one thing (total = price); the list shows "4 × ₡1.000" and ₡4.000, total ₡7.500; the database has unit 1000 / line 4000; editing brings the unit price back and a new quantity redoes the line; the trip takes the lines, its totals follow a quantity changed in the trip | `e2e/phase-9.spec.ts` › quantity x unit price: …; `supabase/tests/groceries.test.mjs` › unit price: …; `src/domain/Groceries.test.ts` | `phase-9/01-form-total.png`, `phase-9/02-list.png`, `phase-9/03-trip.png` |
+| "Compras anteriores": empty state; after a trip is finished (2 of 3, paid ₡6.900) it is listed with its date, "2 de 3 productos · David" and the amount paid; opened, it shows Pagado / Estimado / No se compró, "Se compró (2)" with who ticked each line, "No se compró (1)", its notes, and no tick buttons; the database view agrees; an address that is not a finished trip says so | `e2e/phase-9.spec.ts` › Compras anteriores: …; `supabase/tests/groceries.test.mjs` › history: …; `src/backend/LocalBackend.test.ts` › groceries | `phase-9/04-past-trips.png`, `phase-9/05-past-trip.png` |
 
 ## Phase 8: notes as paper notes
 
