@@ -2,12 +2,17 @@
 // Totals (itemCount, totalEstimated, inCart, leftToBuy) come from the database views; the one
 // exception is `applyPendingTicks`, used only while ticks made without signal wait to be sent.
 import { Schema } from "effect"
+import { crc } from "#domain/Format"
 
-/** A product of the usual list ("lista de siempre"). The price is for the whole line. */
+/**
+ * A product of the usual list ("lista de siempre"). `unitPriceCrc` is what one costs;
+ * `priceCrc` is the whole line (units x unit price), worked out by the database.
+ */
 export const GroceryItem = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   quantity: Schema.NullOr(Schema.String),
+  unitPriceCrc: Schema.NullOr(Schema.Number),
   priceCrc: Schema.NullOr(Schema.Number),
   /** A short note on the product ("la de tapa azul"). */
   note: Schema.NullOr(Schema.String),
@@ -31,6 +36,7 @@ export const GroceryTripItem = Schema.Struct({
   itemId: Schema.NullOr(Schema.String),
   name: Schema.String,
   quantity: Schema.NullOr(Schema.String),
+  unitPriceCrc: Schema.NullOr(Schema.Number),
   priceCrc: Schema.NullOr(Schema.Number),
   note: Schema.NullOr(Schema.String),
   checkedAt: Schema.NullOr(Schema.String),
@@ -65,13 +71,46 @@ export const GroceryTarget = Schema.Struct({
 })
 export type GroceryTarget = typeof GroceryTarget.Type
 
+/** What the person types for a product: the price is for one unit, the database works out the line. */
 export const GroceryProductInput = Schema.Struct({
   name: Schema.String,
   quantity: Schema.NullOr(Schema.String),
-  priceCrc: Schema.NullOr(Schema.Number),
+  unitPriceCrc: Schema.NullOr(Schema.Number),
   note: Schema.NullOr(Schema.String)
 })
 export type GroceryProductInput = typeof GroceryProductInput.Type
+
+/**
+ * How many units a quantity means, the same rule as public.grocery_quantity_units: a quantity
+ * that is just a number ("4", "1,5") is that many units; anything else ("3l", "2 kg",
+ * "cartón de 30", nothing) is one thing to buy.
+ */
+export const quantityUnits = (quantity: string | null): number => {
+  const text = (quantity ?? "").trim()
+  return /^\d{1,6}([.,]\d{1,3})?$/.test(text) ? Number(text.replace(",", ".")) : 1
+}
+
+/**
+ * The line's price for a form that has not been saved yet (units x unit price). Saved lines
+ * show the database's own `priceCrc`.
+ */
+export const linePreview = (quantity: string | null, unitPriceCrc: number): number =>
+  Math.round(unitPriceCrc * quantityUnits(quantity))
+
+/** The unit price to edit: the saved one, or worked back from a line saved before unit prices. */
+export const unitPriceOf = (
+  p: { readonly quantity: string | null; readonly unitPriceCrc: number | null; readonly priceCrc: number | null }
+): number | null => {
+  if (p.unitPriceCrc !== null || p.priceCrc === null) return p.unitPriceCrc
+  const units = quantityUnits(p.quantity)
+  return units === 0 ? p.priceCrc : Math.round(p.priceCrc / units)
+}
+
+/** What a row shows under the name: "4 × ₡1.000" for several units with a price, else the quantity as typed. */
+export const quantityText = (p: { readonly quantity: string | null; readonly unitPriceCrc: number | null }): string | null =>
+  p.quantity !== null && p.unitPriceCrc !== null && quantityUnits(p.quantity) !== 1
+    ? `${p.quantity} × ${crc(p.unitPriceCrc)}`
+    : p.quantity
 
 /** Ticks waiting to be sent: trip item id -> in the cart or not. */
 export type PendingTicks = Readonly<Record<string, boolean>>

@@ -11,6 +11,7 @@ export const toGroceryItem = (r: Row): GroceryItem => ({
   id: str(r.id),
   name: str(r.name),
   quantity: strOrNull(r.quantity),
+  unitPriceCrc: numOrNull(r.unit_price_crc),
   priceCrc: numOrNull(r.price_crc),
   note: strOrNull(r.note),
   active: r.active === true,
@@ -29,6 +30,7 @@ export const toGroceryTripItem = (r: Row): GroceryTripItem => ({
   itemId: strOrNull(r.item_id),
   name: str(r.name),
   quantity: strOrNull(r.quantity),
+  unitPriceCrc: numOrNull(r.unit_price_crc),
   priceCrc: numOrNull(r.price_crc),
   note: strOrNull(r.note),
   checkedAt: strOrNull(r.checked_at),
@@ -57,14 +59,17 @@ export const toGroceryTarget = (r: Row): GroceryTarget => ({
   isFood: r.is_food === true
 })
 
-/** Columns of a product as typed: the name trimmed, an empty quantity or note as null. */
+/**
+ * Columns of a product as typed: the name trimmed, an empty quantity or note as null. Only the
+ * unit price is written; the database derives price_crc (the line) from it.
+ */
 export const groceryColumns = (input: GroceryProductInput): Record<string, unknown> => {
   const quantity = (input.quantity ?? "").trim()
   const note = (input.note ?? "").trim()
   return {
     name: input.name.trim(),
     quantity: quantity === "" ? null : quantity,
-    price_crc: input.priceCrc,
+    unit_price_crc: input.unitPriceCrc,
     note: note === "" ? null : note
   }
 }

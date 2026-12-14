@@ -179,3 +179,53 @@ test('notes: a product note travels from the usual list into the trip; a trip no
   // The next trip takes the notes of the usual list again, not the one changed in the last trip.
   assert.equal((await one(db, `select note from public.grocery_trip_list where trip_id = $1 and name = 'Leche'`, [next])).note, 'sin lactosa');
 });
+
+test('unit price: the line is units x unit price, worked out by the database; a line-only price is kept', async () => {
+  const db = await freshDb();
+  // How many units a quantity means: just a number is that many, anything else is one thing.
+  const units = async (q) => Number((await one(db, 'select public.grocery_quantity_units($1) as u', [q])).u);
+  for (const [q, u] of [['4', 4], [' 4 ', 4], ['1,5', 1.5], ['2.5', 2.5], ['0', 0], [null, 1], ['', 1], ['3l', 1], ['2 kg', 1], ['cartón de 30', 1], ['4 x', 1]]) {
+    assert.equal(await units(q), u, `units of ${JSON.stringify(q)}`);
+  }
+
+  const list = (tx) => rows(tx, `select name, quantity, unit_price_crc::int unit, price_crc::int price from public.grocery_items order by sort_order`);
+  await as(db, DAVID, (tx) => tx.query(`insert into public.grocery_items (name, quantity, unit_price_crc, sort_order) values
+    ('Yogurt', '4', 1000, 1), ('Leche', '3l', 3500, 2), ('Queso', '1,5', 3333, 3), ('Sal', '2', null, 4)`));
+  assert.deepEqual(await as(db, DAVID, list), [
+    { name: 'Yogurt', quantity: '4', unit: 1000, price: 4000 },
+    { name: 'Leche', quantity: '3l', unit: 3500, price: 3500 },
+    { name: 'Queso', quantity: '1,5', unit: 3333, price: 5000 },   // 4999.5 rounds up
+    { name: 'Sal', quantity: '2', unit: null, price: null },
+  ]);
+  assert.equal((await as(db, DAVID, (tx) => one(tx, 'select total_estimated::int t from public.grocery_list_summary'))).t, 12500);
+
+  // Changing the quantity or the unit price redoes the line; clearing the unit price clears it.
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_items set quantity = '6' where name = 'Yogurt'`));
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_items set unit_price_crc = 4000 where name = 'Leche'`));
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_items set unit_price_crc = null where name = 'Queso'`));
+  assert.deepEqual((await as(db, DAVID, list)).map((i) => [i.name, i.unit, i.price]),
+    [['Yogurt', 1000, 6000], ['Leche', 4000, 4000], ['Queso', null, null], ['Sal', null, null]]);
+
+  // A write that only gives the line's price keeps it and works the unit price back.
+  await as(db, DAVID, (tx) => tx.query(`insert into public.grocery_items (name, quantity, price_crc, sort_order) values ('Atún', '3', 1300, 5)`));
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_items set price_crc = 9000 where name = 'Yogurt'`));
+  assert.deepEqual((await as(db, DAVID, list)).filter((i) => ['Atún', 'Yogurt'].includes(i.name)).map((i) => [i.name, i.unit, i.price]),
+    [['Yogurt', 1500, 9000], ['Atún', 433, 1300]]);
+  // ...and a write that touches neither (a rename) leaves that price alone.
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_items set name = 'Atún en agua' where name = 'Atún'`));
+  assert.equal((await as(db, DAVID, list)).find((i) => i.name === 'Atún en agua').price, 1300);
+
+  // The trip copies both; the trip's own lines follow the same rule; ticking does not touch prices.
+  const id = await as(db, DAVID, trip);
+  const lines = (tx) => rows(tx, `select name, quantity, unit_price_crc::int unit, price_crc::int price from public.grocery_trip_list where trip_id = $1 order by sort_order, created_at`, [id]);
+  assert.deepEqual((await as(db, DAVID, lines)).map((i) => [i.name, i.unit, i.price]),
+    [['Yogurt', 1500, 9000], ['Leche', 4000, 4000], ['Queso', null, null], ['Sal', null, null], ['Atún en agua', 433, 1300]]);
+  await as(db, PAU, (tx) => tx.query(`select public.grocery_add_to_trip(p_name => 'Aguacates', p_quantity => '4', p_always => true, p_unit_price_crc => 600)`));
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_trip_items set quantity = '2' where trip_id = $1 and name = 'Yogurt'`, [id]));
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_trip_items set checked_at = now() where trip_id = $1 and name = 'Atún en agua'`, [id]));
+  assert.deepEqual((await as(db, DAVID, lines)).filter((i) => i.price !== null).map((i) => [i.name, i.quantity, i.unit, i.price]),
+    [['Yogurt', '2', 1500, 3000], ['Leche', '3l', 4000, 4000], ['Atún en agua', '3', 433, 1300], ['Aguacates', '4', 600, 2400]]);
+  assert.deepEqual(await as(db, DAVID, (tx) => summary(tx, id)), { n: 6, c: 1, total: 10700, cart: 1300, left: 9400 });
+  assert.deepEqual(await as(db, DAVID, (tx) => one(tx, `select unit_price_crc::int unit, price_crc::int price from public.grocery_items where name = 'Aguacates'`)),
+    { unit: 600, price: 2400 });
+});

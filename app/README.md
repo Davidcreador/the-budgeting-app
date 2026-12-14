@@ -323,6 +323,11 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
   `grocery_trips`. The product form has "Nota (opcional)"; lines show it (`grocery-note`). `grocery_add_to_trip`
   takes `p_note`. The trip's own text box ("Notas de esta compra", `SaveGroceryNote`, `setGroceryTripNote`) was
   replaced by the trip's notes board (see "Notes as paper notes"); `grocery_trips.note` is deprecated.
+- **Quantity x unit price** (migration `20261214000100_grocery_unit_price.sql`, evidence `docs/evidence/phase-9/`):
+  the product form asks "Precio por unidad (₡)". With a quantity that is just a number the line is quantity x
+  price, worked out by the database (`price_crc`); the form shows it while typing (`grocery-line-total`,
+  `linePreview` in `domain/Groceries.ts`, the same rule as `grocery_quantity_units`). Rows show "4 × ₡1.000"
+  under the name (`grocery-detail`, `quantityText`).
 - Test ids: `tab-super`, `grocery-line` (+ `data-line-id`), `grocery-toggle`, `grocery-progress`,
   `grocery-total|in-cart|left`, `grocery-pending`, `grocery-once`, `grocery-finish`, `grocery-list-item`,
   `grocery-list-count|total`, `grocery-target`, `finish-progress|in-cart|missing`.

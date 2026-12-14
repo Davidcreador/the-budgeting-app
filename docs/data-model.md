@@ -176,7 +176,8 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
 
 ## Groceries ("Súper", migration `20261204000100_groceries.sql`)
 
-- `grocery_items`: the usual list. `price_crc` is an estimate for the whole line; `active = false` removes.
+- `grocery_items`: the usual list. `unit_price_crc` is the estimated price of one unit; `price_crc` is the
+  whole line, derived (see "Unit price" below); `active = false` removes.
 - `grocery_trips`: a shopping trip; a partial unique index allows one open trip. `paid_crc` and `expense_id`
   are set when it is finished and noted. A finished trip and its lines cannot change.
 - `grocery_trip_items`: the checklist, copied from the active usual list by `grocery_current_trip()` when the
@@ -189,6 +190,13 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
   quantity and price, then changeable for that trip only) and on a trip (each trip its own; frozen with it).
   The trip's `note` is **deprecated** since `20261208000100_notes.sql`: a trip's notes are rows of `notes`
   (product notes are unchanged).
+- Unit price (migration `20261214000100_grocery_unit_price.sql`): `unit_price_crc` on `grocery_items` and
+  `grocery_trip_items`. `grocery_quantity_units(quantity)` says how many units a quantity means: a quantity
+  that is just a number ("4", "1,5") is that many; anything else ("3l", "2 kg", nothing) is 1. The trigger
+  `t10_price` sets `price_crc = round(units x unit_price_crc)` when a row is inserted or its quantity or unit
+  price changes, so the totals (which sum `price_crc`) need no change. A write that only gives `price_crc`
+  keeps it and works the unit price back; rows from before the migration were converted that way (same line
+  price). The app writes only the unit price. `grocery_add_to_trip` takes `p_unit_price_crc`.
 - Access: household members only (RLS), no deletes. Not written to `changes`, on purpose.
 
 ## Notes (migration `20261208000100_notes.sql`)

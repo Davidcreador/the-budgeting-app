@@ -423,8 +423,8 @@ test("closed month: the notes are readable, every note action is gone, the edito
 test("Súper: the trip's board; the finished trip keeps its notes and the next one starts empty; a note on a trip finished behind the screen is refused", async ({ page }) => {
   const errors = collectErrors(page)
   await createDecember(page)
-  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "sin lactosa" })
-  await localCall(page, "addGroceryItem", { name: "Arroz", quantity: "2 kg", priceCrc: 3200, note: null })
+  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa" })
+  await localCall(page, "addGroceryItem", { name: "Arroz", quantity: "2 kg", unitPriceCrc: 3200, note: null })
   await page.getByTestId("tab-super").click()
   await expect(h1(page)).toHaveText("Súper")
   // Product notes stay as they were (short blue text under the product).

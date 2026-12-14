@@ -3,6 +3,7 @@
 // estimated total come from grocery_list_summary.
 import { errorText } from "#domain/Errors"
 import { crc } from "#domain/Format"
+import { quantityText } from "#domain/Groceries"
 import { GetGroceryList } from "#queries/GroceryQueries"
 import { Component, Head } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -51,7 +52,7 @@ export const GroceryListPageNoDeps = Html.component({
                   .children(
                     h.span.class("grocery-name").children(
                       h.span.class("row__name").children(item.name),
-                      item.quantity !== null && h.span.class("small muted").children(item.quantity),
+                      item.quantity !== null && h.span.class("small muted").attr("data-testid", "grocery-detail").children(quantityText(item)),
                       item.note !== null && h.span.class("grocery-note").attr("data-testid", "grocery-note").children(item.note)
                     ),
                     item.priceCrc !== null && h.span.class("row__amount").children(crc(item.priceCrc)),

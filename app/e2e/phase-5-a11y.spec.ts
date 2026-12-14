@@ -108,7 +108,7 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
   for (const body of ["Pagar el agua", "Llamar a la muni"]) {
     await localCall(page, "setNoteDone", await localCall(page, "addNote", { kind: "month", monthId }, { body, color: "green" }), true)
   }
-  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "sin lactosa" })
+  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa" })
   const trip = await localCall(page, "getGroceryTrip") as { id: string }
   const tripNote = await localCall(page, "addNote", { kind: "trip", tripId: trip.id }, { body: "Pasar por la farmacia", color: "green" }) as string
 

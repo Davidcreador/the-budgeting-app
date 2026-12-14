@@ -501,7 +501,7 @@ describe("LocalBackend live updates", () => {
 
 describe("groceries (Súper)", () => {
   const product = (name: string, quantity: string | null, priceCrc: number | null, note: string | null = null) =>
-    ({ name, quantity, priceCrc, note })
+    ({ name, quantity, unitPriceCrc: priceCrc, note })
 
   it("usual list, a trip that starts from it, ticks with who, totals from the views", async () => {
     const { backend, monthId } = await signedInWithDecember()
@@ -518,7 +518,7 @@ describe("groceries (Súper)", () => {
 
     // Only this time, and always.
     const queque = await run(backend.addGroceryToTrip(product("Queque", null, 9000), false))
-    await run(backend.addGroceryToTrip(product("Aguacates", "4", 2400), true))
+    await run(backend.addGroceryToTrip(product("Aguacates", "4", 600), true))
     expect((await run(backend.getGroceryList)).items.map((i) => i.name)).toEqual(["Arroz", "Sal", "Aguacates"])
 
     const arrozLine = trip.items.find((i) => i.itemId === arroz)!
@@ -578,8 +578,8 @@ describe("groceries (Súper)", () => {
 describe("groceries: notes", () => {
   it("a product note goes from the usual list into the trip; the trip has its own notes, and the next trip starts without them", async () => {
     const { backend } = await signedInWithDecember()
-    await run(backend.addGroceryItem({ name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "  sin lactosa " }))
-    await run(backend.addGroceryItem({ name: "Arroz", quantity: null, priceCrc: null, note: "   " }))
+    await run(backend.addGroceryItem({ name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "  sin lactosa " }))
+    await run(backend.addGroceryItem({ name: "Arroz", quantity: null, unitPriceCrc: null, note: "   " }))
     expect((await run(backend.getGroceryList)).items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null]])
     const trip = await run(backend.getGroceryTrip)
     expect((await run(backend.getNoteBoard(tripScope(trip.id)))).notes).toEqual([])
@@ -587,9 +587,9 @@ describe("groceries: notes", () => {
 
     // A note changed in the trip is for this trip only; one added with the product, once or always.
     const leche = trip.items[0]!
-    await run(backend.updateGroceryTripItem(leche.id, { name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "la de caja azul" }))
-    await run(backend.addGroceryToTrip({ name: "Queque", quantity: null, priceCrc: 9000, note: "de chocolate" }, false))
-    await run(backend.addGroceryToTrip({ name: "Café", quantity: "500 g", priceCrc: null, note: "molido" }, true))
+    await run(backend.updateGroceryTripItem(leche.id, { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "la de caja azul" }))
+    await run(backend.addGroceryToTrip({ name: "Queque", quantity: null, unitPriceCrc: 9000, note: "de chocolate" }, false))
+    await run(backend.addGroceryToTrip({ name: "Café", quantity: "500 g", unitPriceCrc: null, note: "molido" }, true))
     expect((await run(backend.getGroceryTrip)).items.map((i) => [i.name, i.note])).toEqual([
       ["Leche", "la de caja azul"], ["Arroz", null], ["Queque", "de chocolate"], ["Café", "molido"]
     ])

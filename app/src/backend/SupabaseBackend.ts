@@ -688,9 +688,9 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
             client.rpc("grocery_add_to_trip", {
               p_name: c.name,
               p_quantity: c.quantity,
-              p_price_crc: c.price_crc,
               p_always: always,
-              p_note: c.note
+              p_note: c.note,
+              p_unit_price_crc: c.unit_price_crc
             })
           ).pipe(Effect.map(String))
         )

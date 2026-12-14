@@ -6,7 +6,7 @@ import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { crc, dayMonth, parseColones, typedColones } from "#domain/Format"
-import type { GroceryTarget, GroceryTrip } from "#domain/Groceries"
+import { type GroceryTarget, type GroceryTrip, quantityText } from "#domain/Groceries"
 import { GetGroceryTrip, ListGroceryTargets } from "#queries/GroceryQueries"
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -121,7 +121,7 @@ const Content = FinishDef.fragment((h, model: Model, trip: GroceryTrip) => {
               h.div.key(i.id).class("row").children(
                 h.span.class("grocery-name").children(
                   h.span.class("row__name").children(i.name),
-                  i.quantity !== null && h.span.class("small muted").children(i.quantity)
+                  i.quantity !== null && h.span.class("small muted").children(quantityText(i))
                 ),
                 i.priceCrc !== null && h.span.class("row__amount").children(crc(i.priceCrc))
               )

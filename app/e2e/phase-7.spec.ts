@@ -37,8 +37,8 @@ test("the usual list: first product from the empty state, the list with its tota
   await expect(page.getByText("Escriba el producto.")).toBeVisible()
   await page.getByRole("textbox", { name: "Producto" }).fill("Arroz")
   await page.getByRole("textbox", { name: "Cantidad (opcional)" }).fill("2 kg")
-  await page.getByRole("textbox", { name: "Precio estimado (₡)" }).fill("3200")
-  await expect(page.getByRole("textbox", { name: "Precio estimado (₡)" })).toHaveValue("3.200")
+  await page.getByRole("textbox", { name: "Precio por unidad (₡)" }).fill("3200")
+  await expect(page.getByRole("textbox", { name: "Precio por unidad (₡)" })).toHaveValue("3.200")
   await shot(page, "02-add-to-usual-list", false)
   await page.getByRole("button", { name: "Agregar" }).click()
 
@@ -51,7 +51,7 @@ test("the usual list: first product from the empty state, the list with its tota
   await expect(page.getByTestId("grocery-total")).toHaveText(colones(3200))
 
   // The rest of the list, then the list screen.
-  for (const [name, quantity, priceCrc] of USUAL.slice(1)) await localCall(page, "addGroceryItem", { name, quantity, priceCrc })
+  for (const [name, quantity, priceCrc] of USUAL.slice(1)) await localCall(page, "addGroceryItem", { name, quantity, unitPriceCrc: priceCrc })
   await page.getByRole("link", { name: "Lista de siempre" }).click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lista de siempre")
   await expect(page.getByTestId("grocery-list-item")).toHaveCount(5)
@@ -64,7 +64,7 @@ test("the usual list: first product from the empty state, the list with its tota
   // Change one, remove another (with the in-page confirmation).
   await page.getByTestId("grocery-list-item").filter({ hasText: "Leche" }).click()
   await expect(page.getByRole("textbox", { name: "Producto" })).toHaveValue("Leche")
-  await page.getByRole("textbox", { name: "Precio estimado (₡)" }).fill("6000")
+  await page.getByRole("textbox", { name: "Precio por unidad (₡)" }).fill("6000")
   await page.getByRole("button", { name: "Guardar cambios" }).click()
   await expect(page.getByTestId("grocery-list-total")).toHaveText(colones(22500))
   await page.getByTestId("grocery-list-item").filter({ hasText: "Papel higiénico" }).click()
@@ -79,7 +79,7 @@ test("the usual list: first product from the empty state, the list with its tota
 test("a trip: tick in the store, add for this time or always, finish noted on Comida, and the next trip starts over", async ({ page }) => {
   const errors = collectErrors(page)
   const monthId = await createDecember(page)
-  for (const [name, quantity, priceCrc] of USUAL) await localCall(page, "addGroceryItem", { name, quantity, priceCrc })
+  for (const [name, quantity, priceCrc] of USUAL) await localCall(page, "addGroceryItem", { name, quantity, unitPriceCrc: priceCrc })
   await page.getByTestId("tab-super").click()
   await expect(page.getByTestId("grocery-line")).toHaveCount(5)
   await expect(page.getByTestId("grocery-progress")).toHaveText("0 de 5")
@@ -100,7 +100,7 @@ test("a trip: tick in the store, add for this time or always, finish noted on Co
   // Something only for this trip, and something to keep.
   await page.getByRole("link", { name: "Agregar algo a esta compra" }).click()
   await page.getByRole("textbox", { name: "Producto" }).fill("Queque de cumpleaños")
-  await page.getByRole("textbox", { name: "Precio estimado (₡)" }).fill("9000")
+  await page.getByRole("textbox", { name: "Precio por unidad (₡)" }).fill("9000")
   await expect(page.getByTestId("grocery-always-hint")).toHaveText("Entra en esta compra y no vuelve a aparecer en la próxima.")
   await shot(page, "04-add-only-this-time", false)
   await page.getByRole("button", { name: "Agregar" }).click()
@@ -108,7 +108,8 @@ test("a trip: tick in the store, add for this time or always, finish noted on Co
   await page.getByRole("link", { name: "Agregar algo a esta compra" }).click()
   await page.getByRole("textbox", { name: "Producto" }).fill("Aguacates")
   await page.getByRole("textbox", { name: "Cantidad (opcional)" }).fill("4")
-  await page.getByRole("textbox", { name: "Precio estimado (₡)" }).fill("2400")
+  await page.getByRole("textbox", { name: "Precio por unidad (₡)" }).fill("600")
+  await expect(page.getByTestId("grocery-line-total")).toContainText("₡2.400 (4 × ₡600)")
   await page.getByRole("button", { name: "Siempre" }).click()
   await expect(page.getByTestId("grocery-always-hint")).toHaveText("Entra en esta compra y queda en la lista de siempre para las próximas.")
   await page.getByRole("button", { name: "Agregar" }).click()
@@ -173,8 +174,8 @@ test("a trip: tick in the store, add for this time or always, finish noted on Co
 test("notes: a note on a product shows under it in the checklist, and the trip has its own notes board that starts empty next time", async ({ page }) => {
   const errors = collectErrors(page)
   await createDecember(page)
-  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", priceCrc: 5400, note: "sin lactosa" })
-  await localCall(page, "addGroceryItem", { name: "Arroz", quantity: "2 kg", priceCrc: 3200, note: null })
+  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa" })
+  await localCall(page, "addGroceryItem", { name: "Arroz", quantity: "2 kg", unitPriceCrc: 3200, note: null })
   await page.getByTestId("tab-super").click()
   await expect(line(page, "Leche").getByTestId("grocery-note")).toHaveText("sin lactosa")
   await expect(line(page, "Arroz").getByTestId("grocery-note")).toHaveCount(0)

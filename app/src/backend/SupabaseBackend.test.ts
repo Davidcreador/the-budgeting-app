@@ -382,7 +382,7 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     expect(offline).toMatchObject({ checkedCount: 1, inCart: 9000, leftToBuy: 3200, pendingSync: 2 })
     expect(offline.items.map((i) => [i.name, i.checkedAt !== null, i.checkedByName])).toEqual([["Arroz", false, null], ["Queque", true, "David"]])
     // Every other grocery write is refused as usual: nothing else is queued.
-    expect((await failure(backend.addGroceryToTrip({ name: "Sal", quantity: null, priceCrc: null, note: null }, false))).reason).toBe("offline")
+    expect((await failure(backend.addGroceryToTrip({ name: "Sal", quantity: null, unitPriceCrc: null, note: null }, false))).reason).toBe("offline")
     expect((await failure(backend.finishGroceryTrip("t1", null, null))).reason).toBe("offline")
 
     // A new start of the app while still offline: the waiting ticks survive (they are on the device).
@@ -411,9 +411,9 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
 
   it("notes: sent with the product; a note on the trip is refused offline like any other write", async () => {
     const { backend, fake, online } = await harness({ handle: groceries() })
-    await run(backend.addGroceryToTrip({ name: " Leche ", quantity: null, priceCrc: 5400, note: " sin lactosa " }, true))
+    await run(backend.addGroceryToTrip({ name: " Leche ", quantity: null, unitPriceCrc: 5400, note: " sin lactosa " }, true))
     expect(fake.queries.find((q) => q.kind === "rpc" && q.table === "grocery_add_to_trip")?.values).toEqual({
-      p_name: "Leche", p_quantity: null, p_price_crc: 5400, p_always: true, p_note: "sin lactosa"
+      p_name: "Leche", p_quantity: null, p_always: true, p_note: "sin lactosa", p_unit_price_crc: 5400
     })
     await run(backend.addNote({ kind: "trip", tripId: "t1" }, { body: "  pasar por la farmacia ", color: "pink" }))
     expect(fake.queries.filter((q) => q.kind === "insert" && q.table === "notes").map((q) => q.values)).toEqual([
@@ -442,9 +442,9 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     const trip: GroceryTrip = {
       id: "t", startedAt: "2026-11-30T21:00:00Z", itemCount: 3, checkedCount: 1, totalEstimated: 600, inCart: 100, leftToBuy: 500, pendingSync: 0,
       items: [
-        { id: "x", tripId: "t", itemId: null, name: "X", quantity: null, note: null, priceCrc: 100, checkedAt: "2026-11-30T21:05:00Z", checkedByName: "Pau", sortOrder: 1 },
-        { id: "y", tripId: "t", itemId: null, name: "Y", quantity: null, note: null, priceCrc: 200, checkedAt: null, checkedByName: null, sortOrder: 2 },
-        { id: "z", tripId: "t", itemId: null, name: "Z", quantity: null, note: null, priceCrc: null, checkedAt: null, checkedByName: null, sortOrder: 3 }
+        { id: "x", tripId: "t", itemId: null, name: "X", quantity: null, note: null, unitPriceCrc: 100, priceCrc: 100, checkedAt: "2026-11-30T21:05:00Z", checkedByName: "Pau", sortOrder: 1 },
+        { id: "y", tripId: "t", itemId: null, name: "Y", quantity: null, note: null, unitPriceCrc: 200, priceCrc: 200, checkedAt: null, checkedByName: null, sortOrder: 2 },
+        { id: "z", tripId: "t", itemId: null, name: "Z", quantity: null, note: null, unitPriceCrc: null, priceCrc: null, checkedAt: null, checkedByName: null, sortOrder: 3 }
       ]
     }
     expect(applyPendingTicks(trip, {}, "David", "now")).toBe(trip)

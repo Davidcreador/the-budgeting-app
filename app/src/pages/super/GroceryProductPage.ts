@@ -3,12 +3,13 @@
 //   trip-edit  #/super/producto/:lineId   a line of the trip: change it, or take it off this trip
 //   list-new   #/super/lista/nuevo        add to the usual list
 //   list-edit  #/super/lista/:itemId      a product of the usual list: change it, or remove it
-// The price is for the whole line ("2 kg" of rice = one price), and optional.
+// The price is for one unit and optional; with a quantity that is a number ("4") the line is
+// quantity x price, worked out by the database. The form shows that total as it is typed.
 import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
-import { colonesField, parseColones, typedColones } from "#domain/Format"
-import type { GroceryList, GroceryTrip } from "#domain/Groceries"
+import { colonesField, crc, numberField, parseColones, typedColones } from "#domain/Format"
+import { type GroceryList, type GroceryTrip, linePreview, quantityUnits, unitPriceOf } from "#domain/Groceries"
 import { GetGroceryList, GetGroceryTrip } from "#queries/GroceryQueries"
 import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -48,7 +49,7 @@ export class SaveGroceryProduct extends Command.Service<SaveGroceryProduct>()("g
     id: Schema.NullOr(Schema.String),
     name: Schema.String,
     quantity: Schema.NullOr(Schema.String),
-    priceCrc: Schema.NullOr(Schema.Number),
+    unitPriceCrc: Schema.NullOr(Schema.Number),
     note: Schema.NullOr(Schema.String),
     always: Schema.Boolean
   },
@@ -89,13 +90,26 @@ export class RemoveGroceryProduct extends Command.Service<RemoveGroceryProduct>(
 }
 
 const formOf = (
-  p: { readonly name: string; readonly quantity: string | null; readonly priceCrc: number | null; readonly note: string | null }
-): Form => ({
-  name: p.name,
-  quantity: p.quantity ?? "",
-  price: p.priceCrc === null ? "" : colonesField(p.priceCrc),
-  note: p.note ?? ""
-})
+  p: {
+    readonly name: string
+    readonly quantity: string | null
+    readonly unitPriceCrc: number | null
+    readonly priceCrc: number | null
+    readonly note: string | null
+  }
+): Form => {
+  const unit = unitPriceOf(p)
+  return { name: p.name, quantity: p.quantity ?? "", price: unit === null ? "" : colonesField(unit), note: p.note ?? "" }
+}
+
+/** "₡4.000 (4 × ₡1.000)" for the price typed so far, or null while there is none. */
+const totalText = (form: Form): string | null => {
+  const unit = parseColones(form.price)
+  if (unit === undefined) return null
+  const units = quantityUnits(form.quantity)
+  const total = crc(linePreview(form.quantity, unit))
+  return units === 1 ? total : `${total} (${numberField(units)} × ${crc(unit)})`
+}
 
 const ProductDef = Html.component({
   name: "GroceryProductPage",
@@ -143,6 +157,7 @@ const eyebrow = (place: Place) => (place === "trip-new" ? "Súper" : place === "
 const FormView = ProductDef.fragment((h, model: Model, form: Form) => {
   const place = h.props.place
   const nameError = model.submitted && form.name.trim() === "" && "Escriba el producto."
+  const total = totalText(form)
   return h.form.class("stack").attr("aria-label", title(place)).attr("novalidate", "")
     .on("submit", GroceryProductMessage.SubmittedForm()).children(
       TextField(h, {
@@ -159,13 +174,13 @@ const FormView = ProductDef.fragment((h, model: Model, form: Form) => {
           id: "cantidad",
           label: "Cantidad (opcional)",
           value: form.quantity,
-          placeholder: "Ej. 4 o 2 kg",
+          placeholder: "Ej. 4",
           disabled: model.busy,
           onInput: (value) => GroceryProductMessage.UpdatedQuantity({ value })
         }),
         TextField(h, {
           id: "precio",
-          label: "Precio estimado (₡)",
+          label: "Precio por unidad (₡)",
           value: form.price,
           placeholder: "0",
           inputMode: "numeric",
@@ -173,8 +188,12 @@ const FormView = ProductDef.fragment((h, model: Model, form: Form) => {
           onInput: (value) => GroceryProductMessage.UpdatedPrice({ value: typedColones(value) })
         })
       ),
+      total !== null && h.p.class("line-total").attr("data-testid", "grocery-line-total").attr("aria-live", "polite").children(
+        h.span.class("small muted").children("Total estimado"),
+        h.strong.children(total)
+      ),
       h.p.class("small muted").children(
-        "El precio es lo que suele costar todo eso junto. Sirve para saber más o menos cuánto va la compra."
+        "Escriba cuántos y lo que cuesta uno: el total se calcula solo. Si la cantidad no es solo un número (\"2 kg\", \"3 l\"), el precio es por todo eso."
       ),
       TextField(h, {
         id: "nota",
@@ -263,7 +282,7 @@ export const GroceryProductPageNoDeps = ProductDef.make({
           id: $.props.id,
           name: form.name.trim(),
           quantity: quantity === "" ? null : quantity,
-          priceCrc: parseColones(form.price) ?? null,
+          unitPriceCrc: parseColones(form.price) ?? null,
           note: note === "" ? null : note,
           always: $.model.always
         })

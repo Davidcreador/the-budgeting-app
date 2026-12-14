@@ -6,7 +6,7 @@ import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { crc, whenShort } from "#domain/Format"
-import type { GroceryTrip, GroceryTripItem } from "#domain/Groceries"
+import { type GroceryTrip, type GroceryTripItem, quantityText } from "#domain/Groceries"
 import { GetGroceryTrip } from "#queries/GroceryQueries"
 import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -77,7 +77,7 @@ const Line = GroceriesDef.fragment((h, item: GroceryTripItem) => {
             item.note !== null && h.span.class("grocery-note").attr("data-testid", "grocery-note").children(item.note),
             (item.quantity !== null || (inCart && item.checkedByName !== null)) &&
               h.span.class("small muted").attr("data-testid", "grocery-detail").children(
-                [item.quantity ?? undefined, inCart && item.checkedByName !== null ? item.checkedByName : undefined]
+                [quantityText(item) ?? undefined, inCart && item.checkedByName !== null ? item.checkedByName : undefined]
                   .filter((x) => x !== undefined).join(" · ")
               )
           ),
