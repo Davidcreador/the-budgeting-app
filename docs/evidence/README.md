@@ -5,13 +5,13 @@ taken by that test (phone viewport 390×844 unless noted) against the production
 `vite preview`. Unless a row says otherwise the app runs on LocalBackend: the real migration SQL on
 PGlite in the browser.
 
-## Summary (final run on branch `notes-cards`, 8 Dec 2026)
+## Summary (final run on branch `claude/vibrant-dijkstra-fkhr0x`, 14 Dec 2026)
 
 | Command (from the repo root) | Result |
 | --- | --- |
-| `npm test` (database tests, PGlite) | 66 passed, 0 failed |
-| `npm run test:app` (Vitest: backends, sign-in state machine, shader mood, note colours and wording) | 77 passed, 0 failed (8 files) |
-| `npm run test:e2e` (Playwright, 3 projects: `local` 62, `webgpu` 3, `supabase` 6) | 71 passed, 0 failed |
+| `npm test` (database tests, PGlite) | 67 passed, 0 failed |
+| `npm run test:app` (Vitest: backends, sign-in state machine, shader mood, note colours and wording, grocery units) | 81 passed, 0 failed (9 files) |
+| `npm run test:e2e` (Playwright, 3 projects: `local` 63, `webgpu` 3, `supabase` 6) | 72 passed, 0 failed |
 | `npm run build` (type-check + production build) | succeeds |
 
 Two consecutive `npm run test:e2e` runs leave `git status` clean (see `app/README.md` › Deterministic e2e runs
@@ -263,6 +263,14 @@ Database tests: `supabase/tests/groceries.test.mjs` (6). Reproduce: `npm test`, 
 Not proven here: the list against the live Supabase project (the migration `20261204000100_groceries.sql`
 must be applied there first), realtime ticks between two phones, and ticking in a real supermarket with
 no signal (the queue is tested with a fake client and a simulated dropped connection).
+
+## Phase 9: "Súper", quantity x unit price
+
+From the owner: to buy 4 of a product, the app should multiply by the price of one instead of the person doing it.
+
+| What is shown | Test | Evidence |
+| --- | --- | --- |
+| The form asks "Precio por unidad (₡)" and shows "Total estimado ₡4.000 (4 × ₡1.000)" while typing; "3 l" is one thing (total = price); the list shows "4 × ₡1.000" and ₡4.000, total ₡7.500; the database has unit 1000 / line 4000; editing brings the unit price back and a new quantity redoes the line; the trip takes the lines, its totals follow a quantity changed in the trip | `e2e/phase-9.spec.ts` › quantity x unit price: …; `supabase/tests/groceries.test.mjs` › unit price: …; `src/domain/Groceries.test.ts` | `phase-9/01-form-total.png`, `phase-9/02-list.png`, `phase-9/03-trip.png` |
 
 ## Phase 8: notes as paper notes
 
