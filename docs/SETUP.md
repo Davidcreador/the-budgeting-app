@@ -221,6 +221,21 @@ Notes:
 - The `VITE_` values are public by design (they end up in the JavaScript). Security comes from
   RLS, the allowlist and invite-only sign-up.
 
+### Deploying from the command line (with a cache purge)
+
+`scripts/deploy.sh` starts a production deployment through the Cloudflare API, waits for it, purges the
+site's cache and checks that every script the page asks for is served as a script:
+
+```sh
+CLOUDFLARE_ACCOUNT_ID=<account id> CLOUDFLARE_ZONE_ID=<zone id> CLOUDFLARE_API_TOKEN=<token> sh scripts/deploy.sh
+```
+
+The token needs *Pages: Edit* and *Zone > Cache Purge*. The purge matters: in the seconds after a deployment a
+new file under `/assets/` may not be available yet, a request for it then gets the HTML fallback page, and the
+one-year rule for `/assets/*` keeps that HTML in Cloudflare's cache under the script's address (the app stays
+on "Cargando…"). If a deployment is ever started another way (the dashboard's "Retry deployment", or a push once
+automatic deployments work), purge afterwards: dashboard › the domain › Caching › Configuration › Purge Everything.
+
 ### Without Git (direct upload)
 
 ```sh
