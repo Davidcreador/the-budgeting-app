@@ -1,3 +1,4 @@
+import { SymbolIcon, expenseIcon } from "#components/Icon"
 // "Gastos base" (#/gastos-base?mes=<monthId>): the template copied into new months, per split,
 // with their default amounts. Active ones first; deactivated ones below (they can be
 // reactivated; nothing is ever deleted). Tapping one opens its edit screen.
@@ -39,6 +40,7 @@ const Item = Def.fragment((h, b: BaseExpense) =>
     .attr("data-testid", "base-item").attr("data-base-id", b.id)
     .attr("aria-label", `${b.name}, ${crc(b.defaultAmountCrc)}${b.active ? "" : ", desactivado"}. Editar`)
     .children(
+      SymbolIcon(h, expenseIcon(b.name)),
       h.span.class("card__grow").children(
         h.span.children(b.name),
         b.note !== null && h.span.class("extra-item__sub").children(b.note)

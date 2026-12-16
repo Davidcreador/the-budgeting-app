@@ -1,7 +1,8 @@
+import { Bird, expenseIcon, SymbolIcon, type SymbolName } from "#components/Icon"
 // "Mes": one month's budget (route #/mes/:monthId, and #/ for the latest month).
 // Everything shown comes from queries over the database views; nothing is summed here.
 //
-// Interactive here: the paid circle of each row (a toggle button, separate from the row's
+// Interactive here: the paid checkbox of each row (a toggle button, separate from the row's
 // link to "Editar gasto"), the month's notes board (components/NotesBoard: paper notes, each
 // opens in the note editor), and links to Agregar gasto / Agregar extra / each extra entry /
 // Tipo de cambio real / Editar mes.
@@ -31,7 +32,6 @@ import {
   Loading,
   NoteIcon,
   Page,
-  PageHeader,
   PillLink,
   PlusIcon
 } from "#components/Ui"
@@ -44,6 +44,7 @@ const monthParams = (monthId: string) => ({ params: { monthId } })
 // ---- messages and commands ----
 
 export const MonthPageMessage = UiSchema.TaggedEnum({
+  ToggledPeriod: { id: Schema.String, open: Schema.Boolean },
   ClickedTogglePaid: { expenseId: Schema.String, paid: Schema.Boolean },
   SucceededTogglePaid: { expenseId: Schema.String },
   FailedTogglePaid: { expenseId: Schema.String, error: BackendError },
@@ -72,9 +73,10 @@ export class TogglePaid extends Command.Service<TogglePaid>()("budget/TogglePaid
 }
 
 const MonthPageModel = Schema.Struct({
+  visibility: Schema.Record(Schema.String, Schema.Boolean),
   /** The last refused paid toggle, shown next to its split. */
   rowError: Schema.NullOr(Schema.Struct({ expenseId: Schema.String, error: BackendError })),
-  /** The card's shader: "unavailable" drops the canvas (the plain green card stays). */
+  /** The card's shader: "unavailable" drops the canvas (the landscape stays). */
   heroShader: HeroStatus,
   /** The one-shot closing effect has played (or had nothing to play). */
   closeEffectDone: Schema.Boolean,
@@ -130,7 +132,7 @@ const RateLine = MonthDef.fragment((h, s: MonthSummary) => {
   )
 })
 
-/** The card's living background (WebGPU) and the scrim that keeps the text at 4.5:1 over it. */
+/** The subtle WebGPU tint over the landscape. */
 const HeroBackdrop = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) =>
   model.heroShader === "unavailable"
     ? h.span.attr("hidden", "")
@@ -153,14 +155,15 @@ const CloseEffect = MonthDef.fragment((h, model: MonthPageModel) =>
     : h.span.attr("hidden", ""))
 
 const Hero = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) => {
-  const locked = s.closedAt !== null || model.offline
   const mood = heroMood(s.remaining, s.salaryCrc)
-  const realHref = AppRoute.RealRate.href(monthParams(s.monthId))
   return h.section.class("hero").attr("aria-label", "Quedarían").attr("data-testid", "hero")
     .attr("data-tone", mood.tone).attr("data-shader", model.heroShader).children(
       HeroBackdrop(h, model, s),
       CloseEffect(h, model),
-      h.div.class("card__grow").children(
+      h.div.class("panorama").children(
+        h.h1.class("month-title").attr("id", "month-title").children(
+          h.a.attr("href", AppRoute.Months.href()).children(Bird(h), s.label, SymbolIcon(h, "down"))
+        ),
         h.span.class("hero__label").children(s.remainingRateSource === "actual" ? "Quedarían" : "Quedarían (aprox.)"),
         h.span.class("hero__amount").attr("data-testid", "remaining").children(crc(s.remaining))
       ),
@@ -170,21 +173,23 @@ const Hero = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) => {
           h.span.class("hero__tile-value").attr("data-testid", "salary").children(crc(s.salaryCrc))
         ),
         h.div.class("hero__tile").children(
-          h.span.class("hero__tile-label").children("Total pagos"),
+          h.span.class("hero__tile-label").children("Pagos"),
           h.span.class("hero__tile-value").attr("data-testid", "total-expenses").children(crc(s.totalExpensesSalary))
         )
-      ),
-      RateLine(h, s),
-      locked
-        ? h.span.attr("hidden", "")
-        : h.div.class("hero__actions").children(
-          h.a.class("hero__action").attr("href", realHref).attr("data-testid", "real-rate-action").children(
-            s.actualRate === null ? "Anotar tipo de cambio real" : "Cambiar tipo de cambio real"
-          ),
-          h.a.class("hero__action").attr("href", AppRoute.EditMonth.href(monthParams(s.monthId))).children("Editar mes")
-        )
+      )
     )
 })
+
+const Exchange = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary) =>
+  Card(h).class("exchange").children(
+    h.h2.class("section-title").children("Salario y tipo de cambio"),
+    RateLine(h, s),
+    s.closedAt === null && !model.offline && h.div.class("hero__actions").children(
+      h.a.class("hero__action").attr("href", AppRoute.RealRate.href(monthParams(s.monthId))).attr("data-testid", "real-rate-action")
+        .children(s.actualRate === null ? "Anotar tipo de cambio real" : "Cambiar tipo de cambio real"),
+      h.a.class("hero__action").attr("href", AppRoute.EditMonth.href(monthParams(s.monthId))).children("Editar mes")
+    )
+  ))
 
 const HistoryCard = MonthDef.fragment((h, view: MonthView) => {
   const { count, lastChangedAt, lastChangedByName } = view.history
@@ -209,10 +214,12 @@ const MoreLink = MonthDef.fragment((h, options: {
   readonly href: string
   readonly title: string
   readonly detail: string
+  readonly icon: SymbolName
   readonly testId: string
   readonly detailTestId?: string | undefined
 }) =>
   h.a.key(options.testId).class("more-list__item").attr("href", options.href).attr("data-testid", options.testId).children(
+    SymbolIcon(h, options.icon),
     h.span.class("card__grow").children(
       h.span.class("card__title").children(options.title),
       h.span.class("small muted").attr("data-testid", options.detailTestId).children(options.detail)
@@ -223,7 +230,7 @@ const MoreLink = MonthDef.fragment((h, options: {
 /**
  * "Más de este mes": the secondary links in one tidy list, always in the same order:
  * Contra el mes anterior, Eliminados (only when something is deleted), Gastos base,
- * Todos los meses. (Previous / next month stay at the top, under the title.)
+ * Todos los meses. (Previous / next month follow this group.)
  */
 const MoreSection = MonthDef.fragment((h, view: MonthView) => {
   const monthId = view.summary.monthId
@@ -243,7 +250,7 @@ const MoreSection = MonthDef.fragment((h, view: MonthView) => {
         href: AppRoute.Compare.href(monthParams(monthId)),
         title: "Contra el mes anterior",
         detail: compareDetail,
-        testId: "compare-card",
+        icon: "compare", testId: "compare-card",
         detailTestId: "compare-card-detail"
       }),
       deleted > 0 &&
@@ -254,19 +261,19 @@ const MoreSection = MonthDef.fragment((h, view: MonthView) => {
           detail: deleted === 1
             ? "Un gasto, extra o nota que se puede restaurar."
             : `${deleted} gastos, extras o notas que se pueden restaurar.`,
-          testId: "deleted-link"
+          icon: "trash", testId: "deleted-link"
         }),
       MoreLink(h, {
         href: AppRoute.BaseExpenses.href({ search: { mes: monthId } }),
         title: "Gastos base",
         detail: "Lo que se copia en cada mes nuevo.",
-        testId: "base-link"
+        icon: "receipt", testId: "base-link"
       }),
       MoreLink(h, {
         href: AppRoute.Months.href(),
         title: "Todos los meses",
         detail: "Abiertos y cerrados, con lo que quedaría en cada uno.",
-        testId: "months-link"
+        icon: "calendar", testId: "months-link"
       })
     )
   )
@@ -318,6 +325,7 @@ const ExpenseRow = MonthDef.fragment((h, monthId: string, e: Expense, closed: bo
       h.a.class("row__link")
         .attr("href", AppRoute.EditExpense.href({ params: { monthId, expenseId: e.id } }))
         .attr("aria-label", `${label}. Editar`).children(
+          SymbolIcon(h, expenseIcon(e.name)),
           h.span.class("row__name").children(
             e.name,
             hasNote && h.span.class("row__note").attr("title", e.note ?? "").attr("data-testid", "row-note").children(NoteIcon(h)),
@@ -350,35 +358,70 @@ const SplitTotals = MonthDef.fragment((h, period: PayPeriod) =>
       )
     ))
 
+// Start with unfinished dates open. An explicit choice survives data refreshes.
+const isOpen = (model: MonthPageModel, p: PayPeriod) =>
+  model.visibility[p.id] ?? (p.expenseCount === 0 || p.paidCount < p.expenseCount)
+
+const Progress = MonthDef.fragment((h, expenses: ReadonlyArray<Expense>) => {
+  const count = expenses.length
+  const paid = expenses.filter((e) => e.paidAt !== null).length
+  return h.div.class("payment-progress").children(
+    h.div.class("split__head").children(
+      h.h2.class("section-title").children("Pagos del mes"),
+      h.span.attr("aria-live", "polite").children(`${paid} de ${count} pagados`)
+    ),
+    count > 0 && h.div.class("segments", count > 30 && "segments--dense").attr("aria-hidden", "true").children(
+      ...expenses.map((e, i) => h.span.key(e.id).class(i < paid && "is-paid"))
+    )
+  )
+})
+
 const Split = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary, period: PayPeriod, all: ReadonlyArray<Expense>) => {
   const titleId = `split-${period.slot}`
   const closed = s.closedAt !== null || model.offline
   const expenses = all.filter((e) => e.payPeriodId === period.id)
+    .sort((a, b) => Number(a.paidAt !== null) - Number(b.paidAt !== null))
   const rowError = model.rowError !== null && expenses.some((e) => e.id === model.rowError?.expenseId)
     ? model.rowError.error
     : null
-  return h.section.key(period.id).class("split").attr("aria-labelledby", titleId)
-    .attr("data-testid", `split-${period.slot}`).children(
-      h.div.class("split__head").children(
-        h.h2.class("section-title").attr("id", titleId).children(dayMonth(period.payDate)),
-        h.span.class("split__total").attr("data-testid", "split-total").children(crc(period.totalPlanned))
-      ),
-      h.span.class("small muted").attr("aria-live", "polite").children(
-        "Falta por pagar: ",
-        h.span.attr("data-testid", "split-left").children(crc(period.leftToPay)),
-        " · ",
-        h.span.attr("data-testid", "split-paid-count").children(`${period.paidCount} de ${period.expenseCount} pagados`),
-        !closed && period.paidCount === 0 && expenses.length > 0 ? " · toque el círculo al pagar" : ""
-      ),
-      rowError !== null && Alert(h, errorText(rowError)).class("row-alert"),
-      h.div.class("rows").children(
-        expenses.length === 0 && h.p.class("muted small row").attr("data-testid", "split-empty").children("Sin gastos en este pago."),
-        ...expenses.map((e) => ExpenseRow(h, s.monthId, e, closed)),
+  const open = isOpen(model, period)
+  const complete = period.paidCount === period.expenseCount && period.expenseCount > 0
+  const date = dayMonth(period.payDate)
+  const [day, month] = date.split(" ")
+  return h.section.key(period.id).class("payment").attr("aria-labelledby", titleId)
+    .attr("data-testid", titleId).children(
+      h.h3.class("visually-hidden").attr("id", titleId).children(date),
+      h.button.class("payment-toggle").attr("type", "button")
+        .attr("aria-expanded", open ? "true" : "false").attr("aria-controls", titleId + "-body")
+        .on("click", MonthPageMessage.ToggledPeriod({ id: period.id, open: !open })).children(
+          h.span.class("visually-hidden").children(date),
+          h.span.class("paid-mark").attr("aria-hidden", "true").children(complete && SymbolIcon(h, "check")),
+          h.span.class("date-stamp").attr("aria-hidden", "true").children(
+            h.strong.children(day), h.span.children(month?.slice(0, 3))
+          ),
+          h.span.class("period-status", complete && "is-complete").children(
+            h.span.class(complete && "visually-hidden").children("Faltan ",
+              h.span.attr("data-testid", "split-left").children(crc(period.leftToPay))),
+            h.span.class(!complete && "visually-hidden").attr("data-testid", "split-paid-count")
+              .children(`${period.paidCount} de ${period.expenseCount} pagados`)
+          ),
+          h.span.class("split__total", !complete && "visually-hidden").children(
+            h.span.class("visually-hidden").children(complete ? "Pagado " : "Planificado "),
+            h.span.attr("data-testid", "split-total").children(crc(complete ? period.totalPaid : period.totalPlanned))
+          ),
+          SymbolIcon(h, "down")
+        ),
+      h.div.attr("id", titleId + "-body").attr("hidden", open ? undefined : "").children(
+        rowError !== null && Alert(h, errorText(rowError)).class("row-alert"),
+        h.div.class("rows").children(
+          expenses.length === 0 && h.p.class("muted small row").attr("data-testid", "split-empty").children("Sin gastos en este pago."),
+          ...expenses.map((e) => ExpenseRow(h, s.monthId, e, closed))
+        ),
+        SplitTotals(h, period),
         !closed && h.a.class("add-link")
           .attr("href", AppRoute.AddExpense.href({ params: { monthId: s.monthId }, search: { slot: period.slot === 30 ? "30" : "15" } }))
-          .children(PlusIcon(h), "Agregar gasto")
-      ),
-      SplitTotals(h, period)
+          .children(PlusIcon(h), `Agregar gasto al pago del ${day}`)
+      )
     )
 })
 
@@ -412,7 +455,7 @@ const ExtraEntries = MonthDef.fragment((h, monthId: string) =>
 const ExtraCard = MonthDef.fragment((h, model: MonthPageModel, view: MonthView) => {
   const x = view.extra
   const closed = view.summary.closedAt !== null || model.offline
-  return Card(h).attr("aria-labelledby", "extra-title").attr("data-testid", "extra-card").children(
+  return Card(h).class("extra-card").attr("aria-labelledby", "extra-title").attr("data-testid", "extra-card").children(
     h.div.class("split__head").children(
       h.h2.class("section-title").attr("id", "extra-title").children("Extra del mes"),
       h.span.class("badge badge--blue").children("Aparte del salario")
@@ -459,30 +502,44 @@ const CloseSection = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummar
 
 const MonthContent = MonthDef.fragment((h, model: MonthPageModel, view: MonthView) => {
   const s = view.summary
-  return h.div.class("stack").children(
-    PageHeader(h, { title: s.label, eyebrow: "Presupuesto", titleId: "month-title" }).children(
-      PillLink(h, AppRoute.NewMonth.href()).children("Nuevo mes")
-    ),
-    AsyncResult.isSuccess(h.queries.months) ? MonthNav(h, h.queries.months.value, s.monthId) : h.span.attr("hidden", ""),
-    s.closedAt !== null && ClosedNotice(h, "Mes cerrado: no se puede cambiar. Para hacer cambios, reábralo abajo."),
+  const active = view.payPeriods.find((p) => isOpen(model, p) && p.paidCount < p.expenseCount)
+    ?? view.payPeriods.find((p) => isOpen(model, p)) ?? view.payPeriods.at(-1)
+  return h.div.class("stack month-content").children(
     Hero(h, model, s),
+    s.closedAt !== null && ClosedNotice(h, "Mes cerrado: no se puede cambiar. Para hacer cambios, reábralo abajo."),
+    h.div.class("agenda").children(
+      Progress(h, view.expenses),
+      ...view.payPeriods.map((p) => Split(h, model, s, p, view.expenses))
+    ),
+    s.closedAt === null && !model.offline &&
+      h.div.class("expense-dock").children(
+        h.a.class("btn btn--primary btn--block").attr("data-testid", "add-expense")
+          .attr("href", AppRoute.AddExpense.href({ params: { monthId: s.monthId }, search: { slot: active?.slot === 15 ? "15" : "30" } }))
+          .children(SymbolIcon(h, "plus"), "Agregar gasto")
+      ),
     HistoryCard(h, view),
-    ...view.payPeriods.map((p) => Split(h, model, s, p, view.expenses)),
+    Exchange(h, model, s),
     ExtraCard(h, model, view),
     NotesBoard(h, { key: `notes-${s.monthId}`, props: { scope: monthScope(s.monthId), title: "Notas del mes" } }),
     MoreSection(h, view),
+    h.div.class("stack period-links").children(
+      AsyncResult.isSuccess(h.queries.months) ? MonthNav(h, h.queries.months.value, s.monthId) : h.span.attr("hidden", ""),
+      PillLink(h, AppRoute.NewMonth.href()).children("Nuevo mes")
+    ),
     CloseSection(h, model, s)
   )
 })
 
 export const MonthPageNoDeps = MonthDef.make({
   init: () => ({
+    visibility: {},
     rowError: null,
     heroShader: "starting" as const,
     closeEffectDone: false,
     offline: false
   }),
   update: {
+    ToggledPeriod: ($, { id, open }) => $.evolve({ visibility: { ...$.model.visibility, [id]: open } }),
     ClickedTogglePaid: ($, { expenseId, paid }) =>
       $.evolve({ rowError: null }).run(TogglePaid.make({ expenseId, paid })),
     SucceededTogglePaid: ($) => $.model,

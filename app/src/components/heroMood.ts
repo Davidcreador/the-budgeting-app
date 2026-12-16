@@ -7,9 +7,8 @@
 //   little  0 .. 15 %      warm amber-brown, more movement
 //   negative  < 0          a distinct deep red-plum state, a slow swirl
 //
-// Every colour here keeps white text (and the card's muted text, #D5EBE2) at 4.5:1 or more;
-// heroMood.test.ts checks it, and the e2e WebGPU test samples the rendered pixels behind the
-// big number. A scrim under the text adds margin on top of that.
+// The palette is blended lightly over the landscape. The WebGPU test checks the
+// actual contrast of the balance and its label against that combined background.
 
 export type HeroTone = "plenty" | "some" | "little" | "negative"
 
@@ -45,7 +44,7 @@ const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x
 
 /** The two ends of the scale and the negative state. */
 export const PALETTE = {
-  calmA: "#0E6B50", // the card's own green (--color-accent)
+  calmA: "#0E6B50",
   calmB: "#0A4F3B",
   calmC: "#17616B",
   warmA: "#8A4A12",

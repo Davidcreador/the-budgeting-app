@@ -26,9 +26,10 @@
     "@effect/ui": "file:../vendor/effect-ui-0.0.0.tgz",
     "@effect/ui-kit": "file:../vendor/effect-ui-kit-0.0.0.tgz",
     "@electric-sql/pglite": "^0.6.1",
+    "@fontsource-variable/dm-sans": "^5.3.1",
     "@fontsource/inter": "^5.2.8",
-    "@fontsource/space-grotesk": "^5.2.10",
     "@supabase/supabase-js": "^2.120.0",
+    "@tabler/icons": "^3.59.0",
     "axe-core": "4.14.1",
     "effect": "4.1.6",
     "shaders": "5.0.0"

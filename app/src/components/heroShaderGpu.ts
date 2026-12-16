@@ -1,7 +1,7 @@
 // The WebGPU part of the "Quedarían" card, loaded only on demand (dynamic import from
 // HeroShader.ts), so neither this module nor the `shaders` package delays the first paint.
 // Without WebGPU, with no adapter or when anything fails, the functions report "unavailable"
-// and the plain green card (painted by CSS) is all there is.
+// and the illustrated background remains visible.
 import { createShader, getWebGPUSupport, type ShaderInstance } from "shaders/js"
 import type { HeroMood } from "./heroMood.ts"
 

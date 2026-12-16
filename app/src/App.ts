@@ -1,3 +1,4 @@
+import { SymbolIcon, type SymbolName } from "#components/Icon"
 // Root component: holds the route and the signed-in user, guards every screen behind
 // sign-in, draws the account bar (local user switcher / sign out) and picks the page.
 //
@@ -304,20 +305,6 @@ const OfflineBanner = AppDef.fragment((h, cachedAt: string | null) =>
     h.span.children("Solo lectura: para guardar cambios hace falta conexión. No se guarda nada mientras tanto.")
   ))
 
-const TabIcon = AppDef.fragment((h, tab: AppTab) => {
-  const svg = h.svg.attr("aria-hidden", "true").attr("width", "24").attr("height", "24").attr("viewBox", "0 0 24 24")
-    .attr("fill", "none").attr("stroke", "currentColor").attr("stroke-width", "2").attr("stroke-linecap", "round")
-    .attr("stroke-linejoin", "round")
-  return tab === "month"
-    ? svg.children(h.path.attr("d", "M3 10.5 12 3l9 7.5"), h.path.attr("d", "M5 9.5V20h14V9.5"))
-    : tab === "super"
-    ? svg.children(h.path.attr("d", "M3 4h2l2.4 11h10.2L20 7H6.2"), h.path.attr("d", "M9 20h.01"), h.path.attr("d", "M17 20h.01"))
-    : tab === "assistant"
-    ? svg.children(h.path.attr("d", "M4 5h16v11H9l-5 4z"), h.path.attr("d", "M9 10h.01"), h.path.attr("d", "M12 10h.01"), h.path.attr("d", "M15 10h.01"))
-    // "Más": three dots.
-    : svg.children(h.path.attr("d", "M5 12h.01"), h.path.attr("d", "M12 12h.01"), h.path.attr("d", "M19 12h.01")).attr("stroke-width", "3")
-})
-
 /**
  * The bottom bar: the three places used every day and "Más" for the rest (history, base
  * expenses, every month, the account). "Mes" opens the month last looked at.
@@ -335,7 +322,7 @@ const TabBar = AppDef.fragment((h, route: AppRoute, monthId: string | null) => {
       ...tabs.map((t) =>
         h.a.key(t.tab).class("tab-bar__tab", current === t.tab && "is-current").attr("href", t.href)
           .attr("aria-current", current === t.tab ? "page" : undefined).attr("data-testid", `tab-${t.tab}`)
-          .children(TabIcon(h, t.tab), h.span.children(t.label))
+          .children(SymbolIcon(h, t.tab), h.span.children(t.label))
       )
     )
   )
@@ -352,8 +339,9 @@ const PasswordOffer = AppDef.fragment((h) =>
     h.a.class("update-notice__link").attr("href", AppRoute.Account.href()).children("Crear")
   ))
 
-const MoreItem = AppDef.fragment((h, options: { readonly href: string; readonly title: string; readonly detail: string; readonly testId: string }) =>
+const MoreItem = AppDef.fragment((h, options: { readonly href: string; readonly title: string; readonly detail: string; readonly icon: SymbolName; readonly testId: string }) =>
   h.a.key(options.testId).class("more-list__item").attr("href", options.href).attr("data-testid", options.testId).children(
+    SymbolIcon(h, options.icon),
     h.span.class("card__grow").children(
       h.span.class("card__title").children(options.title),
       h.span.class("small muted").children(options.detail)
@@ -365,33 +353,33 @@ const MoreItem = AppDef.fragment((h, options: { readonly href: string; readonly 
 const MoreScreen = AppDef.fragment((h, monthId: string | null) =>
   Page(h, "Más").children(
     PageHeader(h, { title: "Más" }),
-    h.nav.class("more-list").attr("aria-label", "Más secciones").attr("data-testid", "more-screen").children(
+    h.nav.class("more-list sections-menu").attr("aria-label", "Más secciones").attr("data-testid", "more-screen").children(
       MoreItem(h, {
         href: monthId !== null ? AppRoute.MonthHistory.href({ params: { monthId } }) : AppRoute.Home.href(),
         title: "Historial",
         detail: "Cada cambio del mes, quién lo hizo, y deshacer.",
-        testId: "tab-history"
+        icon: "history", testId: "tab-history"
       }),
       MoreItem(h, {
         href: AppRoute.BaseExpenses.href({ search: monthId !== null ? { mes: monthId } : {} }),
         title: "Gastos base",
         detail: "Lo que se copia en cada mes nuevo.",
-        testId: "tab-base"
+        icon: "receipt", testId: "tab-base"
       }),
       MoreItem(h, {
         href: AppRoute.Months.href(),
         title: "Todos los meses",
         detail: "Abiertos y cerrados, con lo que quedaría en cada uno.",
-        testId: "tab-months"
+        icon: "calendar", testId: "tab-months"
       }),
       MoreItem(h, {
         href: AppRoute.AssistantSettings.href(),
         title: "Ajustes del asistente",
         detail: "Lo que ha gastado, el límite y lo que recuerda.",
-        testId: "more-assistant-settings"
+        icon: "settings", testId: "more-assistant-settings"
       }),
       h.props.mode === "supabase" &&
-        MoreItem(h, { href: AppRoute.Account.href(), title: "Cuenta", detail: "Su contraseña para entrar.", testId: "more-account" })
+        MoreItem(h, { href: AppRoute.Account.href(), title: "Cuenta", detail: "Su contraseña para entrar.", icon: "account", testId: "more-account" })
     )
   ))
 
@@ -530,14 +518,20 @@ export const AppNoDeps = AppDef.make({
       model.user === null
         ? SignInPage(h, { key: "sign-in", props: { mode: h.props.mode, notice: h.props.authNotice } })
         : [
-          AccountBar(h, model.user),
           !model.connection.online && OfflineBanner(h, model.connection.cachedAt),
           model.update !== null && UpdateNotice(h, model.update),
           model.error !== null && h.p.class("alert account-alert").attr("role", "alert").children(errorText(model.error)),
           // Keyed by user: switching user remounts the screen and its queries.
           AsyncResult.isSuccess(h.queries.hasPassword) && !h.queries.hasPassword.value && model.route._tag !== "Account" &&
             PasswordOffer(h),
-          h.div.key(`screen-${model.user.id}`).children(Screen(h, model.route, model.user, model.monthId)),
+          h.div.key(`screen-${model.user.id}`).class("screen").children(
+            Screen(h, model.route, model.user, model.monthId),
+            (model.route._tag === "More" || model.route._tag === "Month" || model.route._tag === "Home" ||
+              model.route._tag === "Groceries") && AccountBar(h, model.user),
+            (model.route._tag === "Month" || model.route._tag === "Home") &&
+              h.a.class("profile-link").attr("href", AppRoute.More.href()).attr("aria-label", `Cuenta de ${model.user.name}`)
+                .children(model.user.name.slice(0, 1).toUpperCase())
+          ),
           TabBar(h, model.route, model.monthId)
         ]
     )

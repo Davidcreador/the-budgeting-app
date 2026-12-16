@@ -125,7 +125,7 @@ export const GroceryPastTripPageNoDeps = PastTripDef.make({
           const bought = items.filter((i) => i.checkedAt !== null)
           const missing = items.filter((i) => i.checkedAt === null)
           return h.div.class("stack").children(
-            h.section.class("card").attr("aria-label", "Resumen de la compra").attr("data-testid", "past-trip-summary").children(
+            h.section.class("card past-trip-summary").attr("aria-label", "Resumen de la compra").attr("data-testid", "past-trip-summary").children(
               h.div.class("split__head").children(
                 h.span.class("big-number").attr("data-testid", "past-trip-count").children(`${trip.checkedCount} de ${trip.itemCount}`),
                 h.span.class("small muted").children("en el carrito")

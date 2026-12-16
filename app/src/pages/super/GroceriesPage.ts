@@ -57,7 +57,7 @@ const GroceriesDef = Html.component({
 const Line = GroceriesDef.fragment((h, item: GroceryTripItem) => {
   const inCart = item.checkedAt !== null
   const busy = h.isRunning(ToggleGrocery, { lineId: item.id })
-  return h.div.key(item.id).class("row", inCart && "row--paid").attr("data-testid", "grocery-line").attr("data-line-id", item.id)
+  return h.div.key(item.id).class("row grocery-line", inCart && "row--paid").attr("data-testid", "grocery-line").attr("data-line-id", item.id)
     .children(
       h.button.class("row__check").attr("type", "button")
         .attr("aria-pressed", inCart ? "true" : "false")
@@ -89,7 +89,7 @@ const Line = GroceriesDef.fragment((h, item: GroceryTripItem) => {
 })
 
 const Summary = GroceriesDef.fragment((h, trip: GroceryTrip) =>
-  h.section.class("card").attr("aria-label", "Avance de la compra").attr("data-testid", "grocery-summary").children(
+  h.section.class("card grocery-summary").attr("aria-label", "Avance de la compra").attr("data-testid", "grocery-summary").children(
     h.div.class("split__head").children(
       h.span.class("big-number").attr("data-testid", "grocery-progress").children(`${trip.checkedCount} de ${trip.itemCount}`),
       h.span.class("small muted").children("en el carrito")
@@ -143,12 +143,11 @@ const Content = GroceriesDef.fragment((h, model: GroceriesModel, trip: GroceryTr
   }
   return h.div.class("stack").children(
     Summary(h, trip),
-    NotesBoard(h, { key: `notes-${trip.id}`, props: { scope: tripScope(trip.id), title: "Notas de esta compra" } }),
     model.error !== null && Alert(h, errorText(model.error)),
     h.section.class("split").attr("aria-labelledby", "grocery-pending-title").attr("data-testid", "grocery-to-buy").children(
       h.div.class("split__head").children(
         h.h2.class("section-title").attr("id", "grocery-pending-title").children("Por comprar"),
-        pending.length > 0 && inCart.length === 0 && h.span.class("small muted").children("toque el círculo al echarlo al carrito")
+        pending.length > 0 && inCart.length === 0 && h.span.class("small muted").children("Marque lo que va en el carrito")
       ),
       h.div.class("rows").children(
         pending.length === 0 && h.p.class("muted small row").attr("data-testid", "grocery-all-done").children("Todo está en el carrito."),
@@ -162,10 +161,11 @@ const Content = GroceriesDef.fragment((h, model: GroceriesModel, trip: GroceryTr
         h.div.class("rows").children(...inCart.map((i) => Line(h, i)))
       ),
     h.section.class("split").children(
-      h.a.class("btn btn--outline btn--block").attr("href", AppRoute.GroceryFinish.href()).attr("data-testid", "grocery-finish")
+      h.a.class("btn btn--primary btn--block").attr("href", AppRoute.GroceryFinish.href()).attr("data-testid", "grocery-finish")
         .children("Terminar compra"),
       h.span.class("small muted center").children("La próxima compra empieza otra vez con la lista de siempre.")
     ),
+    NotesBoard(h, { key: `notes-${trip.id}`, props: { scope: tripScope(trip.id), title: "Notas de esta compra" } }),
     h.div.class("rows").children(
         h.a.class("row row__link row--last").attr("href", AppRoute.GroceryHistory.href()).attr("data-testid", "grocery-history-link")
           .children(h.span.class("row__name").children("Compras anteriores"), ChevronIcon(h))

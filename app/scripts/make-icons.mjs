@@ -1,30 +1,31 @@
-// Renders public/icon.svg to the PNG icons the manifest and iOS need, with the system
-// Chrome (no third-party artwork, no downloads). Run: node scripts/make-icons.mjs
+// Render the same paper bird used in the app. Maskable icons keep a wider safe area.
 import { chromium } from "@playwright/test"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const svg = await readFile(path.join(root, "public/icon.svg"), "utf8")
-// Maskable: full-bleed square (the platform applies its own mask); content is inside the safe zone.
-const maskable = svg.replace('rx="112" fill="#0E6B50"', 'fill="#0E6B50"')
-
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public")
+const source = (await readFile(path.join(root, "ave.png"))).toString("base64")
 const targets = [
-  { file: "icon-192.png", size: 192, svg },
-  { file: "icon-512.png", size: 512, svg },
-  { file: "icon-maskable-512.png", size: 512, svg: maskable },
-  { file: "apple-touch-icon.png", size: 180, svg: maskable }
+  ["icon-192.png", 192, 80],
+  ["icon-512.png", 512, 80],
+  ["icon-maskable-512.png", 512, 70],
+  ["apple-touch-icon.png", 180, 78]
 ]
-
-const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] })
-const page = await browser.newPage()
-for (const t of targets) {
-  await page.setViewportSize({ width: t.size, height: t.size })
-  await page.setContent(
-    `<html><body style="margin:0;background:transparent">${t.svg.replace("<svg ", `<svg width="${t.size}" height="${t.size}" `)}</body></html>`
-  )
-  await page.screenshot({ path: path.join(root, "public", t.file), omitBackground: true })
-  console.log("wrote", t.file)
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"]
+})
+try {
+  const page = await browser.newPage()
+  for (const [file, size, width] of targets) {
+    await page.setViewportSize({ width: size, height: size })
+    await page.setContent(
+      `<!doctype html><body style="margin:0;display:grid;place-items:center;height:100vh;background:#FDF9F3">
+      <img width="${Math.round(size * width / 100)}" alt="" src="data:image/png;base64,${source}">`
+    )
+    await page.locator("img").evaluate(el => el.decode())
+    await page.screenshot({ path: path.join(root, file) })
+  }
+} finally {
+  await browser.close()
 }
-await browser.close()

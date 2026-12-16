@@ -6,7 +6,7 @@
 //    background, follows new moods through `changes`, pauses when the tab is hidden or the
 //    card is off-screen, and reports its status: "running" | "paused" | "unavailable".
 //    "unavailable" (reduced motion, no WebGPU, the package failed to load, the GPU gave up)
-//    tells the page to drop the canvas: the plain green card painted by CSS stays.
+//    tells the page to drop the canvas: the illustrated landscape stays.
 //  - PlayCloseEffect (one-shot mount on an overlay <canvas>): the 1.5 s effect after a month
 //    is closed. It runs after the close has completed and ends with "done" in every case.
 //

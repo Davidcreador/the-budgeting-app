@@ -10,9 +10,8 @@ export const PlaceholderPage = <M>(h: Html.H<M>, options: {
 }) =>
   Page(h, options.title).attr("data-testid", "placeholder").children(
     PageHeader(h, { title: options.title }).children(TextLink(h, options.backHref).children("Volver")),
-    h.section.class("card").children(
-      h.span.class("badge badge--ink badge--start").children("En construcción"),
+    h.section.class("card empty").children(
       h.p.children(options.description ?? "Esta pantalla todavía no está lista."),
-      h.a.class("btn btn--outline").attr("href", options.backHref).children("Volver al mes")
+      h.a.class("btn btn--primary").attr("href", options.backHref).children("Volver al mes")
     )
   )

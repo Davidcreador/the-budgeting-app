@@ -33,7 +33,7 @@ export const HomePageNoDeps = Html.component({
         return latest === undefined
           ? Page(h, "Presupuesto").children(
             PageHeader(h, { title: "Presupuesto" }),
-            h.section.class("card empty").attr("data-testid", "empty-state").children(
+            h.section.class("card empty first-month").attr("data-testid", "empty-state").children(
               h.h2.class("section-title").children("Todavía no hay ningún mes"),
               h.p.class("muted").children(
                 "Cree el primer mes con el salario y el tipo de cambio. Los gastos base se copian solos."

@@ -1,3 +1,4 @@
+import { Bird } from "#components/Icon"
 // Sign-in (#/entrar, and every route while signed out).
 //   local mode:    the David / Pau switcher (LocalBackend's built-in users)
 //   supabase mode: email + password (the everyday way; the session then stays on the device),
@@ -145,7 +146,7 @@ const LocalChooser = SignInDef.fragment((h) =>
         h.div.class("user-choices").children(
           ...value.map((u) =>
             h.button.key(u.id).class("user-choice").attr("type", "button").attr("data-testid", `sign-in-${u.name}`)
-              .on("click", SignInMessage.ClickedLocalUser({ userId: u.id })).children(u.name)
+              .on("click", SignInMessage.ClickedLocalUser({ userId: u.id })).children(h.span.class("initial").attr("aria-hidden", "true").children(u.name.slice(0, 1)), u.name)
           )
         )
     })
@@ -295,7 +296,7 @@ export const SignInPageNoDeps = SignInDef.make({
   head: () => [Head.title("Entrar")],
   view: (h, model) =>
     Page(h, "Entrar").children(
-      PageHeader(h, { title: "Presupuesto", eyebrow: "Entrar" }),
+      h.div.class("welcome").children(Bird(h), PageHeader(h, { title: "Presupuesto", eyebrow: "Entrar" })),
       h.props.notice !== null && h.p.class("alert").attr("role", "alert").attr("data-testid", "auth-notice").children(h.props.notice),
       h.props.mode === "local"
         ? LocalChooser(h)

@@ -1,29 +1,28 @@
-/* Design tokens, taken from design-reference/*.dc.html. Use these variables; do not
-   hard-code colours or sizes in component CSS. */
+/* Shared Cordillera colors, typography and sizing. */
 :root {
   /* Colours */
-  --color-ground: #F4F5F2;        /* page background */
+  --color-ground: #FDF9F3;        /* page background */
   --color-surface: #FFFFFF;       /* cards, rows, inputs */
-  --color-ink: #16211C;           /* text, dark buttons */
-  --color-muted: #5C6862;         /* secondary text */
-  --color-accent: #0E6B50;        /* primary actions, "Quedarían" card */
-  --color-accent-hover: #0A4F3B;
-  --color-accent-deep: #0A5A43;   /* tiles inside the accent card */
+  --color-ink: #101C17;           /* text, dark buttons */
+  --color-muted: #565E57;         /* secondary text */
+  --color-accent: #005D37;        /* primary actions and selected controls */
+  --color-accent-hover: #004429;
+  --color-accent-deep: #003F26;   /* deep green on light backgrounds */
   --color-on-accent: #FFFFFF;
   --color-on-accent-muted: #D5EBE2;
   --color-danger: #A32A1B;
   --color-blue: #1D4E89;          /* "Extra" / changes */
   --color-blue-soft: #E3ECF7;
-  --color-border: #D9DDD8;        /* card borders */
-  --color-input-border: #C9CEC8;
-  --color-divider: #ECEEEA;       /* row separators */
-  --color-control-off: #7C8680;   /* unchecked circle */
-  --color-switch-off: #8A948E;
+  --color-border: #E1E2D9;        /* card borders */
+  --color-input-border: #B9C8BD;
+  --color-divider: #E6E4DD;       /* row separators */
+  --color-control-off: #6A776D;   /* unchecked control */
+  --color-switch-off: #697A71;
   --color-dashed: #9AA39D;
   --color-focus: #1D4E89;
 
   /* Notes: paper colours (keys = notes.color), a little muted so they sit on the ground
-     (#F4F5F2) next to the white cards and the green accent. Every one keeps --note-ink and
+     (#FDF9F3) next to the white cards and the green accent. Every one keeps --note-ink and
      --note-ink-soft at 4.5:1 or more, done or not (src/components/notesPalette.test.ts). */
   --note-yellow: #FAF0C0;
   --note-blue: #DEE8F1;
@@ -31,14 +30,14 @@
   --note-pink: #F3E0E5;
   --note-peach: #F8E3D0;
   --note-done: #ECEDE8;            /* a "lista" note: 35 % of its colour over this */
-  --note-ink: #16211C;
+  --note-ink: #101C17;
   --note-ink-soft: #45504A;        /* author, date, counter */
   --note-ink-done: #3A443F;        /* text of a "lista" note */
   --note-tape: rgba(214, 204, 176, 0.62);   /* kraft-paper tape, see-through */
 
   /* Type */
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Space Grotesk", var(--font-body);
+  --font-display: "DM Sans Variable", var(--font-body);
   --text-xs: 12px;
   --text-sm: 13px;
   --text-md: 14px;
@@ -47,7 +46,7 @@
   --text-lg: 17px;
   --text-h2: 18px;
   --text-xl: 24px;
-  --text-h1: 26px;
+  --text-h1: 28px;
   --text-2xl: 28px;
   --text-hero: 38px;
   --weight-regular: 400;
