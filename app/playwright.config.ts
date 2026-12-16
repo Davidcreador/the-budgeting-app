@@ -26,7 +26,7 @@ export default defineConfig({
         // test:e2e script) with Vulkan on SwiftShader does.
         headless: process.env.DISPLAY === undefined,
         launchOptions: {
-          executablePath: "/usr/bin/google-chrome",
+          executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome",
           args: [
             "--no-sandbox",
             "--enable-unsafe-webgpu",
@@ -47,7 +47,7 @@ export default defineConfig({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 1,
     hasTouch: true,
-    launchOptions: { executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] },
+    launchOptions: { executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"] },
     serviceWorkers: "allow",
     locale: "es-CR",
     timezoneId: "America/Costa_Rica"

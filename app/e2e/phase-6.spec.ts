@@ -3,7 +3,7 @@
 // same scroll position, and never leave a saved form one step behind. Production build,
 // LocalBackend. Screenshots: docs/evidence/phase-6/.
 import type { Page } from "@playwright/test"
-import { collectErrors, colones, createDecember, expect, localSql, shotIn, test } from "./fixtures.ts"
+import { collectErrors, colones, createDecember, expect, localCall, localSql, shotIn, test } from "./fixtures.ts"
 
 const shot = shotIn("phase-6")
 
@@ -131,4 +131,44 @@ test("back gesture: Cancelar and Guardar return to the month at the same place, 
   await page.getByRole("link", { name: "Cancelar" }).click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
   expect(errors).toEqual([])
+})
+
+test("payment groups collapse independently and the quick action uses the open date", async ({ page }) => {
+  await createDecember(page)
+  const first = page.getByTestId("split-30")
+  const second = page.getByTestId("split-15")
+  const toggle = first.getByRole("button", { name: /30 noviembre/ })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(first.getByTestId("expense-row").first()).toBeHidden()
+  await second.getByTestId("toggle-paid").first().click()
+  await expect(page.getByText("1 de 12 pagados")).toBeVisible()
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await shot(page, "04-payment-checklist", false)
+  await page.getByTestId("add-expense").click()
+  await expect(page.getByTestId("pick-slot").getByRole("button", { name: "15 diciembre" }))
+    .toHaveAttribute("aria-pressed", "true")
+})
+
+test("a completed period folds with the real amount paid and can be reopened to undo a check", async ({ page }) => {
+  const monthId = await createDecember(page)
+  const expenses = await localSql<{ id: string }>(
+    page, "select id from public.month_expenses where month_id = $1 and slot = 15", [monthId]
+  )
+  expect(expenses).toHaveLength(3)
+  for (const { id } of expenses) await localCall(page, "setExpensePaid", id, true, 12_000)
+  const period = page.getByTestId("split-15")
+  const toggle = period.getByRole("button", { name: /15 diciembre/ })
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(period.getByTestId("split-total")).toHaveText(colones(36_000))
+  await expect(period.getByTestId("split-total")).toBeVisible()
+  await page.getByTestId("split-30").getByRole("button", { name: /30 noviembre/ }).click()
+  await shot(page, "05-completed-payment", false)
+  await toggle.click()
+  await expect(period.getByTestId("split-totals-paid")).toHaveText(colones(36_000))
+  await period.getByTestId("toggle-paid").first().click()
+  await expect(page.getByText("2 de 12 pagados")).toBeVisible()
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(period.getByTestId("split-totals-paid")).toHaveText(colones(24_000))
 })

@@ -15,7 +15,8 @@ From the repo root (`npm run setup` installs both packages):
 | `npm run build` | type-check (`tsc`) + production build into `app/dist` |
 
 Inside `app/`: `npm run dev` (Vite dev server), `npm run preview`, `npm run typecheck`, `npm run icons`
-(re-render the PNG icons from `public/icon.svg` with Chrome).
+(re-render the PNG icons from `public/ave.png` with Chrome). Set `CHROME_PATH` to use a different
+Chrome or Chromium executable for icons and browser tests.
 
 Dependencies `@effect/ui` and `@effect/ui-kit` come from `../vendor/*.tgz` (`file:` deps, plus an
 `overrides` entry so the kit resolves `@effect/ui` to the same vendored file). `effect` is pinned to 4.1.6,
@@ -61,7 +62,7 @@ src/
                      super/*, PlaceholderPage.ts (only "not found" now)
   pwa/               install prompt service, service worker registration
   styles/            tokens.css (design tokens), base.css (layout), components.css (shared classes), notes.css
-                     (paper notes), fonts.css
+                     (paper notes), fonts.css and cordillera.css (shared visual theme and responsive layouts)
 e2e/                 Playwright tests (phase-1..4.spec.ts) + fixtures (screenshots -> docs/evidence/phase-N/)
 ```
 
@@ -204,16 +205,17 @@ Playwright under `xvfb-run` when there is no display):
 
 **"Quedarían" shader** (`components/heroMood.ts`, `components/HeroShader.ts`, `components/heroShaderGpu.ts`):
 - `heroMood(remaining, salaryCrc)` (both from `month_summary`) gives the tone (`plenty` ≥ 40 % left,
-  `some`, `little` < 15 %, `negative`), three colours and the pace. Every colour keeps white and
-  `--color-on-accent-muted` at ≥ 4.5:1 (`heroMood.test.ts`); a scrim adds margin while it draws.
+  `some`, `little` < 15 %, `negative`), three colours and the pace. The canvas adds an 8% tint over
+  `public/cordillera.webp`. The WebGPU browser test checks the displayed balance and label against
+  the combined background at a minimum contrast ratio of 4.5 to 1.
 - `AnimateHero` is a `Mount.makeStream` on the card's `<canvas>` (the Effect UI way to hand an element
   to an imperative renderer, like the canvas examples): it lazy-imports `heroShaderGpu.ts` (the
   `shaders` package, a separate ~2.9 MB chunk not precached by the service worker), runs
   `createShader` with a `MeshGradient`, follows new moods through the mount's `changes`, pauses with
   an `IntersectionObserver` and `visibilitychange`, and reports `running` / `paused` / `unavailable`
   (`MonthPage` model `heroShader`, shown as `data-shader` on the card). `unavailable` (reduced
-  motion, no `navigator.gpu`, no adapter, import failed, GPU gave up) removes the canvas: the plain
-  green card painted by CSS is all that is left. `data-tone` carries the tone.
+  motion, no `navigator.gpu`, no adapter, import failed, GPU gave up) removes the canvas and leaves
+  the static landscape visible. `data-tone` carries the tone.
 - Telemetry of the `shaders` package is off (`disableTelemetry: true`); the e2e test asserts that the
   page makes no request outside its origin.
 - Closing effect: after "Sí, cerrar mes" succeeded, `CloseMonthPage` navigates to
@@ -255,10 +257,11 @@ an address has access. A failed magic link (`error_code` in the address) becomes
 (`pwa/authRedirect.ts`, read and cleaned in `main.ts` before the router). Session restore: supabase-js
 `persistSession` + `appProps` reading `currentUser`. Sign-out uses `scope: "local"`.
 
-**Mes layout**: Hero (rate line, then "Anotar tipo de cambio real" · "Editar mes" in one row),
-Historial card, the two splits, Extra, Notas, then "Más de este mes" (Contra el mes anterior,
-Eliminados (n) when there are any, Gastos base, Todos los meses) and Cerrar mes. Previous / next month
-stay under the title. Row links' `aria-label` repeats the visible text first (WCAG 2.5.3).
+**Mes layout** starts with the month selector, balance, salary and payments. Unpaid items come
+first inside each date. Completed dates fold automatically unless the user chose their visibility.
+The pinned Agregar gasto action selects the first open date with unpaid expenses. Each date also
+has its own shortcut. History, exchange rate, extras, notes and secondary links follow the payments.
+The avatar opens Más. Row links repeat the visible text in their accessible name (WCAG 2.5.3).
 
 **Test modes**: `?delay=<ms>` (local mode only) delays every `get*`/`list*`/`preview*` Backend read so
 loading states can be asserted. (PGlite's relaxed durability still applies: with
@@ -318,7 +321,7 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
   browser is online again (on `online`, before each trip read, before finishing).
 - **Screens** (`pages/super/`): `GroceriesPage` (`#/super`, tab "Súper"), `GroceryProductPage` (one form in
   four places: `trip-new`, `trip-edit`, `list-new`, `list-edit`), `GroceryListPage` (`#/super/lista`),
-  `GroceryFinishPage` (`#/super/terminar`). The bottom bar had five tabs (six since the assistant, see below); "Base" is the fifth.
+  `GroceryFinishPage` (`#/super/terminar`). Gastos base is in Más.
 - **Notes** (migration `20261205000100_grocery_notes.sql`): `note` on `grocery_items`, `grocery_trip_items` and
   `grocery_trips`. The product form has "Nota (opcional)"; lines show it (`grocery-note`). `grocery_add_to_trip`
   takes `p_note`. The trip's own text box ("Notas de esta compra", `SaveGroceryNote`, `setGroceryTripNote`) was
@@ -370,7 +373,8 @@ money, gives useful help, can make the changes itself, and runs on his Anthropic
   Web Speech API (no other service or key): listen (`SpeechRecognition`, es-CR) → send → read the answer aloud
   (`speechSynthesis`, amounts said as "25000 colones") → listen again. A short spoken "sí" / "no" answers a
   waiting proposal (`spokenDecision`). Two silent turns end it. Where the browser has no speech recognition the
-  button explains so. Test ids: `chat-voice`, `voice-panel` (`data-voice`), `voice-status|heard|interrupt|stop|note`.
+  button explains so. The Pages header allows microphone requests from this origin only.
+  Browser permission is still required. Test ids: `chat-voice`, `voice-panel` (`data-voice`), `voice-status|heard|interrupt|stop|note`.
 - **Local mode** has no function: the screen says the assistant is not connected. The e2e tests set
   `window.__assistantEndpoint` to a scripted Messages API (`e2e/fake-assistant.ts`).
 - Test ids: `tab-assistant`, `chat`, `chat-empty`, `chat-suggestion`, `chat-user|assistant|looked|change`

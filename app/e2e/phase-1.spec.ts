@@ -131,8 +131,8 @@ test("PWA: manifest, icons and service worker are served; the shell opens offlin
     name: "Presupuesto",
     lang: "es-CR",
     display: "standalone",
-    theme_color: "#0E6B50",
-    background_color: "#F4F5F2"
+    theme_color: "#005D37",
+    background_color: "#FDF9F3"
   })
   for (const icon of manifest.icons as Array<{ src: string }>) {
     expect((await request.get(`./${icon.src}`)).status(), icon.src).toBe(200)
@@ -142,7 +142,7 @@ test("PWA: manifest, icons and service worker are served; the shell opens offlin
   await page.goto("./?local=1")
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "./manifest.webmanifest")
   const scope = await page.evaluate(async () => (await navigator.serviceWorker.ready).scope)
-  expect(scope).toBe("http://localhost:4173/")
+  expect(scope).toBe(new URL("/", page.url()).href)
 
   // Under the worker's control, load once (caches the local database code), then go offline.
   await page.reload()
@@ -152,6 +152,16 @@ test("PWA: manifest, icons and service worker are served; the shell opens offlin
   await page.reload()
   await expect(page.getByTestId("empty-state")).toBeVisible()
   await expect(page.getByTestId("current-user")).toHaveText("David")
+  // Both pieces of artwork should be available even on a cold offline navigation.
+  for (const src of ["./ave.png", "./cordillera.webp"]) {
+    const loaded = await page.evaluate(async (path) => {
+      const image = new Image()
+      image.src = path
+      await image.decode()
+      return image.naturalWidth
+    }, src)
+    expect(loaded, src).toBeGreaterThan(0)
+  }
   await shot(page, "08-offline-shell", false)
   await page.context().setOffline(false)
 })

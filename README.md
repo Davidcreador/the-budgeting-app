@@ -9,9 +9,12 @@ A two-person (David and Pau) installable web app that replaces the paper noteboo
 
 ## What it does
 
-- **Mes**: "Quedarían" (salary in colones minus salary-funded expenses, from the database views) on a
-  card with a calm WebGPU background that turns warmer as little is left; the two pay dates with a
-  paid circle per expense; Extra del mes; notes; close / reopen.
+- **Mes** shows the salary balance over an illustrated landscape. The two pay dates expand into
+  expense checklists. Completed dates fold up with the amount paid. The month also includes
+  extra income, notes and controls to close or reopen it.
+- **Súper** tracks a shared shopping list, the running cart total and previous trips.
+- **Asistente** supports text and voice conversations when connected to the assistant service.
+- **Más** opens history, base expenses, months, assistant settings and account controls.
 - Agregar / Editar gasto (paid, real amount, "Repetir cada mes"), Agregar extra, real exchange rate,
   Editar mes, Nuevo mes from the base expenses, Gastos base, Contra el mes anterior, Todos los meses.
 - **Historial** with the old value crossed out, who and when, filters, Deshacer / Restaurar (redo too).
@@ -21,7 +24,7 @@ A two-person (David and Pau) installable web app that replaces the paper noteboo
 ## Stack
 
 - App: Effect UI (`@effect/ui`, `@effect/ui-kit`, vendored builds in `vendor/`), `effect` v4, Vite, TypeScript, own CSS
-- Visual effects: `shaders` (WebGPU), always over a plain fallback; nothing animated with reduced motion
+- Visual effects use `shaders` (WebGPU) over a local illustration. Reduced motion keeps it static.
 - Data and login: Supabase (Postgres, email link + 6-digit code, realtime), or LocalBackend (the same SQL on PGlite in the browser)
 - Hosting: Cloudflare Pages (static build of `app/`)
 
@@ -32,7 +35,7 @@ A two-person (David and Pau) installable web app that replaces the paper noteboo
 - `docs/data-model.md` the database: tables, rules, calculations, decisions
 - `docs/SETUP.md` **for the owner**: connect Supabase, deploy to Cloudflare Pages, install on the phones, and the verification checklist
 - `docs/evidence/` test-backed proof per feature and phase, with screenshots, and what is not proven yet
-- `design-reference/` the approved screen designs
+- `design-reference/` the original HTML design references. See [the current UI](docs/evidence/README.md#cordillera) for implemented screens.
 
 Build plan and roadmap: https://claude.ai/artifact/NtT1WHYcL5iJ9YHpPYTKQp
 Screen designs: https://claude.ai/artifact/L1YBbjHG6QRtFAETdLvCHX

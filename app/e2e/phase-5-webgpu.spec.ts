@@ -32,8 +32,6 @@ const pixels = async (page: Page, png: Buffer, points: ReadonlyArray<readonly [n
 const lin = (c: number) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)
 const lum = ([r, g, b]: Rgb) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 const contrast = (a: Rgb, b: Rgb) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
-const WHITE: Rgb = [255, 255, 255]
-const MUTED: Rgb = [0xD5, 0xEB, 0xE2]
 
 /** A grid of points inside a box (relative to the hero). */
 const grid = (box: { x: number; y: number; width: number; height: number }, n = 6) => {
@@ -47,25 +45,34 @@ const grid = (box: { x: number; y: number; width: number; height: number }, n = 
 }
 
 /**
- * The card's background as the person sees it under the text: canvas + scrim, with the
+ * The illustrated background with the shader tint as displayed, with the
  * text hidden. Returns the colours behind the big number and behind the label.
  */
 const backgroundUnderText = async (page: Page) => {
   const hero = page.getByTestId("hero")
   const heroBox = (await hero.boundingBox())!
-  const rel = async (testId: string) => {
-    const b = (await page.getByTestId(testId).boundingBox())!
-    return { x: b.x - heroBox.x, y: b.y - heroBox.y, width: b.width, height: b.height }
-  }
-  const amount = await rel("remaining")
-  const rate = await rel("rate-line")
-  const style = await page.addStyleTag({ content: ".hero > *:not(.hero__backdrop) { visibility: hidden !important; }" })
+  // Sample just the text bounds. The right edge of the landscape contains trees and sky.
+  const text = async (selector: string) => hero.locator(selector).evaluate((el, origin) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const b = range.getBoundingClientRect()
+    const color = getComputedStyle(el).color.match(/\d+/g)!.map(Number) as unknown as Rgb
+    return { x: b.x - origin.x, y: b.y - origin.y, width: b.width, height: b.height, color }
+  }, heroBox)
+  const amount = await text(".hero__amount")
+  const label = await text(".hero__label")
+  const style = await page.addStyleTag({ content: ".panorama > * { visibility: hidden !important; }" })
   const png = await hero.screenshot()
   await style.evaluate((el) => (el as HTMLElement).remove())
+  // Check the shader separately from its subtle blend with the illustrated background.
+  const isolate = await page.addStyleTag({ content: ".hero > .hero__backdrop { opacity: 1; mix-blend-mode: normal; }" })
+  const canvas = await page.getByTestId("hero-canvas").screenshot()
+  await isolate.evaluate((el) => (el as HTMLElement).remove())
+  const box = (await page.getByTestId("hero-canvas").boundingBox())!
   return {
-    amount: await pixels(page, png, grid(amount)),
-    rate: await pixels(page, png, grid(rate)),
-    whole: await pixels(page, png, grid({ x: 4, y: 4, width: heroBox.width - 8, height: heroBox.height - 8 }, 8))
+    amount: (await pixels(page, png, grid(amount))).map((bg) => contrast(amount.color, bg)),
+    label: (await pixels(page, png, grid(label))).map((bg) => contrast(label.color, bg)),
+    whole: await pixels(page, canvas, grid({ x: 4, y: 4, width: box.width - 8, height: box.height - 8 }, 8))
   }
 }
 
@@ -111,11 +118,8 @@ test("Quedarían card: the WebGPU shader follows the month (plenty, little, nega
     const spread = Math.max(...bg.whole.map((c) => c[0] + c[1] + c[2])) - Math.min(...bg.whole.map((c) => c[0] + c[1] + c[2]))
     expect(spread, `${state.tone}: a gradient, not a flat fill`).toBeGreaterThan(6)
     // Text contrast over every sampled background pixel.
-    const worstAmount = Math.min(...bg.amount.map((c) => contrast(WHITE, c)))
-    const worstMuted = Math.min(...bg.rate.map((c) => contrast(MUTED, c)))
-    expect(worstAmount, `${state.tone}: white amount`).toBeGreaterThanOrEqual(4.5)
-    expect(worstMuted, `${state.tone}: muted rate line`).toBeGreaterThanOrEqual(4.5)
-    console.log(`${state.tone}: min contrast white ${worstAmount.toFixed(2)}, muted ${worstMuted.toFixed(2)}`)
+    expect(Math.min(...bg.amount), `${state.tone}: balance`).toBeGreaterThanOrEqual(4.5)
+    expect(Math.min(...bg.label), `${state.tone}: balance label`).toBeGreaterThanOrEqual(4.5)
     await page.evaluate(() => window.scrollTo(0, 0))
     await shot(page, state.file, false)
   }

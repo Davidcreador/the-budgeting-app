@@ -1,6 +1,6 @@
 // Phase 5 on LocalBackend (the "local" project: Chrome without a WebGPU adapter).
 //  - live updates between people (local realtime path: NOTIFY on public.changes)
-//  - the "Quedarían" card's fallback: plain green card, nothing animated, no errors; the
+//  - the "Quedarían" card's fallback: static landscape, nothing animated, no errors; the
 //    shader chunk never delays the first paint; reduced motion loads nothing
 //  - coverage left from earlier phases: loading states (?delay), the empty split, redo
 import type { Page } from "@playwright/test"
@@ -67,7 +67,7 @@ test("live updates: a change Pau makes elsewhere refreshes David's open Mes and 
 
 // ---- the shader's fallback ----
 
-test("Quedarían card without WebGPU: the plain green card is painted first and stays; nothing animated, no errors", async ({ page }) => {
+test("Quedarían card without WebGPU: the landscape is painted first and stays; nothing animated, no errors", async ({ page }) => {
   const errors = collectErrors(page)
   // Hold the lazy shader chunk back for 3 s: the card must not wait for it.
   let chunkDone = false
@@ -80,7 +80,7 @@ test("Quedarían card without WebGPU: the plain green card is painted first and 
   const hero = page.getByTestId("hero")
   await expect(page.getByTestId("remaining")).toHaveText("₡676.300")
   expect(chunkDone, "the card is on screen before the shader code arrives").toBe(false)
-  expect(await hero.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(14, 107, 80)")
+  await expect(hero.locator(".panorama")).toHaveCSS("background-image", /cordillera\.webp/)
   const before = await hero.boundingBox()
 
   // This Chrome has navigator.gpu but no adapter: the shader gives up, the canvas goes.
@@ -88,7 +88,7 @@ test("Quedarían card without WebGPU: the plain green card is painted first and 
   await expect(page.getByTestId("hero-canvas")).toHaveCount(0)
   await expect(hero.locator(".hero__scrim")).toHaveCount(0)
   expect(await hero.boundingBox(), "no layout shift").toEqual(before)
-  expect(await hero.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(14, 107, 80)")
+  await expect(hero.locator(".panorama")).toHaveCSS("background-image", /cordillera\.webp/)
   await shot(page, "06-hero-fallback", false)
   expect(errors).toEqual([])
 })

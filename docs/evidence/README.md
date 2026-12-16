@@ -5,6 +5,26 @@ taken by that test (phone viewport 390×844 unless noted) against the production
 `vite preview`. Unless a row says otherwise the app runs on LocalBackend: the real migration SQL on
 PGlite in the browser.
 
+## Cordillera
+
+The redesign keeps Mes, Súper, Asistente and Más in the bottom bar. Screenshots in older phase reports record earlier versions of the interface.
+
+| Behavior | Playwright test in `app/e2e` | Evidence |
+| --- | --- | --- |
+| Installed shell opens offline. The test decodes the bird and landscape with the network off. | `phase-1.spec.ts` · PWA: manifest, icons and service worker are served | [Offline first month](phase-1/08-offline-shell.png) |
+| Marking an expense updates progress, keeps the other date folded and selects the open date for quick entry. | `phase-6.spec.ts` · payment groups collapse independently and the quick action uses the open date | [Checklist](phase-6/04-payment-checklist.png) |
+| A finished date shows the amount actually paid. Expanding it allows a payment to be unchecked. | `phase-6.spec.ts` · a completed period folds with the real amount paid and can be reopened to undo a check | [Completed payments](phase-6/05-completed-payment.png) |
+
+To reproduce these screens, run the following from `app/` with Chrome installed or set `CHROME_PATH` to the Chromium executable.
+
+```sh
+npm run build
+npm run build:e2e-supabase
+sh e2e/run.sh --project local --grep 'PWA: manifest|payment groups collapse|completed period folds'
+```
+
+The voice flow uses simulated browser speech in testing. Live microphone input depends on browser support and user permission. The remote authentication and assistant services were simulated in this design review.
+
 ## Summary (final run on branch `claude/vibrant-dijkstra-fkhr0x`, 14 Dec 2026)
 
 | Command (from the repo root) | Result |
