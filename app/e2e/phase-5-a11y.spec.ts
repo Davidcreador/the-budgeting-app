@@ -151,6 +151,7 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
     { name: "Nota (mes, lista)", hash: `#/mes/${monthId}/notas/${noteId}`, ready: heading("Nota") },
     { name: "Nueva nota (compra)", hash: "#/super/notas/nueva", ready: heading("Nueva nota") },
     { name: "Nota (compra)", hash: `#/super/notas/${tripNote}`, ready: heading("Nota") },
+    { name: "Más", hash: "#/mas", ready: heading("Más") },
     { name: "Asistente", hash: "#/asistente", ready: async (p) => { await expect(p.getByTestId("chat-proposal")).toBeVisible() } },
     { name: "Asistente, ajustes", hash: "#/asistente/ajustes", ready: async (p) => { await expect(p.getByTestId("assistant-memory-row")).toBeVisible() } },
     { name: "No encontrada", hash: "#/no-existe", ready: heading("Página no encontrada") }

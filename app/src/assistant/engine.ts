@@ -24,6 +24,8 @@ export interface AssistantOptions {
   readonly now?: (() => Date) | undefined
   /** Model calls per message, so a confused loop cannot spend without end. */
   readonly maxSteps?: number | undefined
+  /** The text of the answer being written, as it grows; "" when a step ends. */
+  readonly onText?: ((soFar: string) => void) | undefined
 }
 
 const DEFAULT_MAX_STEPS = 12
@@ -116,12 +118,18 @@ export const runAssistant = (
     yield* save
 
     for (let step = 0; step < (options.maxSteps ?? DEFAULT_MAX_STEPS); step++) {
-      const reply = yield* backend.assistantComplete({ system: ASSISTANT_SYSTEM_PROMPT, tools: ASSISTANT_TOOLS, messages })
+      const reply = yield* backend.assistantComplete({
+        system: ASSISTANT_SYSTEM_PROMPT,
+        tools: ASSISTANT_TOOLS,
+        messages,
+        onText: options.onText
+      })
       messages.push({ role: "assistant", content: replyBlocks(reply) })
       const calls = unresolvedCalls(messages)
       // Said now, before anything runs: "₡40.000 → ₡45.000" must keep saying that afterwards.
       for (const call of calls.filter(isWrite)) descriptions[call.id] = yield* describeCall(backend, call.name, call.input)
       yield* save
+      options.onText?.("")
       if (calls.length === 0 || waitsForDecision(calls)) return
       messages.push({ role: "user", content: yield* settle(backend, calls, true) })
       yield* save

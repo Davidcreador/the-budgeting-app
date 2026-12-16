@@ -13,6 +13,8 @@ export interface AssistantRequest {
   readonly system: string
   readonly tools: ReadonlyArray<AssistantTool>
   readonly messages: ReadonlyArray<AssistantMessage>
+  /** Called with the answer's text so far while it is being written, so the screen can show it. */
+  readonly onText?: ((soFar: string) => void) | undefined
 }
 
 /** Where the function is and how this person proves who they are. */
@@ -43,7 +45,7 @@ export const complete = async (endpoint: AssistantEndpoint, request: AssistantRe
     maxRetries: 1
   })
   try {
-    return await client.beta.messages
+    const stream = client.beta.messages
       .stream({
         model: ASSISTANT_MODEL,
         max_tokens: ASSISTANT_MAX_TOKENS,
@@ -58,7 +60,9 @@ export const complete = async (endpoint: AssistantEndpoint, request: AssistantRe
         tools: request.tools.map(toApiTool),
         messages: [...request.messages]
       })
-      .finalMessage()
+    const onText = request.onText
+    if (onText !== undefined) stream.on("text", (_delta, soFar) => onText(soFar))
+    return await stream.finalMessage()
   } catch (cause) {
     if (cause instanceof AnthropicClient.APIConnectionError) throw new BackendError({ reason: "network", message: cause.message })
     if (cause instanceof AnthropicClient.AuthenticationError) throw new BackendError({ reason: "auth", message: cause.message })

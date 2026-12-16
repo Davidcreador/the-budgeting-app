@@ -30,6 +30,7 @@ import { EditExpensePage } from "./pages/mes/gasto/EditExpensePage.ts"
 import { RealRatePage } from "./pages/mes/tipo-de-cambio/RealRatePage.ts"
 import { MonthPage } from "./pages/mes/MonthPage.ts"
 import { NewMonthPage } from "./pages/nuevo-mes/NewMonthPage.ts"
+import { ChevronIcon, Page, PageHeader } from "#components/Ui"
 import { PlaceholderPage } from "./pages/PlaceholderPage.ts"
 import { BaseExpenseEditPage } from "./pages/gastos-base/BaseExpenseEditPage.ts"
 import { BaseExpensesPage } from "./pages/gastos-base/BaseExpensesPage.ts"
@@ -48,6 +49,7 @@ export const routeMonthId = (route: AppRoute): string | null =>
     Home: () => null,
     SignIn: () => null,
     Account: () => null,
+    More: () => null,
     Assistant: () => null,
     AssistantSettings: () => null,
     Groceries: () => null,
@@ -82,7 +84,7 @@ export const routeMonthId = (route: AppRoute): string | null =>
   })
 const fromMonth = (mes: string | undefined): string | null => (mes === undefined || mes === "" || mes === "nuevo" ? null : mes)
 
-export type AppTab = "month" | "super" | "assistant" | "history" | "base" | "months"
+export type AppTab = "month" | "super" | "assistant" | "more"
 
 /** Which tab of the bottom bar a route sits under. */
 export const routeTab = (route: AppRoute): AppTab | null =>
@@ -101,11 +103,12 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     EditMonth: () => "month" as const,
     CloseMonth: () => "month" as const,
     Compare: () => "month" as const,
-    MonthHistory: () => "history" as const,
-    BaseExpenses: () => "base" as const,
-    NewBaseExpense: () => "base" as const,
-    EditBaseExpense: () => "base" as const,
-    Months: () => "months" as const,
+    MonthHistory: () => "more" as const,
+    BaseExpenses: () => "more" as const,
+    NewBaseExpense: () => "more" as const,
+    EditBaseExpense: () => "more" as const,
+    Months: () => "more" as const,
+    More: () => "more" as const,
     Assistant: () => "assistant" as const,
     AssistantSettings: () => "assistant" as const,
     Groceries: () => "super" as const,
@@ -119,7 +122,7 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     GroceryPastTrip: () => "super" as const,
     GroceryNoteNew: () => "super" as const,
     GroceryNote: () => "super" as const,
-    Account: () => null,
+    Account: () => "more" as const,
     NotFound: () => null
   })
 
@@ -311,16 +314,13 @@ const TabIcon = AppDef.fragment((h, tab: AppTab) => {
     ? svg.children(h.path.attr("d", "M3 4h2l2.4 11h10.2L20 7H6.2"), h.path.attr("d", "M9 20h.01"), h.path.attr("d", "M17 20h.01"))
     : tab === "assistant"
     ? svg.children(h.path.attr("d", "M4 5h16v11H9l-5 4z"), h.path.attr("d", "M9 10h.01"), h.path.attr("d", "M12 10h.01"), h.path.attr("d", "M15 10h.01"))
-    : tab === "history"
-    ? svg.children(h.path.attr("d", "M3 12a9 9 0 1 0 3-6.7"), h.path.attr("d", "M3 4v4h4"), h.path.attr("d", "M12 7v5l3 2"))
-    : tab === "base"
-    ? svg.children(h.path.attr("d", "M8 6h13"), h.path.attr("d", "M8 12h13"), h.path.attr("d", "M8 18h13"), h.path.attr("d", "M3.5 6h.01"), h.path.attr("d", "M3.5 12h.01"), h.path.attr("d", "M3.5 18h.01"))
-    : svg.children(h.path.attr("d", "M4 5h16v15H4z"), h.path.attr("d", "M4 10h16"), h.path.attr("d", "M8 3v4"), h.path.attr("d", "M16 3v4"))
+    // "Más": three dots.
+    : svg.children(h.path.attr("d", "M5 12h.01"), h.path.attr("d", "M12 12h.01"), h.path.attr("d", "M19 12h.01")).attr("stroke-width", "3")
 })
 
 /**
- * The bottom bar: the six places of the app, always one tap away. "Mes" and "Historial" open
- * the month last looked at (the latest one when none was opened yet).
+ * The bottom bar: the three places used every day and "Más" for the rest (history, base
+ * expenses, every month, the account). "Mes" opens the month last looked at.
  */
 const TabBar = AppDef.fragment((h, route: AppRoute, monthId: string | null) => {
   const current = routeTab(route)
@@ -328,13 +328,7 @@ const TabBar = AppDef.fragment((h, route: AppRoute, monthId: string | null) => {
     { tab: "month", label: "Mes", href: monthId !== null ? AppRoute.Month.href({ params: { monthId } }) : AppRoute.Home.href() },
     { tab: "super", label: "Súper", href: AppRoute.Groceries.href() },
     { tab: "assistant", label: "Asistente", href: AppRoute.Assistant.href() },
-    {
-      tab: "history",
-      label: "Historial",
-      href: monthId !== null ? AppRoute.MonthHistory.href({ params: { monthId } }) : AppRoute.Home.href()
-    },
-    { tab: "base", label: "Base", href: AppRoute.BaseExpenses.href({ search: monthId !== null ? { mes: monthId } : {} }) },
-    { tab: "months", label: "Meses", href: AppRoute.Months.href() }
+    { tab: "more", label: "Más", href: AppRoute.More.href() }
   ]
   return h.nav.class("tab-bar").attr("aria-label", "Secciones").attr("data-testid", "tab-bar").children(
     h.div.class("tab-bar__inner").children(
@@ -358,8 +352,52 @@ const PasswordOffer = AppDef.fragment((h) =>
     h.a.class("update-notice__link").attr("href", AppRoute.Account.href()).children("Crear")
   ))
 
-const Screen = AppDef.fragment((h, route: AppRoute, user: User) =>
+const MoreItem = AppDef.fragment((h, options: { readonly href: string; readonly title: string; readonly detail: string; readonly testId: string }) =>
+  h.a.key(options.testId).class("more-list__item").attr("href", options.href).attr("data-testid", options.testId).children(
+    h.span.class("card__grow").children(
+      h.span.class("card__title").children(options.title),
+      h.span.class("small muted").children(options.detail)
+    ),
+    ChevronIcon(h)
+  ))
+
+/** "Más" (#/mas): everything that is not in the bottom bar, as one list. */
+const MoreScreen = AppDef.fragment((h, monthId: string | null) =>
+  Page(h, "Más").children(
+    PageHeader(h, { title: "Más" }),
+    h.nav.class("more-list").attr("aria-label", "Más secciones").attr("data-testid", "more-screen").children(
+      MoreItem(h, {
+        href: monthId !== null ? AppRoute.MonthHistory.href({ params: { monthId } }) : AppRoute.Home.href(),
+        title: "Historial",
+        detail: "Cada cambio del mes, quién lo hizo, y deshacer.",
+        testId: "tab-history"
+      }),
+      MoreItem(h, {
+        href: AppRoute.BaseExpenses.href({ search: monthId !== null ? { mes: monthId } : {} }),
+        title: "Gastos base",
+        detail: "Lo que se copia en cada mes nuevo.",
+        testId: "tab-base"
+      }),
+      MoreItem(h, {
+        href: AppRoute.Months.href(),
+        title: "Todos los meses",
+        detail: "Abiertos y cerrados, con lo que quedaría en cada uno.",
+        testId: "tab-months"
+      }),
+      MoreItem(h, {
+        href: AppRoute.AssistantSettings.href(),
+        title: "Ajustes del asistente",
+        detail: "Lo que ha gastado, el límite y lo que recuerda.",
+        testId: "more-assistant-settings"
+      }),
+      h.props.mode === "supabase" &&
+        MoreItem(h, { href: AppRoute.Account.href(), title: "Cuenta", detail: "Su contraseña para entrar.", testId: "more-account" })
+    )
+  ))
+
+const Screen = AppDef.fragment((h, route: AppRoute, user: User, monthId: string | null) =>
   AppRoute.match(route, {
+    More: () => MoreScreen(h, monthId),
     Assistant: () => AssistantPage(h, { key: "assistant" }),
     AssistantSettings: () => AssistantSettingsPage(h, { key: "assistant-settings" }),
     Groceries: () => GroceriesPage(h, { key: "groceries" }),
@@ -499,7 +537,7 @@ export const AppNoDeps = AppDef.make({
           // Keyed by user: switching user remounts the screen and its queries.
           AsyncResult.isSuccess(h.queries.hasPassword) && !h.queries.hasPassword.value && model.route._tag !== "Account" &&
             PasswordOffer(h),
-          h.div.key(`screen-${model.user.id}`).children(Screen(h, model.route, model.user)),
+          h.div.key(`screen-${model.user.id}`).children(Screen(h, model.route, model.user, model.monthId)),
           TabBar(h, model.route, model.monthId)
         ]
     )

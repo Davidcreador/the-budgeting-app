@@ -11,22 +11,24 @@ const scrollY = (page: Page) => page.evaluate(() => Math.round(window.scrollY))
 const entryIndex = (page: Page) =>
   page.evaluate(() => (window.history.state as { "@effect/ui"?: { index?: number } } | null)?.["@effect/ui"]?.index)
 
-test("bottom bar: the six places on every screen, the current one marked, Mes and Historial keep the month", async ({ page }) => {
+test('bottom bar: four places and "Más" for the rest on every screen, the current one marked, Mes and Historial keep the month', async ({ page }) => {
   const errors = collectErrors(page)
   const monthId = await createDecember(page)
   const bar = page.getByTestId("tab-bar")
-  await expect(bar.getByRole("link")).toHaveText(["Mes", "Súper", "Asistente", "Historial", "Base", "Meses"])
+  await expect(bar.getByRole("link")).toHaveText(["Mes", "Súper", "Asistente", "Más"])
   await expect(bar.locator("[aria-current=page]")).toHaveText("Mes")
   await shot(page, "01-month-with-tab-bar", false)
 
+  await page.getByTestId("tab-more").click()
   await page.getByTestId("tab-history").click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Historial")
   await expect(page).toHaveURL(new RegExp(`#/mes/${monthId}/historial$`))
-  await expect(bar.locator("[aria-current=page]")).toHaveText("Historial")
+  await expect(bar.locator("[aria-current=page]")).toHaveText("Más")
 
+  await page.getByTestId("tab-more").click()
   await page.getByTestId("tab-months").click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Meses")
-  await expect(bar.locator("[aria-current=page]")).toHaveText("Meses")
+  await expect(bar.locator("[aria-current=page]")).toHaveText("Más")
 
   // "Mes" returns to the month that was open, by its own address.
   await page.getByTestId("tab-month").click()
@@ -103,17 +105,23 @@ test("back gesture: Cancelar and Guardar return to the month at the same place, 
   await expect.poll(() => scrollY(page)).toBe(y)
 
   // The gesture itself (history back / forward) walks the screens in the order they were opened.
+  await page.getByTestId("tab-more").click()
   await page.getByTestId("tab-history").click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Historial")
+  await page.getByTestId("tab-more").click()
   await page.getByTestId("tab-base").click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Gastos base")
   await page.goBack()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Más")
+  await page.goBack()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Historial")
+  await page.goBack()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Más")
   await page.goBack()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diciembre 2026")
   await expect.poll(() => scrollY(page)).toBe(y)
   await page.goForward()
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Historial")
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Más")
 
   // A screen opened by its address (nothing behind it in the app): Cancelar still leads to the month.
   const addHref = await page.evaluate(() => window.location.href.replace(/#.*$/, ""))

@@ -42,6 +42,8 @@ export const AppRoute = Route.union({
   AssistantSettings: Route.make("/asistente/ajustes"),
   /** The conversation with the finance assistant. */
   Assistant: Route.make("/asistente"),
+  /** "Más": the places that are not in the bottom bar (history, base expenses, every month, account). */
+  More: Route.make("/mas"),
   NewMonth: Route.make("/nuevo-mes"),
   /** Every month with its state and "Quedarían". */
   Months: Route.make("/meses"),

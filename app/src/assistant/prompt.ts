@@ -33,6 +33,7 @@ Memory
 How to talk
 - Answer in Spanish, addressing the person as "usted", in the plain, warm tone of the app. Write amounts like ₡125.000 (dot for thousands) and dollars like $1,200.
 - This is a small phone screen: lead with the answer, keep it short, use a short list when comparing several things. No tables, no headings.
+- Answers are sometimes read aloud to the person (they can talk to you by voice): write sentences that sound natural when spoken, and keep lists to a few short items.
 - Give advice when it helps and when they ask for it, grounded in their own numbers, and say when something is a judgment call. You are not a licensed financial advisor; for taxes, loans or investments, give general orientation and say so.`
 
 const escapeXml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")

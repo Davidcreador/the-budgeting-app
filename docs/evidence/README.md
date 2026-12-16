@@ -275,6 +275,8 @@ database and the screens are real.
 | The tab "Asistente" with three suggested questions; without the function it says it is not connected and keeps the question | `e2e/phase-10.spec.ts` › without the assistant function … | `phase-10/01-empty.png` |
 | A question: the model asks for the overview, receives the real one (the month's id and label), and its answer is shown with "Consultó: …"; a change is proposed in Spanish and nothing is written until "Aprobar"; then the expense is in the database, on the month screen and in the history; "Rechazar" writes nothing and the model is told | `e2e/phase-10.spec.ts` › a question is answered … | `phase-10/02-answer.png`, `phase-10/03-proposal.png`, `phase-10/04-done.png` |
 | Ajustes: a fact the model saved is listed and is in the next request; the limit refuses 900 and saves 20; with "Aplicar cambios sin preguntar" a change is made at once; "Olvidar"; "Nueva" starts an empty conversation | `e2e/phase-10.spec.ts` › Ajustes: … | `phase-10/05-settings.png` |
+| Voice (the browser's speech replaced by stand-ins): the microphone starts listening; what is heard is sent, the answer is on screen and read aloud without marks ("120000 colones"); it listens again when the reading ends; a change is proposed aloud and a spoken "Sí, dale" approves it; "Interrumpir"; two silent turns end it with a note; "Terminar" | `e2e/phase-10.spec.ts` › voice: …; `src/assistant/voice.test.ts` | `phase-10/06-voice-listening.png`, `phase-10/07-voice-answering.png` |
+| Four tabs and "Más" for the rest; back and forward walk through "Más" | `e2e/phase-6.spec.ts` | `phase-6/01-month-with-tab-bar.png` |
 | The loop: tool results go back in order; a run interrupted mid-way resumes; a new message rejects what was waiting; invalid input, unknown tools and closed months come back as errors the model can read; refusals and cut-off answers end cleanly; a step limit | `src/assistant/engine.test.ts` | |
 | The database: a conversation is its owner's only; memory and settings are the household's; usage cannot be changed or deleted; strangers and signed-out clients get nothing; the month's spend in `assistant_status` | `supabase/tests/assistant.test.mjs` | |
 | Cost metering from a streamed and a plain response, the price table, the allowed model | `src/assistant/meter.test.ts` | |
@@ -282,7 +284,8 @@ database and the screens are real.
 
 Not proven here: the Edge Function itself (`supabase/functions/assistant/index.ts`) has not run against Supabase
 or the real Claude API, so the session check, the limit refusal and the recorded cost are untested end to end;
-neither is the quality of the real model's answers.
+neither is the quality of the real model's answers. Voice was tested with stand-ins for the
+browser's speech recognition and synthesis: no real microphone, voice or phone was used.
 
 ## Phase 9: "Súper", quantity x unit price
 

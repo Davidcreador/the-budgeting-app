@@ -361,6 +361,16 @@ money, gives useful help, can make the changes itself, and runs on his Anthropic
   memory, the usage, the settings.
 - **Screens** (`pages/asistente/`): `AssistantPage` (`#/asistente`, tab "Asistente") and `AssistantSettingsPage`
   (`#/asistente/ajustes`: spent this month vs. the limit, the switch, what it remembers with "Olvidar").
+- **Navigation**: the bottom bar has four tabs (Mes, Súper, Asistente, Más). "Más" (`#/mas`, drawn in `App.ts`)
+  lists Historial, Gastos base, Todos los meses, Ajustes del asistente and Cuenta; their screens mark "Más".
+- **The answer as it is written**: `model.ts` reports the text so far (`onText`), `assistant/live.ts` passes it
+  to the screen (`chat-live`), and the saved answer replaces it. Paragraphs, lists and bold are drawn by
+  `assistant/richText.ts`; nothing else is interpreted.
+- **Voice** (`assistant/voice.ts`): the microphone button starts a conversation by voice with the browser's own
+  Web Speech API (no other service or key): listen (`SpeechRecognition`, es-CR) → send → read the answer aloud
+  (`speechSynthesis`, amounts said as "25000 colones") → listen again. A short spoken "sí" / "no" answers a
+  waiting proposal (`spokenDecision`). Two silent turns end it. Where the browser has no speech recognition the
+  button explains so. Test ids: `chat-voice`, `voice-panel` (`data-voice`), `voice-status|heard|interrupt|stop|note`.
 - **Local mode** has no function: the screen says the assistant is not connected. The e2e tests set
   `window.__assistantEndpoint` to a scripted Messages API (`e2e/fake-assistant.ts`).
 - Test ids: `tab-assistant`, `chat`, `chat-empty`, `chat-suggestion`, `chat-user|assistant|looked|change`
