@@ -281,6 +281,24 @@ Added after a design review; the first notes migration is left as it was (histor
 Tests: `supabase/tests/notes-quieter.test.mjs` (4), including the migration applied on a database that already has
 notes.
 
+## Assistant (migration `20261216000100_assistant.sql`)
+
+- `assistant_conversations`: one row per conversation, owned by one person (`owner_id`, forced to the caller).
+  `messages` is the Claude API message list exactly as sent (append-only in practice), `descriptions` the Spanish
+  text of each proposed change by tool-call id. `assistant_current_conversation()` returns the caller's open one
+  (creating it), `assistant_new_conversation()` closes it and starts another. RLS: the owner only.
+- `assistant_memory`: facts the assistant saved about how the household manages money (1 to 500 characters),
+  shared by the household; forgetting sets `deleted_at`.
+- `assistant_usage`: one row per model request (model, tokens, estimated `cost_usd`), inserted by the Edge
+  Function as the caller. Select and insert only.
+- `assistant_settings`: a single row: `monthly_cap_usd` (default 15, 0 to 500) and `auto_apply` (default false).
+- `assistant_status` (view): the settings plus `spent_usd`, the sum of this month's usage (America/Costa_Rica).
+  The function refuses a request once `spent_usd >= monthly_cap_usd`.
+- None of these are audited into `changes`: what the assistant changes in the budget is audited as the person
+  who approved it, through the same tables as a change made by hand.
+- The limit is enforced by the function, not by the database: a household member could insert no usage rows or
+  raise the limit in the app. It protects against a runaway bill, not against the two owners.
+
 ## Deviations from the spec
 
 - Added `created_by`, `created_at`, `updated_at` to `pay_periods` (consistency, audit).

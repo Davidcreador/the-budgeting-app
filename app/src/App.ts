@@ -16,6 +16,8 @@ import { AsyncResult } from "effect/reactivity"
 import { HomePage } from "./pages/HomePage.ts"
 import { AccountPage } from "./pages/cuenta/AccountPage.ts"
 import { SignInPage } from "./pages/entrar/SignInPage.ts"
+import { AssistantPage } from "./pages/asistente/AssistantPage.ts"
+import { AssistantSettingsPage } from "./pages/asistente/AssistantSettingsPage.ts"
 import { GroceriesPage } from "./pages/super/GroceriesPage.ts"
 import { GroceryFinishPage } from "./pages/super/GroceryFinishPage.ts"
 import { GroceryHistoryPage, GroceryPastTripPage } from "./pages/super/GroceryHistoryPage.ts"
@@ -46,6 +48,8 @@ export const routeMonthId = (route: AppRoute): string | null =>
     Home: () => null,
     SignIn: () => null,
     Account: () => null,
+    Assistant: () => null,
+    AssistantSettings: () => null,
     Groceries: () => null,
     GroceryAdd: () => null,
     GroceryTripItem: () => null,
@@ -78,7 +82,7 @@ export const routeMonthId = (route: AppRoute): string | null =>
   })
 const fromMonth = (mes: string | undefined): string | null => (mes === undefined || mes === "" || mes === "nuevo" ? null : mes)
 
-export type AppTab = "month" | "super" | "history" | "base" | "months"
+export type AppTab = "month" | "super" | "assistant" | "history" | "base" | "months"
 
 /** Which tab of the bottom bar a route sits under. */
 export const routeTab = (route: AppRoute): AppTab | null =>
@@ -102,6 +106,8 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     NewBaseExpense: () => "base" as const,
     EditBaseExpense: () => "base" as const,
     Months: () => "months" as const,
+    Assistant: () => "assistant" as const,
+    AssistantSettings: () => "assistant" as const,
     Groceries: () => "super" as const,
     GroceryAdd: () => "super" as const,
     GroceryTripItem: () => "super" as const,
@@ -303,6 +309,8 @@ const TabIcon = AppDef.fragment((h, tab: AppTab) => {
     ? svg.children(h.path.attr("d", "M3 10.5 12 3l9 7.5"), h.path.attr("d", "M5 9.5V20h14V9.5"))
     : tab === "super"
     ? svg.children(h.path.attr("d", "M3 4h2l2.4 11h10.2L20 7H6.2"), h.path.attr("d", "M9 20h.01"), h.path.attr("d", "M17 20h.01"))
+    : tab === "assistant"
+    ? svg.children(h.path.attr("d", "M4 5h16v11H9l-5 4z"), h.path.attr("d", "M9 10h.01"), h.path.attr("d", "M12 10h.01"), h.path.attr("d", "M15 10h.01"))
     : tab === "history"
     ? svg.children(h.path.attr("d", "M3 12a9 9 0 1 0 3-6.7"), h.path.attr("d", "M3 4v4h4"), h.path.attr("d", "M12 7v5l3 2"))
     : tab === "base"
@@ -311,7 +319,7 @@ const TabIcon = AppDef.fragment((h, tab: AppTab) => {
 })
 
 /**
- * The bottom bar: the five places of the app, always one tap away. "Mes" and "Historial" open
+ * The bottom bar: the six places of the app, always one tap away. "Mes" and "Historial" open
  * the month last looked at (the latest one when none was opened yet).
  */
 const TabBar = AppDef.fragment((h, route: AppRoute, monthId: string | null) => {
@@ -319,6 +327,7 @@ const TabBar = AppDef.fragment((h, route: AppRoute, monthId: string | null) => {
   const tabs: ReadonlyArray<{ readonly tab: AppTab; readonly label: string; readonly href: string }> = [
     { tab: "month", label: "Mes", href: monthId !== null ? AppRoute.Month.href({ params: { monthId } }) : AppRoute.Home.href() },
     { tab: "super", label: "Súper", href: AppRoute.Groceries.href() },
+    { tab: "assistant", label: "Asistente", href: AppRoute.Assistant.href() },
     {
       tab: "history",
       label: "Historial",
@@ -351,6 +360,8 @@ const PasswordOffer = AppDef.fragment((h) =>
 
 const Screen = AppDef.fragment((h, route: AppRoute, user: User) =>
   AppRoute.match(route, {
+    Assistant: () => AssistantPage(h, { key: "assistant" }),
+    AssistantSettings: () => AssistantSettingsPage(h, { key: "assistant-settings" }),
     Groceries: () => GroceriesPage(h, { key: "groceries" }),
     GroceryAdd: () => GroceryProductPage(h, { key: "grocery-trip-new", props: { place: "trip-new", id: null } }),
     GroceryTripItem: ({ params }) =>

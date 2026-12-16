@@ -38,6 +38,10 @@ export const AppRoute = Route.union({
   GroceryNote: Route.make("/super/notas/:noteId", { params: { noteId: Schema.String } }),
   /** The trip in progress: the checklist. */
   Groceries: Route.make("/super"),
+  /** What the assistant has cost, its mode and what it remembers. */
+  AssistantSettings: Route.make("/asistente/ajustes"),
+  /** The conversation with the finance assistant. */
+  Assistant: Route.make("/asistente"),
   NewMonth: Route.make("/nuevo-mes"),
   /** Every month with its state and "Quedarían". */
   Months: Route.make("/meses"),

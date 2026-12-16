@@ -349,6 +349,8 @@ export const BackendErrorReason = Schema.Literals([
   "rate_limited",  // too many sign-in emails / attempts; try again later
   "offline",       // read-only: no connection, showing the last loaded data; nothing was written
   "network",
+  "unavailable",   // the assistant is not set up here (no API key, demo mode)
+  "limit",         // the assistant's monthly spending cap was reached
   "unknown"
 ])
 export type BackendErrorReason = typeof BackendErrorReason.Type

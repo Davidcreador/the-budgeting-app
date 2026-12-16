@@ -21,6 +21,7 @@
   background: none; border: none; color: var(--color-accent);
 }
 .pill-link {
+  cursor: pointer; font-family: inherit;
   min-height: var(--touch); padding: 0 var(--space-5);
   display: inline-flex; align-items: center;
   border-radius: var(--radius-pill);
@@ -430,7 +431,7 @@ a.btn--outline, a.btn--outline:hover { color: var(--color-ink); }
   background: var(--color-surface); border-top: 1px solid var(--color-border);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
-.tab-bar__inner { max-width: var(--page-max); margin: 0 auto; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.tab-bar__inner { max-width: var(--page-max); margin: 0 auto; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .tab-bar__tab {
   min-height: 60px; padding: var(--space-3) var(--space-2);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1);
@@ -441,7 +442,8 @@ a.btn--outline, a.btn--outline:hover { color: var(--color-ink); }
 .tab-bar__tab.is-current { color: var(--color-accent); border-top-color: var(--color-accent); }
 .tab-bar__tab:focus-visible { outline-offset: -3px; }
 
-@media (max-width: 380px) { .tab-bar__tab { font-size: 11px; padding-left: 0; padding-right: 0; } }
+@media (max-width: 420px) { .tab-bar__tab { font-size: 11px; padding-left: 0; padding-right: 0; } }
+@media (max-width: 350px) { .tab-bar__tab { font-size: 10px; } }
 
 /* ---- Súper: the grocery checklist ---- */
 .grocery-name { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex-grow: 1; }
@@ -459,3 +461,25 @@ a.btn--outline, a.btn--outline:hover { color: var(--color-ink); }
 .past-amount { display: flex; flex-direction: column; align-items: flex-end; }
 .row__check--static { pointer-events: none; }
 .line-total { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin: 0; }
+
+/* ---- Asistente: the conversation ---- */
+.chat { display: flex; flex-direction: column; gap: var(--space-3); }
+.chat__bubble { max-width: 88%; padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); overflow-wrap: anywhere; line-height: 1.45; }
+.chat__bubble--user { align-self: flex-end; background: var(--color-accent); color: var(--color-on-accent); border-bottom-right-radius: 4px; white-space: pre-wrap; }
+.chat__bubble--assistant { align-self: flex-start; background: var(--color-surface); color: var(--color-ink); border-bottom-left-radius: 4px; }
+.chat__text { display: flex; flex-direction: column; }
+.chat__line { min-height: 0.7em; white-space: pre-wrap; }
+.chat__aside { margin: 0; padding: 0 var(--space-2); }
+.chat__change { font-size: var(--text-sm); color: var(--color-ink); }
+.chat__change--done strong { color: var(--color-accent); }
+.chat__change--failed strong, .chat__change--rejected strong { color: var(--color-danger); }
+.chat__proposal { gap: var(--space-4); border: 2px solid var(--color-accent); }
+.chat__proposal-list { margin: 0; padding-left: var(--space-6); display: flex; flex-direction: column; gap: var(--space-2); }
+.chat__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.chat__actions .btn { flex: 1 1 140px; min-height: 48px; }
+.chat__suggestions { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+.chat__suggestions .btn { height: auto; min-height: 44px; text-align: left; white-space: normal; }
+.chat__form { display: flex; align-items: flex-end; gap: var(--space-3); }
+.chat__input { flex: 1 1 auto; min-height: 56px; height: auto; padding-top: var(--space-3); padding-bottom: var(--space-3); resize: vertical; font: inherit; }
+.chat__form .btn { min-height: 56px; padding-left: var(--space-6); padding-right: var(--space-6); }
+.row--memory { align-items: flex-start; padding: var(--space-3) 0; }

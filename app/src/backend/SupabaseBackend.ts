@@ -29,6 +29,8 @@ import { createClient, type RealtimeChannel, type Session, type SupabaseClient }
 import { Effect, Layer, Option, PubSub, Queue, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { applyPendingTicks, type PendingTicks } from "#domain/Groceries"
+import { complete } from "#assistant/model"
+import { assistantSettingsColumns, toAssistantConversation, toAssistantMemory, toAssistantStatus } from "./assistantRows.ts"
 import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
 import { groceryColumns, toGroceryList, toGroceryPastTrip, toGroceryTarget, toGroceryTrip, toGroceryTripItem } from "./groceryRows.ts"
 import { noteColumns, noteEditColumns, toNote, toNoteBoard } from "./noteRows.ts"
@@ -805,6 +807,55 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       setNoteDone: (noteId, done) => update("notes", noteId, { done_at: done ? nowIso() : null }),
       deleteNote: (noteId) => update("notes", noteId, { deleted_at: nowIso() }, (q) => q.is("deleted_at", null)),
       restoreNote: (noteId) => update("notes", noteId, { deleted_at: null }, (q) => q.not("deleted_at", "is", null)),
+
+      // ---- assistant ----
+      // Never from the offline copy: a conversation needs the connection anyway.
+      getAssistantConversation: run<string>(() => client.rpc("assistant_current_conversation")).pipe(
+        Effect.flatMap((id) => run<Row>(() => client.from("assistant_conversations").select("*").eq("id", id).single())),
+        Effect.map(toAssistantConversation)
+      ),
+      saveAssistantConversation: (conversationId, messages, descriptions) =>
+        update("assistant_conversations", conversationId, { messages, descriptions }),
+      startAssistantConversation: write("assistant_conversations", run<string>(() => client.rpc("assistant_new_conversation"))),
+      listAssistantMemory: run<ReadonlyArray<Row>>(() =>
+        client.from("assistant_memory").select("*").is("deleted_at", null).order("created_at").order("id")
+      ).pipe(Effect.map((rows) => rows.map(toAssistantMemory))),
+      addAssistantMemory: (content) =>
+        write(
+          "assistant_memory",
+          run<{ id: string }>(() => client.from("assistant_memory").insert({ content: content.trim() }).select("id").single())
+            .pipe(Effect.map((r) => r.id))
+        ),
+      deleteAssistantMemory: (memoryId) =>
+        update("assistant_memory", memoryId, { deleted_at: nowIso() }, (q) => q.is("deleted_at", null)),
+      getAssistantStatus: run<ReadonlyArray<Row>>(() => client.from("assistant_status").select("*")).pipe(
+        Effect.map((rows) => toAssistantStatus(rows[0]))
+      ),
+      updateAssistantSettings: (patch) => {
+        const columns = assistantSettingsColumns(patch)
+        return Object.keys(columns).length === 0
+          ? Effect.void
+          : write(
+            "assistant_settings",
+            run<ReadonlyArray<{ id: boolean }>>(() => client.from("assistant_settings").update(columns).eq("id", true).select("id"))
+              .pipe(Effect.flatMap((rows) => expectRow(rows, "assistant_settings")))
+          )
+      },
+      assistantComplete: (request) =>
+        Effect.flatMap(Effect.andThen(cache.guardWrite, currentSession), (session) =>
+          session === null
+            ? Effect.fail(new BackendError({ reason: "auth", message: "not signed in" }))
+            : Effect.tryPromise({
+              try: () =>
+                complete(
+                  {
+                    baseURL: options.url + "/functions/v1/assistant",
+                    headers: { Authorization: "Bearer " + session.access_token, apikey: options.publishableKey }
+                  },
+                  request
+                ),
+              catch: toBackendError
+            })),
 
       // ---- live updates ----
       changes: Stream.fromPubSub(changesHub),

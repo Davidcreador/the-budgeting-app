@@ -53,6 +53,15 @@ export const delayReads = (backend: BackendShape, ms: number): BackendShape => {
   return out as unknown as BackendShape
 }
 
+/**
+ * The demo has no assistant function. The e2e tests set `window.__assistantEndpoint` before the
+ * app loads to point the demo's assistant at a scripted server; nothing else ever sets it.
+ */
+const testAssistantEndpoint = () => {
+  const url = (globalThis as { readonly __assistantEndpoint?: unknown }).__assistantEndpoint
+  return typeof url === "string" && url !== "" ? { baseURL: url, headers: {} } : undefined
+}
+
 const LOCAL_DB = "idb://presupuesto-local"
 
 const deleteLocalDatabase = Effect.promise(
@@ -88,7 +97,7 @@ export const backendLayer = (
         const sources = before === null
           ? sql.sqlSources
           : { ...sql.sqlSources, migrations: sql.sqlSources.migrations.filter((m) => m.name < before) }
-        const layer = local.layer({ sql: sources, dataDir: LOCAL_DB, keyStore: local.localStorageKeyStore, exposeInspector: true })
+        const layer = local.layer({ sql: sources, dataDir: LOCAL_DB, keyStore: local.localStorageKeyStore, exposeInspector: true, assistantEndpoint: testAssistantEndpoint() })
         return choice.readDelayMs > 0
           ? Layer.effect(Backend, Backend.useSync((b) => delayReads(b, choice.readDelayMs))).pipe(Layer.provide(layer))
           : layer

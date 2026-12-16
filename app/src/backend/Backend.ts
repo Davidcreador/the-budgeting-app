@@ -47,6 +47,8 @@ import type {
   GroceryTrip
 } from "#domain/Groceries"
 import type { Note, NoteBoard, NoteInput, NoteScope } from "#domain/Notes"
+import type { AssistantConversation, AssistantMemory, AssistantSettingsPatch, AssistantStatus } from "#domain/Assistant"
+import type { AssistantReply, AssistantRequest } from "#assistant/model"
 import { Context, type Effect, type Option, type Stream } from "effect"
 
 export type BackendMode = "local" | "supabase"
@@ -248,6 +250,30 @@ export interface BackendShape {
   readonly setNoteDone: (noteId: string, done: boolean) => Effect.Effect<void, BackendError>
   readonly deleteNote: (noteId: string) => Effect.Effect<void, BackendError>
   readonly restoreNote: (noteId: string) => Effect.Effect<void, BackendError>
+
+  // ---- assistant ("Asistente") ----
+  /** The signed-in person's conversation in progress (an empty one when there is none). */
+  readonly getAssistantConversation: Effect.Effect<AssistantConversation, BackendError>
+  /** Stores the conversation as it is now (src/assistant/engine.ts saves after every step). */
+  readonly saveAssistantConversation: (
+    conversationId: string,
+    messages: ReadonlyArray<unknown>,
+    descriptions: Readonly<Record<string, string>>
+  ) => Effect.Effect<void, BackendError>
+  /** "Nueva conversación": puts the current one away and starts an empty one. Returns its id. */
+  readonly startAssistantConversation: Effect.Effect<string, BackendError>
+  /** What the assistant remembers about the household, oldest first. */
+  readonly listAssistantMemory: Effect.Effect<ReadonlyArray<AssistantMemory>, BackendError>
+  readonly addAssistantMemory: (content: string) => Effect.Effect<string, BackendError>
+  readonly deleteAssistantMemory: (memoryId: string) => Effect.Effect<void, BackendError>
+  /** The monthly cap, what this month has cost, and whether changes are applied without asking. */
+  readonly getAssistantStatus: Effect.Effect<AssistantStatus, BackendError>
+  readonly updateAssistantSettings: (patch: AssistantSettingsPatch) => Effect.Effect<void, BackendError>
+  /**
+   * One model call, through the `assistant` Edge Function (it holds the API key and enforces
+   * the cap). Fails "unavailable" where the function is not set up (demo mode), "limit" at the cap.
+   */
+  readonly assistantComplete: (request: AssistantRequest) => Effect.Effect<AssistantReply, BackendError>
 
   // ---- live updates ----
   /** Emits after every data change (own writes and remote ones). Queries refresh via Reactivity anyway. */

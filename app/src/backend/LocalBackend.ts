@@ -20,6 +20,8 @@ import {
 import { PGlite, type Transaction } from "@electric-sql/pglite"
 import { Context, Effect, Layer, Option, PubSub, Stream, SubscriptionRef } from "effect"
 import { Reactivity } from "effect/reactivity"
+import { type AssistantEndpoint, complete } from "#assistant/model"
+import { assistantSettingsColumns, toAssistantConversation, toAssistantMemory, toAssistantStatus } from "./assistantRows.ts"
 import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
 import {
   type Row,
@@ -81,6 +83,11 @@ export interface LocalBackendOptions {
    * (see LocalInspector) so the e2e tests can read database state and call Backend methods.
    */
   readonly exposeInspector?: boolean | undefined
+  /**
+   * Where model calls go. The demo has no assistant function, so this is normally undefined
+   * and the assistant says it is not connected; the e2e tests point it at a scripted server.
+   */
+  readonly assistantEndpoint?: AssistantEndpoint | undefined
 }
 
 /**
@@ -688,6 +695,44 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         write("notes", (tx) => updateById(tx, "notes", noteId, { deleted_at: nowIso() }, "and deleted_at is null")),
       restoreNote: (noteId) =>
         write("notes", (tx) => updateById(tx, "notes", noteId, { deleted_at: null }, "and deleted_at is not null")),
+
+      // ---- assistant ----
+      getAssistantConversation: asUser(async (tx) => {
+        // Two statements: a conversation created by the first is not visible inside it.
+        const id = await scalar<string>(tx, "select public.assistant_current_conversation() as v")
+        return jsonOne(tx, "select to_jsonb(c) as j from public.assistant_conversations c where c.id = $1", [id])
+      }).pipe(Effect.map(toAssistantConversation)),
+      saveAssistantConversation: (conversationId, messages, descriptions) =>
+        write("assistant_conversations", (tx) =>
+          updateById(tx, "assistant_conversations", conversationId, {
+            messages: JSON.stringify(messages),
+            descriptions: JSON.stringify(descriptions)
+          })),
+      startAssistantConversation: write("assistant_conversations", (tx) =>
+        scalar<string>(tx, "select public.assistant_new_conversation() as v")),
+      listAssistantMemory: asUser((tx) =>
+        json(tx, "select to_jsonb(m) as j from public.assistant_memory m where m.deleted_at is null order by m.created_at, m.id")
+      ).pipe(Effect.map((rows) => rows.map(toAssistantMemory))),
+      addAssistantMemory: (content) =>
+        write("assistant_memory", (tx) =>
+          scalar<string>(tx, "insert into public.assistant_memory (content) values ($1) returning id as v", [content.trim()])),
+      deleteAssistantMemory: (memoryId) =>
+        write("assistant_memory", (tx) => updateById(tx, "assistant_memory", memoryId, { deleted_at: nowIso() }, "and deleted_at is null")),
+      getAssistantStatus: asUser((tx) => json(tx, "select to_jsonb(s) as j from public.assistant_status s"))
+        .pipe(Effect.map((rows) => toAssistantStatus(rows[0]))),
+      updateAssistantSettings: (patch) =>
+        write("assistant_settings", async (tx) => {
+          const entries = Object.entries(assistantSettingsColumns(patch))
+          if (entries.length === 0) return
+          const set = entries.map(([column], i) => '"' + column + '" = $' + (i + 1)).join(", ")
+          await tx.query("update public.assistant_settings set " + set, entries.map(([, v]) => v))
+        }),
+      assistantComplete: (request) => {
+        const endpoint = options.assistantEndpoint
+        return endpoint === undefined
+          ? Effect.fail(new BackendError({ reason: "unavailable", message: "the demo has no assistant function" }))
+          : promise(() => complete(endpoint, request))
+      },
 
       // ---- live updates ----
       changes: Stream.fromPubSub(changesHub),

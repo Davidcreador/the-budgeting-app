@@ -318,7 +318,7 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
   browser is online again (on `online`, before each trip read, before finishing).
 - **Screens** (`pages/super/`): `GroceriesPage` (`#/super`, tab "Súper"), `GroceryProductPage` (one form in
   four places: `trip-new`, `trip-edit`, `list-new`, `list-edit`), `GroceryListPage` (`#/super/lista`),
-  `GroceryFinishPage` (`#/super/terminar`). The bottom bar has five tabs; the fourth is labelled "Base".
+  `GroceryFinishPage` (`#/super/terminar`). The bottom bar had five tabs (six since the assistant, see below); "Base" is the fifth.
 - **Notes** (migration `20261205000100_grocery_notes.sql`): `note` on `grocery_items`, `grocery_trip_items` and
   `grocery_trips`. The product form has "Nota (opcional)"; lines show it (`grocery-note`). `grocery_add_to_trip`
   takes `p_note`. The trip's own text box ("Notas de esta compra", `SaveGroceryNote`, `setGroceryTripNote`) was
@@ -335,6 +335,37 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
 - Test ids: `tab-super`, `grocery-line` (+ `data-line-id`), `grocery-toggle`, `grocery-progress`,
   `grocery-total|in-cart|left`, `grocery-pending`, `grocery-once`, `grocery-finish`, `grocery-list-item`,
   `grocery-list-count|total`, `grocery-target`, `finish-progress|in-cart|missing`.
+
+### The assistant ("Asistente", the finance agent; evidence `docs/evidence/phase-10/`)
+
+From the owner: an agent in the app that knows everything the app knows, learns how the household manages its
+money, gives useful help, can make the changes itself, and runs on his Anthropic API credits.
+
+- **Where things run.** The agent's loop runs in the browser (`src/assistant/engine.ts`) and its tools are the
+  `Backend` methods the screens use (`src/assistant/tools.ts`), so a change it makes follows the same rules as one
+  made by hand: row level security, the history, "Deshacer", closed months. The Anthropic API key is never in the
+  browser: requests go through the Edge Function `supabase/functions/assistant` (`docs/SETUP.md` step 15), which
+  checks the session and the household, enforces the monthly limit, adds the key, forwards the request to the
+  Claude Messages API and records what it cost (`assistant_usage`).
+- **Model call**: `src/assistant/model.ts` (official `@anthropic-ai/sdk`, loaded on first use): Claude Opus 5.5,
+  adaptive thinking, effort `medium`, streaming, prompt caching on the stable prefix (tools + system prompt), and
+  server-side refusal fallbacks. The function forwards only that model (`meter.ts` › `ALLOWED_MODELS`).
+- **Prompt**: `src/assistant/prompt.ts`. The system prompt never changes (cached); who is asking, today's date
+  and the household's memory go in a `<contexto>` block in the first user message.
+- **Approval**: reads and memory tools run at once. A write stops the run and shows "El asistente propone este
+  cambio" with "Aprobar" / "Rechazar" (the text comes from the tool's `describe`, computed from the database
+  before anything is written). Writing a new message instead rejects it. With "Aplicar cambios sin preguntar"
+  (household setting) writes run at once.
+- **Stored** (migration `20261216000100_assistant.sql`, `docs/data-model.md` › Assistant): the conversation
+  (each person's own, the API messages as sent, saved after every step so a closed app resumes), the shared
+  memory, the usage, the settings.
+- **Screens** (`pages/asistente/`): `AssistantPage` (`#/asistente`, tab "Asistente") and `AssistantSettingsPage`
+  (`#/asistente/ajustes`: spent this month vs. the limit, the switch, what it remembers with "Olvidar").
+- **Local mode** has no function: the screen says the assistant is not connected. The e2e tests set
+  `window.__assistantEndpoint` to a scripted Messages API (`e2e/fake-assistant.ts`).
+- Test ids: `tab-assistant`, `chat`, `chat-empty`, `chat-suggestion`, `chat-user|assistant|looked|change`
+  (`data-outcome`), `chat-proposal`, `chat-approve|reject`, `chat-busy|error|retry`, `chat-input|send|new|settings`,
+  `assistant-spend|spent|save-cap`, `assistant-memory`, `assistant-memory-row|empty`.
 
 ### Notes as paper notes (evidence `docs/evidence/phase-8/`)
 

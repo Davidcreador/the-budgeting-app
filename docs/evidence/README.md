@@ -264,6 +264,26 @@ Not proven here: the list against the live Supabase project (the migration `2026
 must be applied there first), realtime ticks between two phones, and ticking in a real supermarket with
 no signal (the queue is tested with a fake client and a simulated dropped connection).
 
+## Phase 10: "Asistente", the finance agent
+
+From the owner: an agent in the app with all of the app's context that helps with the money and can make the
+changes itself, on his Anthropic API credits. In these tests the Claude API is a scripted server; the tools, the
+database and the screens are real.
+
+| What is shown | Test | Evidence |
+| --- | --- | --- |
+| The tab "Asistente" with three suggested questions; without the function it says it is not connected and keeps the question | `e2e/phase-10.spec.ts` › without the assistant function … | `phase-10/01-empty.png` |
+| A question: the model asks for the overview, receives the real one (the month's id and label), and its answer is shown with "Consultó: …"; a change is proposed in Spanish and nothing is written until "Aprobar"; then the expense is in the database, on the month screen and in the history; "Rechazar" writes nothing and the model is told | `e2e/phase-10.spec.ts` › a question is answered … | `phase-10/02-answer.png`, `phase-10/03-proposal.png`, `phase-10/04-done.png` |
+| Ajustes: a fact the model saved is listed and is in the next request; the limit refuses 900 and saves 20; with "Aplicar cambios sin preguntar" a change is made at once; "Olvidar"; "Nueva" starts an empty conversation | `e2e/phase-10.spec.ts` › Ajustes: … | `phase-10/05-settings.png` |
+| The loop: tool results go back in order; a run interrupted mid-way resumes; a new message rejects what was waiting; invalid input, unknown tools and closed months come back as errors the model can read; refusals and cut-off answers end cleanly; a step limit | `src/assistant/engine.test.ts` | |
+| The database: a conversation is its owner's only; memory and settings are the household's; usage cannot be changed or deleted; strangers and signed-out clients get nothing; the month's spend in `assistant_status` | `supabase/tests/assistant.test.mjs` | |
+| Cost metering from a streamed and a plain response, the price table, the allowed model | `src/assistant/meter.test.ts` | |
+| Both screens: no axe violations, no overflow or small targets at 360 to 1280 px | `e2e/phase-5-a11y.spec.ts` | |
+
+Not proven here: the Edge Function itself (`supabase/functions/assistant/index.ts`) has not run against Supabase
+or the real Claude API, so the session check, the limit refusal and the recorded cost are untested end to end;
+neither is the quality of the real model's answers.
+
 ## Phase 9: "Súper", quantity x unit price
 
 From the owner: to buy 4 of a product, the app should multiply by the price of one instead of the person doing it.

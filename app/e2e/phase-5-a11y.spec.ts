@@ -112,6 +112,24 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
   const trip = await localCall(page, "getGroceryTrip") as { id: string }
   const tripNote = await localCall(page, "addNote", { kind: "trip", tripId: trip.id }, { body: "Pasar por la farmacia", color: "green" }) as string
 
+  // The assistant (phase 10): a conversation with an answer, a change made and one waiting for "Aprobar"; one memory.
+  const conversation = await localCall(page, "getAssistantConversation") as { id: string }
+  await localCall(page, "saveAssistantConversation", conversation.id, [
+    { role: "user", content: "¿Cómo vamos este mes?" },
+    { role: "assistant", content: [{ type: "tool_use", id: "a", name: "get_overview", input: {} }] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "a", content: "{}" }] },
+    { role: "assistant", content: [
+      { type: "text", text: "En **Diciembre 2026** van bien.\nLa quincena del 30 es la más cargada." },
+      { type: "tool_use", id: "b", name: "add_expense", input: {} }
+    ] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "b", content: "{}" }] },
+    { role: "assistant", content: [{ type: "tool_use", id: "c", name: "add_expense", input: {} }] }
+  ], {
+    b: "Agregar el gasto «Clases de natación» por ₡25.000 en Diciembre 2026, quincena del 15.",
+    c: "Agregar el gasto «Marchamo» por ₡180.000 en Diciembre 2026, quincena del 30, y repetirlo cada mes."
+  })
+  await localCall(page, "addAssistantMemory", "El aguinaldo se usa primero para el marchamo y lo que sobra va al ahorro de vacaciones.")
+
   const screens: ReadonlyArray<Screen> = [
     { name: "Mes", hash: `#/mes/${monthId}`, ready: heading("Diciembre 2026") },
     { name: "Nuevo mes", hash: "#/nuevo-mes", ready: heading("Nuevo mes") },
@@ -133,6 +151,8 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
     { name: "Nota (mes, lista)", hash: `#/mes/${monthId}/notas/${noteId}`, ready: heading("Nota") },
     { name: "Nueva nota (compra)", hash: "#/super/notas/nueva", ready: heading("Nueva nota") },
     { name: "Nota (compra)", hash: `#/super/notas/${tripNote}`, ready: heading("Nota") },
+    { name: "Asistente", hash: "#/asistente", ready: async (p) => { await expect(p.getByTestId("chat-proposal")).toBeVisible() } },
+    { name: "Asistente, ajustes", hash: "#/asistente/ajustes", ready: async (p) => { await expect(p.getByTestId("assistant-memory-row")).toBeVisible() } },
     { name: "No encontrada", hash: "#/no-existe", ready: heading("Página no encontrada") }
   ]
   for (const screen of screens) {

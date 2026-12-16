@@ -432,3 +432,22 @@ On the phones:
 - [ ] Súper: "Notas de esta compra" is a board too; after "Terminar compra" the next trip starts with no notes.
 - [ ] Offline (airplane mode, after opening the month online): the notes are readable with "Sin conexión: las
       notas se pueden leer, pero no cambiar."; nothing can be added until the connection is back.
+
+## 15. The assistant (finance agent)
+
+The "Asistente" tab talks to Claude with your own Anthropic API credits. The key stays in Supabase.
+
+1. Apply the migration `supabase/migrations/20261216000100_assistant.sql` (step 3).
+2. Create an API key at <https://console.anthropic.com> (Settings › API keys). A workspace with its own spend
+   limit is a good idea.
+3. Save it as a secret of the Supabase project: Dashboard › Edge Functions › Secrets › name `ANTHROPIC_API_KEY`.
+   With the CLI: `supabase secrets set ANTHROPIC_API_KEY=...`. Never put it in a `VITE_` variable, in Cloudflare
+   Pages or in the repository: anything the app can read, anyone can read.
+4. Deploy the function: `supabase functions deploy assistant --no-verify-jwt` (the function checks the session
+   itself, so that it can answer the browser's CORS preflight).
+5. Deploy the app. In "Asistente" ask "¿Cómo vamos este mes?".
+
+Costs: Claude Opus 5.5 is US$4 per million input tokens and US$20 per million output tokens; a question usually
+costs a few cents. "Asistente › Ajustes" shows what was spent this month and holds the monthly limit (US$15 until
+changed); at the limit the assistant stops answering until the next month. Until the secret is saved the screen
+says the assistant is not connected.

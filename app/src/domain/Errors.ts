@@ -37,6 +37,10 @@ export const errorText = (error: BackendError): string => {
       return "Sin conexión: está viendo los datos guardados y no se puede guardar nada. No se guardó ningún cambio; inténtelo cuando vuelva la conexión."
     case "network":
       return "Sin conexión. Intente de nuevo cuando tenga internet."
+    case "unavailable":
+      return "El asistente todavía no está conectado en esta cuenta."
+    case "limit":
+      return "El asistente llegó al límite de gasto de este mes. Puede subir el límite en los ajustes del asistente."
     case "unknown":
       return "Algo salió mal. Intente de nuevo."
   }
