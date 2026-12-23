@@ -25,13 +25,13 @@ sh e2e/run.sh --project local --grep 'PWA: manifest|payment groups collapse|comp
 
 The voice flow uses simulated browser speech in testing. Live microphone input depends on browser support and user permission. The remote authentication and assistant services were simulated in this design review.
 
-## Summary (final run on branch `claude/vibrant-dijkstra-fkhr0x`, 14 Dec 2026)
+## Summary (final run on branch `super-lists`, 22 Dec 2026)
 
 | Command (from the repo root) | Result |
 | --- | --- |
-| `npm test` (database tests, PGlite) | 68 passed, 0 failed |
-| `npm run test:app` (Vitest: backends, sign-in state machine, shader mood, note colours and wording, grocery units) | 81 passed, 0 failed (9 files) |
-| `npm run test:e2e` (Playwright, 3 projects: `local` 64, `webgpu` 3, `supabase` 6) | 73 passed, 0 failed |
+| `npm test` (database tests, PGlite) | 83 passed, 0 failed |
+| `npm run test:app` (Vitest: backends, the assistant, sign-in state machine, shader mood, note colours and wording, grocery units) | 104 passed, 0 failed (12 files) |
+| `npm run test:e2e` (Playwright, 3 projects: `local`, `webgpu`, `supabase`) | 92 passed, 0 failed |
 | `npm run build` (type-check + production build) | succeeds |
 
 Two consecutive `npm run test:e2e` runs leave `git status` clean (see `app/README.md` › Deterministic e2e runs

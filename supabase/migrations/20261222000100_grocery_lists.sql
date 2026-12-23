@@ -30,7 +30,8 @@ alter table public.grocery_trips
   add column if not exists deleted_at    timestamptz,
   add column if not exists deleted_by    uuid references public.profiles (id),
   -- The history row of the expense change that noted it (see "What a list put on an expense").
-  add column if not exists expense_change_id bigint references public.changes (id);
+  -- No foreign key, on purpose: nothing points into the append-only history (as changes.month_id).
+  add column if not exists expense_change_id bigint;
 alter table public.grocery_trips alter column started_from set default 'empty';
 
 drop index if exists public.grocery_trips_one_open;
