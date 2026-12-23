@@ -18,7 +18,7 @@ import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { whenShort } from "#domain/Format"
-import { isLongNote, type Note, type NoteBoard, NoteScope } from "#domain/Notes"
+import { doneStamp, doneWords, isLongNote, type Note, type NoteBoard, NoteScope } from "#domain/Notes"
 import { GetNoteBoard } from "#queries/NoteQueries"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -68,7 +68,7 @@ const NotesBoardDef = Html.component({
   name: "NotesBoard",
   props: Schema.Struct({
     scope: NoteScope,
-    /** "Notas del mes" / "Notas de esta compra". */
+    /** "Notas del mes" / "Notas de esta lista". */
     title: Schema.String
   }),
   model: NotesBoardModel,
@@ -84,7 +84,7 @@ export const noteHref = (scope: NoteScope, noteId: string): string =>
     ? AppRoute.MonthNote.href({ params: { monthId: scope.monthId, noteId } })
     : AppRoute.GroceryNote.href({ params: { noteId } })
 export const newNoteHref = (scope: NoteScope): string =>
-  scope.kind === "month" ? AppRoute.MonthNoteNew.href({ params: { monthId: scope.monthId } }) : AppRoute.GroceryNoteNew.href()
+  scope.kind === "month" ? AppRoute.MonthNoteNew.href({ params: { monthId: scope.monthId } }) : AppRoute.GroceryNoteNew.href({ params: { listId: scope.tripId } })
 
 /** "Pagar el marchamo antes del…" for labels. */
 const excerpt = (body: string) => {
@@ -92,10 +92,11 @@ const excerpt = (body: string) => {
   return t.length > 40 ? `${t.slice(0, 39).trimEnd()}…` : t
 }
 
-const countLine = (board: NoteBoard): string => {
+const countLine = (board: NoteBoard, kind: NoteScope["kind"]): string => {
+  const [one, many] = doneWords(kind)
   const parts = [
     board.openCount > 0 ? `${board.openCount} ${board.openCount === 1 ? "pendiente" : "pendientes"}` : undefined,
-    board.doneCount > 0 ? `${board.doneCount} ${board.doneCount === 1 ? "lista" : "listas"}` : undefined
+    board.doneCount > 0 ? `${board.doneCount} ${board.doneCount === 1 ? one : many}` : undefined
   ].filter((x) => x !== undefined)
   return parts.join(" · ")
 }
@@ -125,7 +126,7 @@ const NoteCard = NotesBoardDef.fragment((h, note: Note, readOnly: boolean) => {
         done &&
           h.span.class("note__stamp").attr("data-testid", "note-stamp").children(
             CheckIcon(h),
-            note.doneByName !== null ? `Lista · ${note.doneByName}` : "Lista"
+            doneStamp(note)
           ),
         h.a.class("note__open").attr("href", noteHref(h.props.scope, note.id)).attr("data-testid", "note-open").children(
           h.span.class("note__body", long && "is-long").attr("data-testid", "note-body").children(note.body),
@@ -140,7 +141,7 @@ const NoteCard = NotesBoardDef.fragment((h, note: Note, readOnly: boolean) => {
             ? h.span.attr("hidden", "")
             : h.button.class("note__check").attr("type", "button")
               .attr("aria-pressed", done ? "true" : "false")
-              .attr("aria-label", `Lista: ${excerpt(note.body)}`)
+              .attr("aria-label", `${doneWords(h.props.scope.kind)[2]}: ${excerpt(note.body)}`)
               .attr("aria-busy", busy ? "true" : undefined)
               .attr("data-testid", "note-done")
               .disabled(busy)
@@ -165,12 +166,14 @@ const Board = NotesBoardDef.fragment((h, model: NotesBoardModel, board: NoteBoar
   // The database's order and folding (month_notes / trip_notes): shown as they come.
   const shown = board.notes.filter((n) => !n.folded)
   const folded = board.notes.filter((n) => n.folded)
+  // A finished shopping list that never had notes: nothing to read and nothing to add.
+  if (empty && board.locked && kind === "trip") return h.section.attr("hidden", "")
   return h.section.class("notes-board").attr("aria-labelledby", titleId).attr("data-testid", "notes-board")
     .attr("data-scope", kind).children(
       h.div.class("notes-board__head").children(
         h.div.class("notes-board__title").children(
           h.h2.class("section-title").attr("id", titleId).children(h.props.title),
-          !empty && h.span.class("small muted").attr("data-testid", "notes-count").children(countLine(board))
+          !empty && h.span.class("small muted").attr("data-testid", "notes-count").children(countLine(board, kind))
         ),
         !empty && !readOnly &&
           h.a.class("pill-link notes-board__new").attr("href", newNoteHref(h.props.scope)).attr("data-testid", "note-new")
@@ -187,7 +190,7 @@ const Board = NotesBoardDef.fragment((h, model: NotesBoardModel, board: NoteBoar
             h.span.class("notes-board__empty-text").children(
               h.strong.children("Nueva nota"),
               h.span.class("muted").children(
-                kind === "month" ? "Todavía no hay notas este mes." : "Todavía no hay notas para esta compra."
+                kind === "month" ? "Todavía no hay notas este mes." : "Todavía no hay notas para esta lista."
               )
             )
           )
@@ -198,7 +201,7 @@ const Board = NotesBoardDef.fragment((h, model: NotesBoardModel, board: NoteBoar
           .attr("aria-controls", foldedId)
           .attr("data-testid", "notes-folded-toggle")
           .on("click", NotesBoardMessage.ToggledFolded())
-          .children(model.showFolded ? "Ocultar listas" : `Ver listas (${board.doneCount})`),
+          .children(model.showFolded ? `Ocultar ${doneWords(kind)[1]}` : `Ver ${doneWords(kind)[1]} (${board.doneCount})`),
       folded.length > 0 &&
         (model.showFolded ? Grid(h, folded, readOnly, foldedId) : h.div.attr("id", foldedId).attr("hidden", ""))
     )

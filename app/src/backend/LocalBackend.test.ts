@@ -1,6 +1,7 @@
 // LocalBackend contract tests: every Backend method, against the real migrations on PGlite
 // (memory). Values are checked against what the database views return, so these also pin
 // the row mapping (rows.ts) that SupabaseBackend shares.
+import { errorText } from "#domain/Errors"
 import { BackendError, type MonthView } from "#domain/Budget"
 import { PGlite } from "@electric-sql/pglite"
 import { Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
@@ -499,123 +500,158 @@ describe("LocalBackend live updates", () => {
   }, 60_000)
 })
 
-describe("groceries (Súper)", () => {
-  const product = (name: string, quantity: string | null, priceCrc: number | null, note: string | null = null) =>
-    ({ name, quantity, unitPriceCrc: priceCrc, note })
+describe("groceries (Súper): shopping lists", () => {
+  const product = (name: string, quantity: string | null = null, unitPriceCrc: number | null = null, note: string | null = null) =>
+    ({ name, quantity, unitPriceCrc, note })
+  const blank = { name: null, payPeriodId: null, from: "empty" as const, copyOf: null }
+  const NOWHERE = "00000000-0000-4000-8000-000000000001"
+  const names = (items: ReadonlyArray<{ readonly name: string }>) => items.map((i) => i.name)
 
-  it("usual list, a trip that starts from it, ticks with who, totals from the views", async () => {
-    const { backend, monthId } = await signedInWithDecember()
-    expect(await run(backend.getGroceryList)).toEqual({ items: [], itemCount: 0, totalEstimated: 0 })
-    const arroz = await run(backend.addGroceryItem(product(" Arroz ", " 2 kg ", 3200)))
-    await run(backend.addGroceryItem(product("Sal", "  ", null)))
-    const list = await run(backend.getGroceryList)
-    expect(list).toMatchObject({ itemCount: 2, totalEstimated: 3200 })
-    expect(list.items.map((i) => [i.name, i.quantity, i.priceCrc])).toEqual([["Arroz", "2 kg", 3200], ["Sal", null, null]])
+  it("nothing is created by looking; several lists at once, each with its own lines, ticks (with who) and totals", async () => {
+    const { backend } = await signedInWithDecember()
+    const none = { open: [], lastFinished: null, finishedCount: 0, deletedCount: 0, usualCount: 0, usualUnpricedCount: 0, usualTotal: 0 }
+    expect(await run(backend.getShoppingOverview)).toEqual(none)
+    expect(await run(backend.getShoppingOverview)).toEqual(none)
+    await run(backend.addUsualProduct(product(" Arroz ", " 2 ", 1600)))
+    await run(backend.addUsualProduct(product("Sal", "  ")))
+    expect(await run(backend.getUsualList)).toMatchObject({ itemCount: 2, unpricedCount: 1, totalEstimated: 3200 })
 
-    const trip = await run(backend.getGroceryTrip)
-    expect(trip).toMatchObject({ itemCount: 2, checkedCount: 0, totalEstimated: 3200, inCart: 0, leftToBuy: 3200, pendingSync: 0 })
-    expect((await run(backend.getGroceryTrip)).id).toBe(trip.id)
-
-    // Only this time, and always.
-    const queque = await run(backend.addGroceryToTrip(product("Queque", null, 9000), false))
-    await run(backend.addGroceryToTrip(product("Aguacates", "4", 600), true))
-    expect((await run(backend.getGroceryList)).items.map((i) => i.name)).toEqual(["Arroz", "Sal", "Aguacates"])
-
-    const arrozLine = trip.items.find((i) => i.itemId === arroz)!
-    await run(backend.setGroceryChecked(arrozLine.id, true))
+    const shop = await run(backend.createShoppingList({ ...blank, from: "usual" }))
     await run(backend.signInAs(PAU.id))
-    await run(backend.setGroceryChecked(queque, true))
-    await run(backend.updateGroceryTripItem(queque, product("Queque grande", "1", 11000)))
-    const sal = (await run(backend.getGroceryTrip)).items.find((i) => i.name === "Sal")!
-    await run(backend.removeGroceryTripItem(sal.id))
-    const now = await run(backend.getGroceryTrip)
-    expect(now).toMatchObject({ itemCount: 3, checkedCount: 2, totalEstimated: 16600, inCart: 14200, leftToBuy: 2400 })
-    expect(now.items.map((i) => [i.name, i.checkedByName])).toEqual([["Arroz", "David"], ["Queque grande", "Pau"], ["Aguacates", null]])
-    await run(backend.setGroceryChecked(arrozLine.id, false))
-    expect((await run(backend.getGroceryTrip)).items[0]).toMatchObject({ checkedAt: null, checkedByName: null })
+    const party = await run(backend.createShoppingList({ ...blank, name: " Fiesta " }))
+    const queque = await run(backend.addToShoppingList(party, product("Queque", null, 9000, "de chocolate"), false))
+    await run(backend.setLineChecked(queque, true))
+    const arroz = (await run(backend.getShoppingList(shop))).items[0]!
+    await run(backend.setLineChecked(arroz.id, true))
 
-    // Finish, noted on Comida of the 30th: paid with the real amount, in the month's history.
-    const targets = await run(backend.listGroceryTargets)
-    expect(targets.slice(0, 2).map((t) => [t.name, t.payDate, t.amountCrc, t.isFood, t.monthLabel])).toEqual([
-      ["Comida", "2026-11-30", 130000, true, "Diciembre 2026"],
-      ["Comida", "2026-12-15", 130000, true, "Diciembre 2026"]
+    const { open } = await run(backend.getShoppingOverview)
+    expect(open.map((l) => [l.name, l.itemCount, l.checkedCount, l.unpricedCount, l.totalEstimated, l.inCart, l.leftToBuy, l.createdByName])).toEqual([
+      ["Fiesta", 1, 1, 0, 9000, 9000, 0, "Pau"], [expect.stringMatching(/^Compra del \d+ \w{3}$/), 2, 1, 1, 3200, 3200, 0, "David"]
     ])
-    const historyBefore = (await run(backend.getMonthHistory(monthId))).length
-    expect(await run(backend.listGroceryHistory)).toEqual([])
-    await run(backend.finishGroceryTrip(now.id, 53850, targets[0]!.expenseId))
-    const past = await run(backend.listGroceryHistory)
-    expect(past).toHaveLength(1)
-    expect(past[0]).toMatchObject({ id: now.id, paidCrc: 53850, expenseName: "Comida", itemCount: now.itemCount, finishedByName: "Pau" })
-    const opened = await run(backend.getGroceryPastTrip(now.id))
-    expect(opened.trip).toEqual(past[0])
-    expect(opened.items.map((i) => i.name)).toEqual(now.items.map((i) => i.name))
-    expect((await fail(backend.getGroceryPastTrip("00000000-0000-4000-8000-000000000001"))).reason).toBe("not_found")
-    const comida = await run(backend.getExpense(targets[0]!.expenseId))
-    expect(comida).toMatchObject({ amountCrc: 130000, actualAmountCrc: 53850 })
-    expect(comida.paidAt).not.toBe(null)
-    const history = await run(backend.getMonthHistory(monthId))
-    expect(history).toHaveLength(historyBefore + 1)
-    expect(history[0]).toMatchObject({ tableName: "expenses", action: "updated", changedByName: "Pau" })
-    expect((await run(backend.listGroceryTargets)).map((t) => t.expenseId)).not.toContain(targets[0]!.expenseId)
+    const detail = await run(backend.getShoppingList(party))
+    expect(detail.list).toEqual(open[0])
+    expect(detail).toMatchObject({ pendingSync: 0, items: [{ name: "Queque", note: "de chocolate", checkedByName: "Pau", listId: party }] })
 
-    // The next trip starts over from the usual list.
-    const next = await run(backend.getGroceryTrip)
-    expect(next.id).not.toBe(now.id)
-    expect(next.items.map((i) => [i.name, i.checkedAt])).toEqual([["Arroz", null], ["Sal", null], ["Aguacates", null]])
-    expect((await fail(backend.setGroceryChecked(arrozLine.id, true))).reason).toBe("invalid")
+    // A line changed, unticked and taken off is only that list's.
+    await run(backend.updateShoppingLine(arroz.id, product("Arroz", "3", 1600, "el integral")))
+    await run(backend.setLineChecked(arroz.id, false))
+    expect((await run(backend.getShoppingList(shop))).items[0]).toMatchObject({ priceCrc: 4800, note: "el integral", checkedAt: null, checkedByName: null })
+    await run(backend.removeShoppingLine(arroz.id))
+    expect(names((await run(backend.getShoppingList(shop))).items)).toEqual(["Sal"])
+    expect((await run(backend.getUsualList)).items[0]).toMatchObject({ name: "Arroz", quantity: "2", note: null })
+    expect((await fail(backend.getShoppingList(NOWHERE))).reason).toBe("not_found")
   })
 
-  it("the usual list: change, remove and bring back a product; a trip in progress is not touched", async () => {
+  it("the usual list: change, remove and bring back a product; lists already made are not touched", async () => {
     const { backend } = await signedInWithDecember()
-    const id = await run(backend.addGroceryItem(product("Leche", "6 cajas", 5400)))
-    const trip = await run(backend.getGroceryTrip)
-    await run(backend.updateGroceryItem(id, product("Leche deslactosada", "6 cajas", 6000)))
-    await run(backend.setGroceryItemActive(id, false))
-    expect(await run(backend.getGroceryList)).toEqual({ items: [], itemCount: 0, totalEstimated: 0 })
-    expect((await run(backend.getGroceryTrip)).items.map((i) => [i.name, i.priceCrc])).toEqual([["Leche", 5400]])
-    await run(backend.setGroceryItemActive(id, true))
-    expect((await run(backend.getGroceryList)).items.map((i) => [i.name, i.priceCrc])).toEqual([["Leche deslactosada", 6000]])
-    expect((await fail(backend.addGroceryItem(product("   ", null, null)))).reason).toBe("invalid")
-    expect((await fail(backend.finishGroceryTrip(trip.id, null, "00000000-0000-4000-8000-000000000001"))).reason).toBe("invalid")
-    // Finishing without a note changes nothing in the budget.
-    await run(backend.finishGroceryTrip(trip.id, 12000, null))
-    expect((await run(backend.getGroceryTrip)).id).not.toBe(trip.id)
+    const id = await run(backend.addUsualProduct(product("Leche", "6", 900, "  sin lactosa ")))
+    const list = await run(backend.createShoppingList({ ...blank, from: "usual" }))
+    await run(backend.updateUsualProduct(id, product("Leche deslactosada", "6", 1000)))
+    await run(backend.setUsualProductActive(id, false))
+    expect((await run(backend.getUsualList)).items).toEqual([])
+    expect((await run(backend.getShoppingList(list))).items.map((i) => [i.name, i.priceCrc, i.note])).toEqual([["Leche", 5400, "sin lactosa"]])
+    await run(backend.setUsualProductActive(id, true))
+    expect((await run(backend.getUsualList)).items.map((i) => [i.name, i.priceCrc])).toEqual([["Leche deslactosada", 6000]])
+    expect((await fail(backend.addUsualProduct(product("   ")))).reason).toBe("invalid")
   })
-})
 
-describe("groceries: notes", () => {
-  it("a product note goes from the usual list into the trip; the trip has its own notes, and the next trip starts without them", async () => {
+  it("adding: what is known comes with the name, 'always' keeps it, a repeated product is refused; suggestions leave out what is on the list", async () => {
     const { backend } = await signedInWithDecember()
-    await run(backend.addGroceryItem({ name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "  sin lactosa " }))
-    await run(backend.addGroceryItem({ name: "Arroz", quantity: null, unitPriceCrc: null, note: "   " }))
-    expect((await run(backend.getGroceryList)).items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null]])
-    const trip = await run(backend.getGroceryTrip)
-    expect((await run(backend.getNoteBoard(tripScope(trip.id)))).notes).toEqual([])
-    expect(trip.items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null]])
+    await run(backend.addUsualProduct(product("Café", "500 g", 5200)))
+    const list = await run(backend.createShoppingList(blank))
+    await run(backend.addToShoppingList(list, product("Candelas", null, 700), true))
+    expect(await run(backend.suggestProducts(list, "CA"))).toEqual([{ name: "Café", quantity: "500 g", unitPriceCrc: 5200, note: null, isUsual: true }])
+    await run(backend.addToShoppingList(list, product("cafe"), false))
+    expect((await run(backend.getShoppingList(list))).items.map((i) => [i.name, i.quantity, i.priceCrc])).toEqual([["Candelas", null, 700], ["cafe", "500 g", 5200]])
+    expect(names((await run(backend.getUsualList)).items)).toEqual(["Café", "Candelas"])
+    const twice = await fail(backend.addToShoppingList(list, product("Café"), false))
+    expect([twice.reason, errorText(twice)]).toEqual(["invalid", "Ese producto ya está en la lista."])
+  })
 
-    // A note changed in the trip is for this trip only; one added with the product, once or always.
-    const leche = trip.items[0]!
-    await run(backend.updateGroceryTripItem(leche.id, { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "la de caja azul" }))
-    await run(backend.addGroceryToTrip({ name: "Queque", quantity: null, unitPriceCrc: 9000, note: "de chocolate" }, false))
-    await run(backend.addGroceryToTrip({ name: "Café", quantity: "500 g", unitPriceCrc: null, note: "molido" }, true))
-    expect((await run(backend.getGroceryTrip)).items.map((i) => [i.name, i.note])).toEqual([
-      ["Leche", "la de caja azul"], ["Arroz", null], ["Queque", "de chocolate"], ["Café", "molido"]
+  it("a pay split: choose, change and leave it; the month's lists; a closed month is refused", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    const choices = await run(backend.listPayPeriodChoices)
+    expect(choices.map((c) => [c.slot, c.payDate, c.monthLabel, c.monthId])).toEqual([
+      [30, "2026-11-30", "Diciembre 2026", monthId], [15, "2026-12-15", "Diciembre 2026", monthId]
     ])
-    expect((await run(backend.getGroceryList)).items.map((i) => [i.name, i.note])).toEqual([
-      ["Leche", "sin lactosa"], ["Arroz", null], ["Café", "molido"]
-    ])
+    const before = await run(backend.getMonthView(monthId))
+    const id = await run(backend.createShoppingList({ ...blank, name: "Quincena", payPeriodId: choices[0]!.payPeriodId }))
+    await run(backend.addToShoppingList(id, product("Pollo", null, 7800), false))
+    expect((await run(backend.listMonthShoppingLists(monthId))).map((l) => [l.name, l.slot, l.payDate, l.monthLabel, l.totalEstimated]))
+      .toEqual([["Quincena", 30, "2026-11-30", "Diciembre 2026", 7800]])
+    expect(await run(backend.getMonthView(monthId))).toEqual(before)
+    await run(backend.updateShoppingList(id, { name: "La quincena", payPeriodId: choices[1]!.payPeriodId }))
+    expect((await run(backend.getShoppingList(id))).list).toMatchObject({ name: "La quincena", slot: 15 })
+    await run(backend.updateShoppingList(id, { name: "La quincena", payPeriodId: null }))
+    expect(await run(backend.listMonthShoppingLists(monthId))).toEqual([])
+    await run(backend.closeMonth(monthId))
+    expect(await run(backend.listPayPeriodChoices)).toEqual([])
+    expect((await fail(backend.updateShoppingList(id, { name: "x", payPeriodId: choices[0]!.payPeriodId }))).reason).toBe("closed")
+  })
 
-    // The trip's notes: kept by the finished trip (frozen), none on the next one.
-    const farmacia = await run(backend.addNote(tripScope(trip.id), { body: "  pasar por la farmacia  ", color: "yellow" }))
-    await run(backend.finishGroceryTrip(trip.id, null, null))
-    const frozen = await run(backend.getNoteBoard(tripScope(trip.id)))
-    expect(frozen).toMatchObject({ locked: true, openCount: 1 })
-    expect(frozen.notes.map((n) => [n.body, n.locked])).toEqual([["pasar por la farmacia", true]])
-    expect((await fail(backend.setNoteDone(farmacia, true))).reason).toBe("invalid")
-    expect((await fail(backend.addNote(tripScope(trip.id), { body: "otra", color: "yellow" }))).reason).toBe("invalid")
-    const next = await run(backend.getGroceryTrip)
-    expect((await run(backend.getNoteBoard(tripScope(next.id)))).notes).toEqual([])
-    expect(next.items.map((i) => [i.name, i.note])).toEqual([["Leche", "sin lactosa"], ["Arroz", null], ["Café", "molido"]])
+  it("finishing: noted on the split's food (audited), a second list adds, a new expense, or nothing; then read only and copyable", async () => {
+    const { backend, monthId } = await signedInWithDecember()
+    const pay = (await run(backend.listPayPeriodChoices))[1]!.payPeriodId
+    const make = (name: string) => run(backend.createShoppingList({ ...blank, name, payPeriodId: pay }))
+    const [a, b, c] = [await make("A"), await make("B"), await make("C")]
+    const line = await run(backend.addToShoppingList(a, product("Pollo", null, 7800), false))
+    await run(backend.setLineChecked(line, true))
+    const targets = await run(backend.listFinishTargets(a, null))
+    expect(targets[0]).toMatchObject({ name: "Comida", slot: 15, payDate: "2026-12-15", amountCrc: 130000, notedCrc: null, inSplit: true, isFood: true, isDefault: true })
+    const history = (await run(backend.getMonthHistory(monthId))).length
+    const none = { paidCrc: null, expenseId: null, newExpense: null }
+    await run(backend.finishShoppingList(a, { ...none, paidCrc: 7500, expenseId: targets[0]!.expenseId }))
+    expect(await run(backend.getExpense(targets[0]!.expenseId))).toMatchObject({ amountCrc: 130000, actualAmountCrc: 7500 })
+    expect(await run(backend.getMonthHistory(monthId))).toHaveLength(history + 1)
+    expect(targets[0]).toMatchObject({ resultCrc: null, overCrc: null })
+    expect((await run(backend.listFinishTargets(b, 125000)))[0]).toMatchObject({ name: "Comida", notedCrc: 7500, resultCrc: 132500, overCrc: 2500, isDefault: true })
+    await run(backend.finishShoppingList(b, { ...none, paidCrc: 2500, expenseId: targets[0]!.expenseId }))
+    expect(await run(backend.getExpense(targets[0]!.expenseId))).toMatchObject({ actualAmountCrc: 10000 })
+    // The lists behind the real amount, and what is not theirs; an undone note no longer counts.
+    const behind = async () => {
+      const e = await run(backend.getExpenseLists(targets[0]!.expenseId))
+      return [e.lists.map((l) => [l.name, l.paidCrc]), e.realCrc, e.handCrc]
+    }
+    expect(await behind()).toEqual([[["A", 7500], ["B", 2500]], 10000, 0])
+    await run(backend.undoChange((await run(backend.getMonthHistory(monthId)))[0]!.id))
+    expect(await behind()).toEqual([[["A", 7500]], 7500, 0])
+    expect((await run(backend.getShoppingList(b))).list).toMatchObject({ paidCrc: 2500, expenseId: null, noteUndone: true })
+    await run(backend.undoChange((await run(backend.getMonthHistory(monthId)))[0]!.id))
+    await run(backend.setExpenseActualAmount(targets[0]!.expenseId, 10400))
+    expect(await behind()).toEqual([[["A", 7500], ["B", 2500]], 10400, 400])
+    await run(backend.finishShoppingList(c, { ...none, paidCrc: 4000, newExpense: { name: "Fiesta", payPeriodId: pay } }))
+    expect((await run(backend.listExpenses(monthId))).find((e) => e.name === "Fiesta")).toMatchObject({ slot: 15, amountCrc: 4000, actualAmountCrc: 4000 })
+
+    const finished = await run(backend.listShoppingLists("finished"))
+    expect(finished.map((l) => [l.name, l.paidCrc, l.expenseName]).sort()).toEqual([["A", 7500, "Comida"], ["B", 2500, "Comida"], ["C", 4000, "Fiesta"]])
+    expect((await run(backend.getShoppingOverview)).lastFinished).toEqual(finished[0])
+    const frozen = await fail(backend.setLineChecked(line, false))
+    expect([frozen.reason, errorText(frozen)]).toEqual(["invalid", "Esta compra ya se terminó: ya no se puede cambiar."])
+    const copy = await run(backend.createShoppingList({ ...blank, from: "copy", copyOf: a }))
+    expect((await run(backend.getShoppingList(copy))).items.map((i) => [i.name, i.priceCrc, i.checkedAt])).toEqual([["Pollo", 7800, null]])
+    await run(backend.finishShoppingList(copy, none))
+    expect((await run(backend.getShoppingList(copy))).list).toMatchObject({ state: "finished", paidCrc: null, expenseId: null })
+  })
+
+  it("delete and restore; each list has its own notes, frozen when it is finished or deleted", async () => {
+    const { backend } = await signedInWithDecember()
+    const a = await run(backend.createShoppingList({ ...blank, name: "A" }))
+    const b = await run(backend.createShoppingList({ ...blank, name: "B" }))
+    const note = await run(backend.addNote(tripScope(a), { body: "  pasar por la farmacia  ", color: "yellow" }))
+    expect((await run(backend.getNoteBoard(tripScope(a)))).notes.map((n) => [n.body, n.tripId])).toEqual([["pasar por la farmacia", a]])
+    expect((await run(backend.getNoteBoard(tripScope(b)))).notes).toEqual([])
+    await run(backend.deleteShoppingList(a))
+    expect((await run(backend.getShoppingOverview))).toMatchObject({ open: [{ name: "B" }], deletedCount: 1 })
+    expect(await run(backend.listShoppingLists("deleted"))).toMatchObject([{ id: a, state: "deleted", deletedByName: "David" }])
+    const refused = await fail(backend.addToShoppingList(a, product("Pan"), false))
+    expect(errorText(refused)).toBe("Esta lista está eliminada. Restáurela para cambiarla.")
+    expect((await fail(backend.setNoteDone(note, true))).reason).toBe("invalid")
+    expect((await fail(backend.deleteShoppingList(a))).reason).toBe("not_found")
+    await run(backend.restoreShoppingList(a))
+    await run(backend.setNoteDone(note, true))
+    await run(backend.finishShoppingList(a, { paidCrc: null, expenseId: null, newExpense: null }))
+    expect(await run(backend.getNoteBoard(tripScope(a)))).toMatchObject({ locked: true, doneCount: 1 })
+    expect((await fail(backend.addNote(tripScope(a), { body: "otra", color: "yellow" }))).reason).toBe("invalid")
   })
 })
 
@@ -726,7 +762,7 @@ describe("notes", () => {
 
   it("a trip's board, separate from the month; another person's note arrives as a remote change", async () => {
     const { backend, db, monthId } = await signedInWithDecember()
-    const trip = await run(backend.getGroceryTrip)
+    const trip = { id: await run(backend.createShoppingList({ name: null, payPeriodId: null, from: "empty", copyOf: null })) }
     await run(backend.addNote(tripScope(trip.id), { body: "Hay oferta de café", color: "peach" }))
     expect((await run(backend.getNoteBoard(tripScope(trip.id)))).notes.map((n) => [n.body, n.color, n.tripId])).toEqual([
       ["Hay oferta de café", "peach", trip.id]

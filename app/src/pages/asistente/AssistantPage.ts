@@ -235,7 +235,7 @@ const Proposals = AssistantDef.fragment((h, model: Model, view: AssistantView) =
   return h.section.class("card chat__proposal").attr("data-testid", "chat-proposal").attr("aria-label", "Cambios propuestos").children(
     h.span.class("card__title").children(proposals.length === 1 ? "El asistente propone este cambio" : `El asistente propone ${proposals.length} cambios`),
     h.ul.class("chat__proposal-list").children(...proposals.map((p) => h.li.key(p.key).children(p.text))),
-    h.span.class("small muted").children("Queda en el historial y se puede deshacer."),
+    h.span.class("small muted").children("Lo que cambia en el presupuesto queda en el historial y se puede deshacer."),
     h.div.class("chat__actions").children(
       h.button.class("btn btn--primary").attr("type", "button").attr("data-testid", "chat-approve").disabled(model.busy)
         .on("click", AssistantMessage.ClickedDecision({ approve: true })).children(proposals.length === 1 ? "Aprobar" : "Aprobar todo"),

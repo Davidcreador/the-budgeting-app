@@ -1,203 +1,121 @@
-// "Súper" (#/super): the shopping trip in progress, as a checklist for the store. It starts
-// from the usual list; tapping a circle puts the product in the cart (and shows who did it on
-// both phones). The three figures come from grocery_trip_summary. Ticks also work without
-// signal: they are kept on the phone and sent later (see SupabaseBackend).
+// "Súper" (#/super): the shopping lists. Which ones are open, how far each is, what it costs and
+// which part of the month covers it; "Nueva lista"; and, out of the way, the usual list, the
+// last finished one and the rest. Opening this screen creates nothing.
 import { Backend } from "#backend/Backend"
-import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
-import { crc, whenShort } from "#domain/Format"
-import { type GroceryTrip, type GroceryTripItem, quantityText } from "#domain/Groceries"
-import { GetGroceryTrip } from "#queries/GroceryQueries"
-import { Command, Component, Head, UiSchema } from "@effect/ui"
+import { crc } from "#domain/Format"
+import { productCount, type ShoppingOverview, unpricedText } from "#domain/Groceries"
+import { GetShoppingOverview } from "#queries/GroceryQueries"
+import { Component, Head, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Alert, CheckIcon, ChevronIcon, Loading, Page, PageHeader, PillLink, PlusIcon } from "#components/Ui"
-import { NotesBoard } from "#components/NotesBoard"
-import { tripScope } from "#domain/Notes"
+import { SymbolIcon, type SymbolName } from "#components/Icon"
+import { Alert, ChevronIcon, Loading, Page, PageHeader } from "#components/Ui"
 import { AppRoute } from "../../routes.ts"
+import { failureOf, finishedDetail, ListRow, OpenListCard } from "./pieces.ts"
 
-export const GroceriesMessage = UiSchema.TaggedEnum({
-  ClickedToggle: { lineId: Schema.String, checked: Schema.Boolean },
-  SucceededToggle: {},
-  FailedToggle: { error: BackendError }
-})
-
-/** Ticks one line. Queued per line so quick double taps apply in order. */
-export class ToggleGrocery extends Command.Service<ToggleGrocery>()("groceries/ToggleGrocery", {
-  args: { lineId: Schema.String, checked: Schema.Boolean },
-  success: GroceriesMessage,
-  mode: "queue",
-  group: ["lineId"]
-}) {
-  static readonly layer = this.toLayer(
-    Backend.useSync((backend) => ({ checked, lineId }) =>
-      backend.setGroceryChecked(lineId, checked).pipe(
-        Effect.match({
-          onSuccess: () => GroceriesMessage.SucceededToggle(),
-          onFailure: (error) => GroceriesMessage.FailedToggle({ error })
-        })
-      )
-    )
-  )
-}
-
-const GroceriesModel = Schema.Struct({
-  error: Schema.NullOr(BackendError)
-})
-type GroceriesModel = typeof GroceriesModel.Type
+export const GroceriesMessage = UiSchema.TaggedEnum({ ChangedConnection: { online: Schema.Boolean } })
 
 const GroceriesDef = Html.component({
   name: "GroceriesPage",
-  model: GroceriesModel,
+  model: Schema.Struct({ offline: Schema.Boolean }),
   message: GroceriesMessage,
-  queries: { trip: { query: GetGroceryTrip, args: () => ({}) } }
+  queries: { overview: { query: GetShoppingOverview, args: () => ({}) } }
 })
 
-const Line = GroceriesDef.fragment((h, item: GroceryTripItem) => {
-  const inCart = item.checkedAt !== null
-  const busy = h.isRunning(ToggleGrocery, { lineId: item.id })
-  return h.div.key(item.id).class("row grocery-line", inCart && "row--paid").attr("data-testid", "grocery-line").attr("data-line-id", item.id)
-    .children(
-      h.button.class("row__check").attr("type", "button")
-        .attr("aria-pressed", inCart ? "true" : "false")
-        .attr("aria-label", `En el carrito: ${item.name}`)
-        .attr("data-testid", "grocery-toggle")
-        .disabled(busy)
-        .on("click", GroceriesMessage.ClickedToggle({ lineId: item.id, checked: !inCart }))
-        .children(h.span.class("row__circle").children(inCart && CheckIcon(h))),
-      h.a.class("row__link").attr("href", AppRoute.GroceryTripItem.href({ params: { lineId: item.id } }))
-        .children(
-          h.span.class("grocery-name").children(
-            h.span.class("row__name").children(
-              item.name,
-              item.itemId === null &&
-                h.span.class("row__tags").children(h.span.class("badge badge--blue").attr("data-testid", "grocery-once").children("Solo esta vez"))
-            ),
-            item.note !== null && h.span.class("grocery-note").attr("data-testid", "grocery-note").children(item.note),
-            (item.quantity !== null || (inCart && item.checkedByName !== null)) &&
-              h.span.class("small muted").attr("data-testid", "grocery-detail").children(
-                [quantityText(item) ?? undefined, inCart && item.checkedByName !== null ? item.checkedByName : undefined]
-                  .filter((x) => x !== undefined).join(" · ")
-              )
-          ),
-          item.priceCrc !== null && h.span.class("row__amount").attr("data-testid", "grocery-price").children(crc(item.priceCrc)),
-          // The link's name is what it shows (product, note, quantity, price), then what it does.
-          h.span.class("visually-hidden").children(". Editar")
-        )
-    )
-})
-
-const Summary = GroceriesDef.fragment((h, trip: GroceryTrip) =>
-  h.section.class("card grocery-summary").attr("aria-label", "Avance de la compra").attr("data-testid", "grocery-summary").children(
-    h.div.class("split__head").children(
-      h.span.class("big-number").attr("data-testid", "grocery-progress").children(`${trip.checkedCount} de ${trip.itemCount}`),
-      h.span.class("small muted").children("en el carrito")
+const Place = GroceriesDef.fragment((h, options: {
+  readonly href: string
+  readonly title: string
+  readonly detail: string
+  readonly icon: SymbolName
+  readonly testId: string
+}) =>
+  h.a.key(options.testId).class("more-list__item").attr("href", options.href).attr("data-testid", options.testId).children(
+    SymbolIcon(h, options.icon),
+    h.span.class("card__grow").children(
+      h.span.class("card__title").children(options.title),
+      h.span.class("small muted").children(options.detail)
     ),
-    h.div.class("progress").attr("role", "progressbar").attr("aria-label", "Productos en el carrito")
-      .attr("aria-valuemin", "0").attr("aria-valuemax", String(trip.itemCount)).attr("aria-valuenow", String(trip.checkedCount))
-      .children(h.div.class("progress__bar").style({ width: `${trip.itemCount === 0 ? 0 : Math.round((trip.checkedCount / trip.itemCount) * 100)}%` })),
-    h.dl.class("split-totals split-totals--plain").attr("aria-label", "Estimado de la compra").children(
-      h.div.class("split-totals__cell").children(
-        h.dt.children("Estimado"),
-        h.dd.attr("data-testid", "grocery-total").children(crc(trip.totalEstimated))
-      ),
-      h.div.class("split-totals__cell").children(
-        h.dt.children("En carrito"),
-        h.dd.attr("data-testid", "grocery-in-cart").children(crc(trip.inCart))
-      ),
-      h.div.class("split-totals__cell").children(
-        h.dt.children("Falta"),
-        h.dd.attr("data-testid", "grocery-left").children(crc(trip.leftToBuy))
-      )
-    ),
-    trip.pendingSync > 0 &&
-      h.p.class("notice").attr("role", "status").attr("data-testid", "grocery-pending").children(
-        trip.pendingSync === 1
-          ? "Sin señal: 1 marca guardada en este teléfono. Se envía sola cuando vuelva la conexión."
-          : `Sin señal: ${trip.pendingSync} marcas guardadas en este teléfono. Se envían solas cuando vuelva la conexión.`
-      )
+    ChevronIcon(h)
   ))
 
-const Content = GroceriesDef.fragment((h, model: GroceriesModel, trip: GroceryTrip) => {
-  const pending = trip.items.filter((i) => i.checkedAt === null)
-  const inCart = trip.items.filter((i) => i.checkedAt !== null)
-  const addHref = AppRoute.GroceryAdd.href()
-  if (trip.items.length === 0) {
-    return h.div.class("stack").children(
-      h.section.class("card empty").attr("data-testid", "grocery-empty").children(
-        h.h2.class("section-title").children("La lista está vacía"),
-        h.p.class("muted").children(
-          "Anote en la lista de siempre lo que compran casi todas las veces. Cada compra empieza con esa lista, y aquí se va marcando en el súper."
-        ),
-        h.a.class("btn btn--primary").attr("href", AppRoute.GroceryListNew.href()).children("Agregar a la lista de siempre"),
-        h.a.class("text-link").attr("href", addHref).children("Agregar algo solo para esta compra")
-      ),
-      h.div.class("rows").children(
-        h.a.class("row row__link row--last").attr("href", AppRoute.GroceryHistory.href()).attr("data-testid", "grocery-history-link")
-          .children(h.span.class("row__name").children("Compras anteriores"), ChevronIcon(h))
-      ),
-      // The trip's notes, even before there is anything on the list.
-      NotesBoard(h, { key: `notes-${trip.id}`, props: { scope: tripScope(trip.id), title: "Notas de esta compra" } })
-    )
-  }
+const usualDetail = (o: ShoppingOverview): string =>
+  o.usualCount === 0
+    ? "Anote lo que compran casi siempre, para empezar una lista de un toque."
+    : [
+      productCount(o.usualCount),
+      crc(o.usualTotal),
+      unpricedText(o.usualUnpricedCount)
+    ].filter((x) => x !== null).join(" · ")
+
+const Content = GroceriesDef.fragment((h, model: { readonly offline: boolean }, o: ShoppingOverview) => {
+  const newList = AppRoute.NewShoppingList.href()
   return h.div.class("stack").children(
-    Summary(h, trip),
-    model.error !== null && Alert(h, errorText(model.error)),
-    h.section.class("split").attr("aria-labelledby", "grocery-pending-title").attr("data-testid", "grocery-to-buy").children(
-      h.div.class("split__head").children(
-        h.h2.class("section-title").attr("id", "grocery-pending-title").children("Por comprar"),
-        pending.length > 0 && inCart.length === 0 && h.span.class("small muted").children("Marque lo que va en el carrito")
-      ),
-      h.div.class("rows").children(
-        pending.length === 0 && h.p.class("muted small row").attr("data-testid", "grocery-all-done").children("Todo está en el carrito."),
-        ...pending.map((i) => Line(h, i)),
-        h.a.class("add-link").attr("href", addHref).children(PlusIcon(h), "Agregar algo a esta compra")
+    o.open.length === 0
+      ? h.section.class("card empty").attr("data-testid", "lists-empty").children(
+        h.h2.class("section-title").children(o.finishedCount === 0 ? "Haga su primera lista" : "No hay listas abiertas"),
+        h.p.class("muted").children("Una lista para cada compra: la de la quincena, la de un cumpleaños, las que necesite."),
+        !model.offline && h.a.class("btn btn--primary").attr("href", newList).attr("data-testid", "new-list").children("Nueva lista")
       )
-    ),
-    inCart.length > 0 &&
-      h.section.class("split").attr("aria-labelledby", "grocery-cart-title").attr("data-testid", "grocery-in-cart-list").children(
-        h.h2.class("section-title").attr("id", "grocery-cart-title").children("En el carrito"),
-        h.div.class("rows").children(...inCart.map((i) => Line(h, i)))
+      : h.section.class("open-lists").attr("aria-labelledby", "open-title").attr("data-testid", "open-lists").children(
+        h.h2.class("section-title").attr("id", "open-title").children(o.open.length === 1 ? "Lista abierta" : `Listas abiertas (${o.open.length})`),
+        ...o.open.map((list) => OpenListCard(h, list))
       ),
-    h.section.class("split").children(
-      h.a.class("btn btn--primary btn--block").attr("href", AppRoute.GroceryFinish.href()).attr("data-testid", "grocery-finish")
-        .children("Terminar compra"),
-      h.span.class("small muted center").children("La próxima compra empieza otra vez con la lista de siempre.")
+    o.lastFinished !== null &&
+      h.section.class("split").attr("aria-labelledby", "last-title").children(
+        h.h2.class("section-title").attr("id", "last-title").children("Última compra"),
+        h.div.class("rows").children(ListRow(h, o.lastFinished, { testId: "last-finished", detail: finishedDetail(o.lastFinished) }))
+      ),
+    h.nav.class("more-list").attr("aria-label", "Más de Súper").children(
+      Place(h, {
+        href: AppRoute.UsualList.href(), title: "La lista de siempre", detail: usualDetail(o), icon: "receipt", testId: "usual-link"
+      }),
+      o.finishedCount > 0 && Place(h, {
+        href: AppRoute.FinishedLists.href(),
+        title: `Terminadas (${o.finishedCount})`,
+        detail: "Lo que llevaron y lo que pagaron. Se pueden copiar.",
+        icon: "history", testId: "finished-link"
+      }),
+      o.deletedCount > 0 && Place(h, {
+        href: AppRoute.DeletedLists.href(),
+        title: `Eliminadas (${o.deletedCount})`,
+        detail: "Se pueden restaurar.",
+        icon: "trash", testId: "deleted-lists-link"
+      })
     ),
-    NotesBoard(h, { key: `notes-${trip.id}`, props: { scope: tripScope(trip.id), title: "Notas de esta compra" } }),
-    h.div.class("rows").children(
-        h.a.class("row row__link row--last").attr("href", AppRoute.GroceryHistory.href()).attr("data-testid", "grocery-history-link")
-          .children(h.span.class("row__name").children("Compras anteriores"), ChevronIcon(h))
+    o.open.length > 0 && !model.offline &&
+      h.div.class("expense-dock").children(
+        h.a.class("btn btn--primary btn--block").attr("href", newList).attr("data-testid", "new-list")
+          .children(SymbolIcon(h, "plus"), "Nueva lista")
       )
   )
 })
 
 export const GroceriesPageNoDeps = GroceriesDef.make({
-  init: () => ({ error: null }),
-  update: {
-    ClickedToggle: ($, { checked, lineId }) => $.evolve({ error: null }).run(ToggleGrocery.make({ lineId, checked })),
-    SucceededToggle: ($) => $.model,
-    FailedToggle: ($, { error }) => $.evolve({ error })
-  },
+  init: () => ({ offline: false }),
+  update: { ChangedConnection: ($, { online }) => $.evolve({ offline: !online }) },
+  subscriptions: () => [
+    Subscription.make(
+      "connection",
+      Stream.unwrap(Backend.useSync((backend) => backend.connection)).pipe(
+        Stream.map((c) => GroceriesMessage.ChangedConnection({ online: c.online }))
+      )
+    )
+  ],
   head: () => [Head.title("Súper")],
   view: (h, model) =>
-    Page(h, "Súper").attr("aria-busy", AsyncResult.isWaiting(h.queries.trip) ? "true" : undefined).children(
-      PageHeader(h, {
-        title: "Súper",
-        eyebrow: AsyncResult.isSuccess(h.queries.trip)
-          ? `Compra en curso · empezó ${whenShort(h.queries.trip.value.startedAt)}`
-          : "Compra en curso"
-      }).children(PillLink(h, AppRoute.GroceryList.href()).children("Lista de siempre")),
-      AsyncResult.match(h.queries.trip, {
+    Page(h, "Súper").attr("aria-busy", AsyncResult.isWaiting(h.queries.overview) ? "true" : undefined).children(
+      PageHeader(h, { title: "Súper" }),
+      AsyncResult.match(h.queries.overview, {
         onInitial: () => Loading(h),
-        onFailure: ({ cause }) => {
-          const error = cause.reasons.find((r) => r._tag === "Fail")?.error
-          return Alert(h, error !== undefined ? errorText(error) : "No se pudo cargar la lista.")
+        onFailure: (result) => {
+          const error = failureOf(result)
+          return Alert(h, error !== undefined ? errorText(error) : "No se pudieron cargar las listas.")
         },
         onSuccess: ({ value }) => Content(h, model, value)
       })
     )
 })
 
-export const GroceriesPage = GroceriesPageNoDeps.pipe(Component.provide([GetGroceryTrip.layer, ToggleGrocery.layer]))
+export const GroceriesPage = GroceriesPageNoDeps.pipe(Component.provide([GetShoppingOverview.layer]))

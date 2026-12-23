@@ -451,3 +451,66 @@ Costs: Claude Opus 5.5 is US$4 per million input tokens and US$20 per million ou
 costs a few cents. "Asistente › Ajustes" shows what was spent this month and holds the monthly limit (US$15 until
 changed); at the limit the assistant stops answering until the next month. Until the secret is saved the screen
 says the assistant is not connected.
+
+## 16. Rolling out shopping lists (an existing project)
+
+One new migration, `supabase/migrations/20261222000100_grocery_lists.sql`, applied **before** the new app is deployed. The
+new app needs it: without it Súper says it could not load the lists (the month still works). No new secret, no change to
+the Edge Function.
+
+What it does to the live data: each shopping trip becomes a list with a name from its date ("Compra del 13 dic"); the one
+that is open stays open. Products, ticks, notes, amounts and the expenses they were noted on are not touched, and nothing
+is written to the Historial.
+
+**Between the migration and the deploy** the app on the phones is the previous one and works as always: the same open
+purchase, ticking, adding, finishing (and the next one starting by itself), "Compras anteriores" and notes. Until a phone
+takes the new version it can still start a purchase by itself; it shows in the new app as one more open list, which can be
+deleted in "Editar lista".
+
+### Steps
+
+1. **Back up**: Dashboard › Database › Backups (or `supabase db dump -f before-lists.sql`).
+2. **Check** the last migration there is `20261216000100`:
+   `select version from supabase_migrations.schema_migrations order by version desc limit 3;`
+   Note `select count(*) from public.grocery_trips;` for the checklist.
+3. **Apply** the migration.
+   - CLI: `supabase db push` (it should list only `20261222000100_grocery_lists.sql`).
+   - Or SQL editor: paste the whole file, **Run**, "Success"; then
+     `insert into supabase_migrations.schema_migrations (version, name) values ('20261222000100', 'grocery_lists');`
+4. **Check it** (SQL, below) and open Súper on a phone: the previous app must work.
+5. **Deploy the app**: merge to the production branch and run `scripts/deploy.sh` (section 9, "Deploying from the command
+   line"), which also purges the cache. Open the app twice on each phone.
+
+Rollback: redeploy the previous build; the migration can stay (it only adds). The previous app then shows one list, the
+one open the longest.
+
+### Verification checklist
+
+In the SQL editor:
+- [ ] `select count(*) from public.grocery_lists;` gives the number noted in step 2, and
+      `select state, name, item_count, total_estimated, paid_crc from public.grocery_lists order by state, list_position;`
+      shows the open one and the finished ones with their dates and amounts.
+- [ ] `select count(*) from public.changes where table_name like 'grocery%';` is 0.
+- [ ] `select tgname, tgenabled from pg_trigger where tgrelid = 'public.grocery_trips'::regclass and not tgisinternal;`
+      lists `t10_name`, `t20_guard`, `t30_no_hard_delete`, `t40_stamp`, all `O`.
+- [ ] Purchases noted on an expense before are linked to it: `select count(*) from public.grocery_trips where expense_id is not
+      null and expense_change_id is null;` is 0, and `select real_crc, lists_crc, hand_crc from public.expense_grocery_notes;`
+      has one row per expense with `real_crc = lists_crc + hand_crc` (`hand_crc` is 0 unless its amount was changed by hand).
+- [ ] `select * from public.grocery_pay_period_choices order by choice_position;` lists the two payments of each open month.
+- [ ] Signed out, `curl https://<project-ref>.supabase.co/rest/v1/grocery_lists -H "apikey: <publishable key>"` is refused.
+- [ ] Database › Publications › `supabase_realtime` still includes `grocery_trips`, `grocery_trip_items`, `grocery_items`.
+- [ ] Advisors › Security: nothing new.
+
+On the phones, with the new app:
+- [ ] Súper opens on the lists; the purchase that was open is there with its ticks. Leaving and coming back creates nothing.
+- [ ] "Nueva lista" › a payment › "Usar la lista de siempre": every usual product is there. The total stays on top while
+      scrolling, changes with each tick, and says how many products have no price.
+- [ ] "Nueva lista" › "Empezar vacía": write three products one after another; the keyboard stays open.
+- [ ] The month shows the list under its payment, and "Quedarían" does not change.
+- [ ] Both phones on the same list: a tick on one shows on the other within a few seconds.
+- [ ] Airplane mode with the list open: ticks stay and say they are saved; back online they reach the other phone.
+- [ ] "Terminar compra" with an amount suggests "Comida" of that payment; the month and the Historial show it. A second
+      list on the same payment offers "Comida" again with "ya anotado" and "con esta compra", warns when it goes over the
+      plan, and adds to it; the expense then shows both lists. "Deshacer" on that change brings the first amount back.
+- [ ] Editar lista › Eliminar lista, then Eliminadas › Restaurar lista: it comes back as it was.
+- [ ] The assistant: "¿qué listas del súper hay abiertas?" and "hágame una lista vacía para el cumpleaños".

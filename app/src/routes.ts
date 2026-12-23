@@ -3,6 +3,7 @@
 import { Route } from "@effect/ui"
 import { Schema } from "effect"
 
+const listParams = { params: { listId: Schema.String } }
 const monthParams = { params: { monthId: Schema.String } }
 /** Where "Volver" goes on screens that are not inside one month: the month it was opened from. */
 const fromMonth = { mes: Schema.optional(Schema.String) }
@@ -17,26 +18,27 @@ export const AppRoute = Route.union({
   SignIn: Route.make("/entrar"),
   /** The signed-in person's account: choose or change the password. */
   Account: Route.make("/cuenta"),
-  // "Súper": the supermarket list. More specific routes first.
-  /** Add a product to the trip in progress. */
-  GroceryAdd: Route.make("/super/agregar"),
-  /** One line of the trip in progress. */
-  GroceryTripItem: Route.make("/super/producto/:lineId", { params: { lineId: Schema.String } }),
-  GroceryFinish: Route.make("/super/terminar"),
-  GroceryListNew: Route.make("/super/lista/nuevo"),
+  // "Súper": the shopping lists. More specific routes first (a list's own address is /super/<id>).
+  NewShoppingList: Route.make("/super/nueva"),
+  NewUsualProduct: Route.make("/super/lista/nuevo"),
   /** One product of the usual list. */
-  GroceryListItem: Route.make("/super/lista/:itemId", { params: { itemId: Schema.String } }),
-  /** The usual list ("lista de siempre"). */
-  GroceryList: Route.make("/super/lista"),
-  /** One finished trip: what was bought, what was not, what was paid. */
-  GroceryPastTrip: Route.make("/super/compras/:tripId", { params: { tripId: Schema.String } }),
-  /** The finished trips ("Compras anteriores"). */
-  GroceryHistory: Route.make("/super/compras"),
-  /** A new note on the trip in progress. */
-  GroceryNoteNew: Route.make("/super/notas/nueva"),
-  /** One note of a trip (open it, change it, mark it "lista", delete it, its history). */
+  UsualProduct: Route.make("/super/lista/:itemId", { params: { itemId: Schema.String } }),
+  /** The usual list ("la lista de siempre"). */
+  UsualList: Route.make("/super/lista"),
+  FinishedLists: Route.make("/super/terminadas"),
+  DeletedLists: Route.make("/super/eliminadas"),
+  /** One note of a list, by its own id (open it, change it, mark it done, delete it, its history). */
   GroceryNote: Route.make("/super/notas/:noteId", { params: { noteId: Schema.String } }),
-  /** The trip in progress: the checklist. */
+  /** A new note on a list. */
+  GroceryNoteNew: Route.make("/super/:listId/notas/nueva", listParams),
+  /** One line of a list. */
+  ShoppingLine: Route.make("/super/:listId/producto/:lineId", { params: { listId: Schema.String, lineId: Schema.String } }),
+  FinishList: Route.make("/super/:listId/terminar", listParams),
+  /** Its name, its pay split, and deleting it. */
+  EditList: Route.make("/super/:listId/editar", listParams),
+  /** One list: open (the checklist), finished or deleted (read only). */
+  ShoppingList: Route.make("/super/:listId", listParams),
+  /** The open lists and the way to the rest. */
   Groceries: Route.make("/super"),
   /** What the assistant has cost, its mode and what it remembers. */
   AssistantSettings: Route.make("/asistente/ajustes"),

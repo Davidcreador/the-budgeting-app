@@ -39,12 +39,18 @@ import type {
   User
 } from "#domain/Budget"
 import type {
-  GroceryList,
-  GroceryPastTrip,
-  GroceryPastTripDetail,
-  GroceryProductInput,
-  GroceryTarget,
-  GroceryTrip
+  ExpenseLists,
+  FinishInput,
+  FinishTarget,
+  ListState,
+  NewShoppingList,
+  PayPeriodChoice,
+  ProductInput,
+  ProductSuggestion,
+  ShoppingList,
+  ShoppingListDetail,
+  ShoppingOverview,
+  UsualList
 } from "#domain/Groceries"
 import type { Note, NoteBoard, NoteInput, NoteScope } from "#domain/Notes"
 import type { AssistantConversation, AssistantMemory, AssistantSettingsPatch, AssistantStatus } from "#domain/Assistant"
@@ -199,41 +205,61 @@ export interface BackendShape {
     excludeBaseIds: ReadonlyArray<string>
   ) => Effect.Effect<ReadonlyArray<ComparisonRow>, BackendError>
 
-  // ---- groceries ("Súper") ----
-  /** The open shopping trip; when there is none, a new one starting from the usual list. */
-  readonly getGroceryTrip: Effect.Effect<GroceryTrip, BackendError>
-  /** The usual list (active products) with its totals. */
-  readonly getGroceryList: Effect.Effect<GroceryList, BackendError>
-  /**
-   * Tick / untick a line of the trip. Supabase mode without signal: the tick is kept on the
-   * device, shown at once, and sent when the connection is back (the one write that is queued).
-   */
-  readonly setGroceryChecked: (tripItemId: string, checked: boolean) => Effect.Effect<void, BackendError>
-  /** Adds a product to the open trip; `always` also adds it to the usual list. Returns the line's id. */
-  readonly addGroceryToTrip: (input: GroceryProductInput, always: boolean) => Effect.Effect<string, BackendError>
-  readonly updateGroceryTripItem: (tripItemId: string, input: GroceryProductInput) => Effect.Effect<void, BackendError>
-  /** Takes a line off this trip only (the usual list is not touched). */
-  readonly removeGroceryTripItem: (tripItemId: string) => Effect.Effect<void, BackendError>
-  /** Adds a product to the usual list (not to the trip in progress). */
-  readonly addGroceryItem: (input: GroceryProductInput) => Effect.Effect<string, BackendError>
-  readonly updateGroceryItem: (itemId: string, input: GroceryProductInput) => Effect.Effect<void, BackendError>
-  /** Removes a product from the usual list (active false) or brings it back. */
-  readonly setGroceryItemActive: (itemId: string, active: boolean) => Effect.Effect<void, BackendError>
-  /** The finished trips, the latest first ("Compras anteriores"). */
-  readonly listGroceryHistory: Effect.Effect<ReadonlyArray<GroceryPastTrip>, BackendError>
-  /** One finished trip with its lines; fails with not-found when it does not exist or is still open. */
-  readonly getGroceryPastTrip: (tripId: string) => Effect.Effect<GroceryPastTripDetail, BackendError>
-  /** The unpaid expenses of open months a trip can be noted on, food first. */
-  readonly listGroceryTargets: Effect.Effect<ReadonlyArray<GroceryTarget>, BackendError>
-  /**
-   * Finishes the trip. With `expenseId`, that expense becomes paid with `paidCrc` as its real
-   * amount (recorded in the month's history like any expense change).
-   */
-  readonly finishGroceryTrip: (
-    tripId: string,
-    paidCrc: number | null,
-    expenseId: string | null
+  // ---- groceries ("Súper"): shopping lists ----
+  /** The open lists (the latest first) and the rest at a glance. Reading never creates a list. */
+  readonly getShoppingOverview: Effect.Effect<ShoppingOverview, BackendError>
+  /** The lists of one state, the latest first ("Terminadas", "Eliminadas"). */
+  readonly listShoppingLists: (state: ListState) => Effect.Effect<ReadonlyArray<ShoppingList>, BackendError>
+  /** The lists attached to a month's pay splits (open ones first), for the Mes screen. */
+  readonly listMonthShoppingLists: (monthId: string) => Effect.Effect<ReadonlyArray<ShoppingList>, BackendError>
+  /** One list, whatever its state, with its lines. */
+  readonly getShoppingList: (listId: string) => Effect.Effect<ShoppingListDetail, BackendError>
+  /** The pay splits a list can be attached to: those of open months, by date. */
+  readonly listPayPeriodChoices: Effect.Effect<ReadonlyArray<PayPeriodChoice>, BackendError>
+  /** grocery_create_list: empty, from the usual list, or a copy. Returns the list's id. */
+  readonly createShoppingList: (input: NewShoppingList) => Effect.Effect<string, BackendError>
+  /** Name and pay split (null = not attached). A split of a closed month is refused. */
+  readonly updateShoppingList: (
+    listId: string,
+    input: { readonly name: string; readonly payPeriodId: string | null }
   ) => Effect.Effect<void, BackendError>
+  /** Puts an open list away (soft delete), and brings it back. */
+  readonly deleteShoppingList: (listId: string) => Effect.Effect<void, BackendError>
+  readonly restoreShoppingList: (listId: string) => Effect.Effect<void, BackendError>
+  /** Known products that are not on the list yet, best match first. */
+  readonly suggestProducts: (listId: string, query: string) => Effect.Effect<ReadonlyArray<ProductSuggestion>, BackendError>
+  /**
+   * grocery_add_to_list: with only a name, what is known of the product comes with it; `always`
+   * also keeps it on the usual list. Refused when it is already on the list. Returns the line's id.
+   */
+  readonly addToShoppingList: (listId: string, input: ProductInput, always: boolean) => Effect.Effect<string, BackendError>
+  readonly updateShoppingLine: (lineId: string, input: ProductInput) => Effect.Effect<void, BackendError>
+  /** Takes a line off its list (the usual list is not touched). */
+  readonly removeShoppingLine: (lineId: string) => Effect.Effect<void, BackendError>
+  /**
+   * Tick / untick a line. Supabase mode without signal: the tick is kept on the device, shown at
+   * once, and sent when the connection is back (the one write that is queued), whatever its list.
+   */
+  readonly setLineChecked: (lineId: string, checked: boolean) => Effect.Effect<void, BackendError>
+  /**
+   * The expenses the list can be noted on (its own split first, food first), each with what it
+   * already carries and, for `paidCrc`, what it would carry and how much that is over its plan.
+   */
+  readonly listFinishTargets: (listId: string, paidCrc: number | null) => Effect.Effect<ReadonlyArray<FinishTarget>, BackendError>
+  /** The lists noted on an expense, and the part of its real amount put by hand. */
+  readonly getExpenseLists: (expenseId: string) => Effect.Effect<ExpenseLists, BackendError>
+  /**
+   * grocery_finish_list: finishes the list and, when asked, notes what was paid on an expense (an
+   * existing one, adding to what it carries, or a new one in a split), recorded in the month's history like any expense change.
+   */
+  readonly finishShoppingList: (listId: string, input: FinishInput) => Effect.Effect<void, BackendError>
+  /** The usual list ("la lista de siempre"): the active products with their totals. */
+  readonly getUsualList: Effect.Effect<UsualList, BackendError>
+  /** Adds a product to the usual list (existing lists are not touched). */
+  readonly addUsualProduct: (input: ProductInput) => Effect.Effect<string, BackendError>
+  readonly updateUsualProduct: (itemId: string, input: ProductInput) => Effect.Effect<void, BackendError>
+  /** Removes a product from the usual list (active false) or brings it back. */
+  readonly setUsualProductActive: (itemId: string, active: boolean) => Effect.Effect<void, BackendError>
 
   // ---- notes ("notas", on a month or on a shopping trip) ----
   /** The board: notes not deleted (newest first) with the open / done counts, lock and default colour. */

@@ -177,7 +177,8 @@ test("Mes: the paid circle toggles paid in place and the split totals follow the
   await expect(split30.getByTestId("split-paid-count")).toHaveText(`2 de ${split.count} pagados`)
   split = await splitOf(page, monthId, 30)
   await expect(split30.getByTestId("split-left")).toHaveText(colones(split.left))
-  await split30.scrollIntoViewIfNeeded()
+  // A fixed place: where the clicks left the page depends on when the rows were reordered.
+  await split30.evaluate((el) => el.scrollIntoView({ block: "start" }))
   await shot(page, "05-month-paid-toggle", false)
 
   // Unmark: back to unpaid, recorded in history by David.

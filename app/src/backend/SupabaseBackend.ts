@@ -28,11 +28,24 @@ import {
 import { createClient, type RealtimeChannel, type Session, type SupabaseClient } from "@supabase/supabase-js"
 import { Effect, Layer, Option, PubSub, Queue, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
-import { applyPendingTicks, type PendingTicks } from "#domain/Groceries"
+import { applyPendingTicks, type PendingTicks, type ShoppingListDetail } from "#domain/Groceries"
 import { complete } from "#assistant/model"
 import { assistantSettingsColumns, toAssistantConversation, toAssistantMemory, toAssistantStatus } from "./assistantRows.ts"
 import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
-import { groceryColumns, toGroceryList, toGroceryPastTrip, toGroceryTarget, toGroceryTrip, toGroceryTripItem } from "./groceryRows.ts"
+import {
+  addToListParams,
+  createListParams,
+  finishListParams,
+  groceryColumns,
+  toExpenseLists,
+  toFinishTarget,
+  toPayPeriodChoice,
+  toProductSuggestion,
+  toShoppingList,
+  toShoppingListDetail,
+  toShoppingOverview,
+  toUsualList
+} from "./groceryRows.ts"
 import { noteColumns, noteEditColumns, toNote, toNoteBoard } from "./noteRows.ts"
 import { indexedDbSnapshotStore, makeOfflineCache, type SnapshotStore } from "./OfflineCache.ts"
 import {
@@ -314,14 +327,36 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         yield* saveTicks
       }
     })
-    const readGroceryTrip = Effect.gen(function*() {
-      const id = yield* run<string>(() => client.rpc("grocery_current_trip"))
-      const { items, summary } = yield* Effect.all({
-        summary: run<Row>(() => client.from("grocery_trip_summary").select("*").eq("trip_id", id).single()),
-        items: run<ReadonlyArray<Row>>(() =>
-          client.from("grocery_trip_list").select("*").eq("trip_id", id).order("sort_order").order("created_at"))
+    /** Whenever the browser has a connection, the waiting ticks go first (a failed send keeps them). */
+    const sendWaiting = Effect.suspend(() => (cache.browserOffline() ? Effect.void : Effect.ignore(flushTicks)))
+    const myName = Effect.orElseSucceed(Effect.flatMap(currentSession, userOf), () => Option.none<User>())
+      .pipe(Effect.map(Option.match({ onNone: () => null, onSome: (u: User) => u.name })))
+    const listCopy = (listId: string) => `shopping-list:${listId}`
+    const readShoppingList = (listId: string) =>
+      Effect.all({
+        list: run<Row>(() => client.from("grocery_lists").select("*").eq("list_id", listId).single()),
+        lines: run<ReadonlyArray<Row>>(() =>
+          client.from("grocery_trip_list").select("*").eq("trip_id", listId).order("sort_order").order("created_at"))
+      }, { concurrency: "unbounded" }).pipe(Effect.map(({ lines, list }) => toShoppingListDetail(list, lines)))
+    const readShoppingOverview = Effect.gen(function*() {
+      const { last, open, summary } = yield* Effect.all({
+        open: run<ReadonlyArray<Row>>(() => client.from("grocery_lists").select("*").eq("state", "open").order("list_position")),
+        last: run<ReadonlyArray<Row>>(() =>
+          client.from("grocery_lists").select("*").eq("state", "finished").order("list_position").limit(1)),
+        summary: run<ReadonlyArray<Row>>(() => client.from("grocery_lists_summary").select("*"))
       }, { concurrency: "unbounded" })
-      return toGroceryTrip(summary, items)
+      // Every open list is kept on the device with its lines, so any of them opens (and ticks)
+      // in a store without signal, even one that was not opened before.
+      if (open.length > 0) {
+        yield* Effect.ignore(Effect.gen(function*() {
+          const lines = yield* run<ReadonlyArray<Row>>(() =>
+            client.from("grocery_trip_list").select("*").in("trip_id", open.map((l) => l.list_id)).order("sort_order").order("created_at"))
+          for (const l of open) {
+            yield* cache.keep(listCopy(String(l.list_id)), toShoppingListDetail(l, lines.filter((i) => i.trip_id === l.list_id)))
+          }
+        }))
+      }
+      return toShoppingOverview(open, last[0], summary[0])
     })
 
     const service: BackendShape = {
@@ -650,57 +685,99 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         ).pipe(Effect.map((rows) => rows.map(toComparisonRow))),
 
       // ---- groceries ----
-      getGroceryTrip: Effect.gen(function*() {
-        // Whenever the browser has a connection, the waiting ticks go first (a failed send keeps them).
-        if (!cache.browserOffline()) yield* Effect.ignore(flushTicks)
-        const trip = yield* cache.cached("grocery-trip", readGroceryTrip)
+      getShoppingOverview: Effect.gen(function*() {
+        yield* sendWaiting
+        const overview = yield* cache.cached("shopping-overview", readShoppingOverview)
         const waiting = yield* loadTicks
-        const me = yield* Effect.orElseSucceed(Effect.flatMap(currentSession, userOf), () => Option.none<User>())
-        return applyPendingTicks(trip, waiting, Option.match(me, { onNone: () => null, onSome: (u) => u.name }), nowIso())
+        if (Object.keys(waiting).length === 0) return overview
+        // Offline: each card shows its list as the ticks on this device left it.
+        const open = yield* Effect.forEach(overview.open, (list) =>
+          Effect.map(cache.kept<ShoppingListDetail>(listCopy(list.id)), (detail) =>
+            detail === undefined ? list : applyPendingTicks({ ...detail, list }, waiting, null, nowIso()).list))
+        return { ...overview, open }
       }),
-      getGroceryList: cache.cached(
-        "grocery-list",
-        Effect.all({
-          items: run<ReadonlyArray<Row>>(() =>
-            client.from("grocery_items").select("*").eq("active", true).order("sort_order").order("created_at")),
-          summary: run<ReadonlyArray<Row>>(() => client.from("grocery_list_summary").select("*"))
-        }, { concurrency: "unbounded" }).pipe(Effect.map(({ items, summary }) => toGroceryList(items, summary[0])))
-      ),
+      listShoppingLists: (state) =>
+        cache.cached(
+          `shopping-lists:${state}`,
+          run<ReadonlyArray<Row>>(() => client.from("grocery_lists").select("*").eq("state", state).order("list_position"))
+            .pipe(Effect.map((rows) => rows.map(toShoppingList)))
+        ),
+      listMonthShoppingLists: (monthId) =>
+        cache.cached(
+          `month-shopping-lists:${monthId}`,
+          run<ReadonlyArray<Row>>(() => client.rpc("month_grocery_lists", { p_month_id: monthId }))
+            .pipe(Effect.map((rows) => rows.map(toShoppingList)))
+        ),
+      getShoppingList: (listId) =>
+        Effect.gen(function*() {
+          yield* sendWaiting
+          const detail = yield* cache.cached(listCopy(listId), readShoppingList(listId))
+          return applyPendingTicks(detail, yield* loadTicks, yield* myName, nowIso())
+        }),
+      listPayPeriodChoices: run<ReadonlyArray<Row>>(() =>
+        client.from("grocery_pay_period_choices").select("*").order("choice_position")
+      ).pipe(Effect.map((rows) => rows.map(toPayPeriodChoice))),
+      createShoppingList: (input) =>
+        write("grocery_trips", run<string>(() => client.rpc("grocery_create_list", createListParams(input))).pipe(Effect.map(String))),
+      updateShoppingList: (listId, input) =>
+        update("grocery_trips", listId, { name: input.name.trim(), pay_period_id: input.payPeriodId }),
+      deleteShoppingList: (listId) => update("grocery_trips", listId, { deleted_at: nowIso() }, (q) => q.is("deleted_at", null)),
+      restoreShoppingList: (listId) =>
+        update("grocery_trips", listId, { deleted_at: null }, (q) => q.not("deleted_at", "is", null)),
+      suggestProducts: (listId, query) =>
+        run<ReadonlyArray<Row>>(() => client.rpc("grocery_suggestions", { p_list_id: listId, p_query: query }))
+          .pipe(Effect.map((rows) => rows.map(toProductSuggestion))),
+      addToShoppingList: (listId, input, always) =>
+        write(
+          "grocery_trip_items",
+          run<string>(() => client.rpc("grocery_add_to_list", addToListParams(listId, input, always))).pipe(Effect.map(String))
+        ),
+      updateShoppingLine: (lineId, input) => update("grocery_trip_items", lineId, groceryColumns(input)),
+      removeShoppingLine: (lineId) =>
+        update("grocery_trip_items", lineId, { removed_at: nowIso() }, (q) => q.is("removed_at", null)),
       // Online: sent at once. No signal (or the request fails for lack of network): kept and shown.
-      setGroceryChecked: (tripItemId, checked) =>
+      setLineChecked: (lineId, checked) =>
         Effect.gen(function*() {
           const waiting = yield* loadTicks
           const queue = Effect.suspend(() => {
-            waiting[tripItemId] = checked
+            waiting[lineId] = checked
             return saveTicks
           })
           if (yield* cache.offlineNow) {
             yield* queue
           } else {
-            delete waiting[tripItemId]
-            yield* sendTick(tripItemId, checked).pipe(Effect.catchIf(cache.isNetwork, () => queue))
+            delete waiting[lineId]
+            yield* sendTick(lineId, checked).pipe(Effect.catchIf(cache.isNetwork, () => queue))
           }
           yield* notify({ source: "self", table: "grocery_trip_items" })
         }),
-      addGroceryToTrip: (input, always) => {
-        const c = groceryColumns(input)
-        return write(
-          "grocery_trip_items",
-          run<string>(() =>
-            client.rpc("grocery_add_to_trip", {
-              p_name: c.name,
-              p_quantity: c.quantity,
-              p_always: always,
-              p_note: c.note,
-              p_unit_price_crc: c.unit_price_crc
-            })
-          ).pipe(Effect.map(String))
-        )
-      },
-      updateGroceryTripItem: (tripItemId, input) => update("grocery_trip_items", tripItemId, groceryColumns(input)),
-      removeGroceryTripItem: (tripItemId) =>
-        update("grocery_trip_items", tripItemId, { removed_at: nowIso() }, (q) => q.is("removed_at", null)),
-      addGroceryItem: (input) =>
+      listFinishTargets: (listId, paidCrc) =>
+        run<ReadonlyArray<Row>>(() =>
+          client.rpc("grocery_finish_targets", { p_list_id: listId, p_paid_crc: paidCrc }).order("target_position")
+        ).pipe(Effect.map((rows) => rows.map(toFinishTarget))),
+      getExpenseLists: (expenseId) =>
+        cache.cached(
+          `expense-lists:${expenseId}`,
+          Effect.all({
+            lists: run<ReadonlyArray<Row>>(() => client.rpc("expense_grocery_lists", { p_expense_id: expenseId })),
+            notes: run<ReadonlyArray<Row>>(() => client.from("expense_grocery_notes").select("*").eq("expense_id", expenseId))
+          }, { concurrency: "unbounded" }).pipe(Effect.map(({ lists, notes }) => toExpenseLists(lists, notes[0])))
+        ),
+      // Waiting ticks go first, so the finished list has them.
+      finishShoppingList: (listId, input) =>
+        write(
+          "grocery_trips",
+          Effect.andThen(flushTicks, run<unknown>(() => client.rpc("grocery_finish_list", finishListParams(listId, input))).pipe(Effect.asVoid))
+        ),
+      getUsualList: cache.cached(
+        "usual-list",
+        Effect.all({
+          items: run<ReadonlyArray<Row>>(() =>
+            client.from("grocery_items").select("*").eq("active", true).order("sort_order").order("created_at")),
+          summary: run<ReadonlyArray<Row>>(() => client.from("grocery_lists_summary").select("*"))
+        }, { concurrency: "unbounded" }).pipe(Effect.map(({ items, summary }) => toUsualList(items, summary[0])))
+      ),
+      addUsualProduct: (input) =>
         write(
           "grocery_items",
           Effect.gen(function*() {
@@ -714,39 +791,8 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
             return created.id
           })
         ),
-      updateGroceryItem: (itemId, input) => update("grocery_items", itemId, groceryColumns(input)),
-      setGroceryItemActive: (itemId, active) => update("grocery_items", itemId, { active }),
-      listGroceryHistory: cache.cached(
-        "grocery-history",
-        run<ReadonlyArray<Row>>(() => client.from("grocery_trip_history").select("*").order("finished_at", { ascending: false }))
-          .pipe(Effect.map((rows) => rows.map(toGroceryPastTrip)))
-      ),
-      getGroceryPastTrip: (tripId) =>
-        cache.cached(
-          `grocery-past-trip:${tripId}`,
-          Effect.all({
-            trip: run<Row>(() => client.from("grocery_trip_history").select("*").eq("trip_id", tripId).single()),
-            items: run<ReadonlyArray<Row>>(() =>
-              client.from("grocery_trip_list").select("*").eq("trip_id", tripId).order("sort_order").order("created_at"))
-          }, { concurrency: "unbounded" }).pipe(
-            Effect.map(({ items, trip }) => ({ trip: toGroceryPastTrip(trip), items: items.map(toGroceryTripItem) }))
-          )
-        ),
-      listGroceryTargets: run<ReadonlyArray<Row>>(() =>
-        client.from("grocery_expense_targets").select("*")
-          .order("is_food", { ascending: false }).order("period_start").order("pay_date").order("sort_order")
-      ).pipe(Effect.map((rows) => rows.map(toGroceryTarget))),
-      // Waiting ticks go first, so the finished trip has them.
-      finishGroceryTrip: (tripId, paidCrc, expenseId) =>
-        write(
-          "grocery_trips",
-          Effect.andThen(
-            flushTicks,
-            run<unknown>(() =>
-              client.rpc("grocery_finish_trip", { p_trip_id: tripId, p_paid_crc: paidCrc, p_expense_id: expenseId })
-            ).pipe(Effect.asVoid)
-          )
-        ),
+      updateUsualProduct: (itemId, input) => update("grocery_items", itemId, groceryColumns(input)),
+      setUsualProductActive: (itemId, active) => update("grocery_items", itemId, { active }),
 
       // ---- notes ----
       // Reads are saved for offline like the month; every note write is refused offline

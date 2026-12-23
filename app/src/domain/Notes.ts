@@ -85,6 +85,19 @@ export const NoteInput = Schema.Struct({
 })
 export type NoteInput = typeof NoteInput.Type
 
+/**
+ * How a done note is called: "lista" on a month's board; "hecha" on a shopping list's, where
+ * "lista" already means the list. One, several, and as a button.
+ */
+export const doneWords = (kind: NoteScope["kind"]): readonly [string, string, string] =>
+  kind === "month" ? ["lista", "listas", "Lista"] : ["hecha", "hechas", "Hecha"]
+
+/** The stamp of a done note: "Lista · Pau". */
+export const doneStamp = (note: Note): string => {
+  const word = doneWords(note.tripId !== null ? "trip" : "month")[2]
+  return note.doneByName !== null ? `${word} · ${note.doneByName}` : word
+}
+
 /** The text as it will be saved (the database trims it the same way). */
 export const noteBody = (text: string): string => text.trim()
 
