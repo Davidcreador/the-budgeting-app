@@ -7,7 +7,7 @@ import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { costaRicaDate, crc, MONTH_NAMES } from "#domain/Format"
-import { LIST_NAME_MAX, NewShoppingList, type ShoppingList, type ShoppingOverview } from "#domain/Groceries"
+import { LIST_NAME_MAX, NewShoppingList, productCount, type ShoppingList, type ShoppingOverview } from "#domain/Groceries"
 import { GetShoppingOverview, ListPayPeriodChoices, ListShoppingLists } from "#queries/GroceryQueries"
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -80,7 +80,7 @@ const Copies = NewListDef.fragment((h, model: Model, open: ReadonlyArray<Shoppin
             .on("click", NewListMessage.ClickedStart({ from: "copy", copyOf: list.id })).children(
               h.span.class("card__title").children(list.name),
               h.span.class("small").children(
-                list.state === "finished" ? `Terminada ${finishedDetail(list)}` : `Abierta · ${list.itemCount} productos`
+                list.state === "finished" ? `Terminada ${finishedDetail(list)}` : `Abierta · ${productCount(list.itemCount)}`
               )
             )
         )
@@ -119,7 +119,7 @@ const Content = NewListDef.fragment((h, model: Model, o: ShoppingOverview) => {
       h.h2.class("section-title").attr("id", "start-title").children("¿Cómo quiere empezar?"),
       usual && start(
         "usual", true, "Usar la lista de siempre",
-        `${o.usualCount} ${o.usualCount === 1 ? "producto" : "productos"} · ${crc(o.usualTotal)}. Después quita lo que no necesite.`
+        `${productCount(o.usualCount)} · ${crc(o.usualTotal)}. Después quita lo que no necesite.`
       ),
       start("empty", !usual, "Empezar vacía", "Usted escribe lo que hace falta."),
       !usual && h.p.class("small muted").children(

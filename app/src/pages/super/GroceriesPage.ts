@@ -4,7 +4,7 @@
 import { Backend } from "#backend/Backend"
 import { errorText } from "#domain/Errors"
 import { crc } from "#domain/Format"
-import { type ShoppingOverview, unpricedText } from "#domain/Groceries"
+import { productCount, type ShoppingOverview, unpricedText } from "#domain/Groceries"
 import { GetShoppingOverview } from "#queries/GroceryQueries"
 import { Component, Head, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -44,7 +44,7 @@ const usualDetail = (o: ShoppingOverview): string =>
   o.usualCount === 0
     ? "Anote lo que compran casi siempre, para empezar una lista de un toque."
     : [
-      `${o.usualCount} ${o.usualCount === 1 ? "producto" : "productos"}`,
+      productCount(o.usualCount),
       crc(o.usualTotal),
       unpricedText(o.usualUnpricedCount)
     ].filter((x) => x !== null).join(" · ")

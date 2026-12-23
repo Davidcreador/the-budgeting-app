@@ -173,9 +173,12 @@ export type FinishInput = typeof FinishInput.Type
 
 export const LIST_NAME_MAX = 60
 
+/** "1 producto", "3 productos". */
+export const productCount = (n: number): string => `${n} ${n === 1 ? "producto" : "productos"}`
+
 /** "3 productos sin precio", or null when every one has it. */
 export const unpricedText = (count: number): string | null =>
-  count === 0 ? null : count === 1 ? "1 producto sin precio" : `${count} productos sin precio`
+  count === 0 ? null : `${productCount(count)} sin precio`
 
 /** What the person types for a product: the price is for one unit, the database works out the line. */
 export const ProductInput = Schema.Struct({

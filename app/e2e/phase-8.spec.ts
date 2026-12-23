@@ -15,6 +15,7 @@ import {
   signInAs,
   test
 } from "./fixtures.ts"
+import { newList, seedUsual } from "./lists.ts"
 
 const shot = shotIn("phase-8")
 
@@ -84,7 +85,7 @@ const notesInDb = (page: Page) =>
  */
 const showBoard = async (page: Page) => {
   await expect(board(page)).toBeVisible()
-  await expect(page.getByTestId("compare-card-detail").or(page.getByTestId("grocery-summary")).first()).not.toHaveText("Cargando…")
+  await expect(page.getByTestId("compare-card-detail").or(page.getByTestId("list-bar")).first()).not.toHaveText("Cargando…")
   await expect(page.getByText("Cargando extras…")).toHaveCount(0)
   await board(page).evaluate((el) => window.scrollTo(0, Math.round(el.getBoundingClientRect().top + window.scrollY - 80)))
   await page.waitForTimeout(500) // let the scroll and the last refresh settle
@@ -420,57 +421,59 @@ test("closed month: the notes are readable, every note action is gone, the edito
   expect(errors).toEqual([])
 })
 
-test("Súper: the trip's board; the finished trip keeps its notes and the next one starts empty; a note on a trip finished behind the screen is refused", async ({ page }) => {
+test("Súper: each list's own board; a finished list keeps its notes and the next one starts empty; a note on a list finished behind the screen is refused", async ({ page }) => {
   const errors = collectErrors(page)
   await createDecember(page)
-  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa" })
-  await localCall(page, "addGroceryItem", { name: "Arroz", quantity: "2 kg", unitPriceCrc: 3200, note: null })
-  await page.getByTestId("tab-super").click()
-  await expect(h1(page)).toHaveText("Súper")
+  await seedUsual(page, [["Leche", "6 cajas", 5400, "sin lactosa"], ["Arroz", "2 kg", 3200]])
+  const list = await newList(page, { from: "usual" })
   // Product notes stay as they were (short blue text under the product).
-  await expect(page.getByTestId("grocery-line").filter({ hasText: "Leche" }).getByTestId("grocery-note")).toHaveText("sin lactosa")
-  await expect(page.getByTestId("grocery-note-box")).toHaveCount(0)
+  await expect(page.getByTestId("shop-line").filter({ hasText: "Leche" }).getByTestId("line-note")).toHaveText("sin lactosa")
   await expect(board(page)).toHaveAttribute("data-scope", "trip")
-  await expect(board(page).getByTestId("notes-empty")).toContainText("Todavía no hay notas para esta compra")
+  await expect(board(page).getByTestId("notes-empty")).toContainText("Todavía no hay notas para esta lista")
   await addNote(page, "Pasar por la farmacia: pastillas de la presión")
-  await switchTo(page, "Pau")
   await page.getByTestId("tab-super").click()
+  await switchTo(page, "Pau")
+  await page.getByTestId("open-list").click()
   await addNote(page, "Hay 2x1 en café los jueves", "Durazno")
   await expect(board(page).getByTestId("note-card")).toHaveCount(2)
-  await expect(headerNew(page)).toHaveAttribute("href", "#/super/notas/nueva")
+  await expect(headerNew(page)).toHaveAttribute("href", `#/super/${list}/notas/nueva`)
   await expect(board(page).getByTestId("notes-count")).toHaveText("2 pendientes")
   await showBoard(page)
   await shot(page, "10-super-board", false)
-  const [trip] = await localSql<{ id: string }>(page, "select id from public.grocery_trips where finished_at is null")
   const rows = await notesInDb(page)
   expect(rows.map((n) => [n.author, n.color, n.trip_id, n.month_id])).toEqual([
-    ["David", "yellow", trip!.id, null], ["Pau", "peach", trip!.id, null]
+    ["David", "yellow", list, null], ["Pau", "peach", list, null]
   ])
-  // Trip notes are not in the month's Historial.
+  // A list's notes are not in the month's Historial.
   expect((await localSql(page, "select 1 from public.change_history where table_name = 'notes' and month_id is not null")).length).toBe(0)
 
-  // Open one, then the trip is finished on the other phone: saving is refused with the reason.
+  // Here "lista" is the shopping list: a done note is "hecha".
+  await card(page, "farmacia").getByRole("button", { name: /^Hecha: Pasar por la farmacia/ }).click()
+  await expect(card(page, "farmacia").getByTestId("note-stamp")).toHaveText("Hecha · Pau")
+  await expect(board(page).getByTestId("notes-count")).toHaveText("1 pendiente · 1 hecha")
+
+  // Open one, then the list is finished on the other phone and this one has not heard yet: saving is refused.
   await card(page, "2x1 en café").getByTestId("note-open").click()
   await text(page).fill("Hay 2x1 en café los jueves y viernes")
-  await localCallAs(page, "David", "finishGroceryTrip", trip!.id, null, null)
+  await localSql(page, "select public.grocery_finish_list($1)", [list])
   await page.getByTestId("note-save").click()
   await expect(page.getByRole("alert")).toHaveText("Esta compra ya se terminó: ya no se puede cambiar.")
   await expect(text(page)).toHaveValue("Hay 2x1 en café los jueves y viernes")
 
-  // The next trip starts with an empty board; the finished one keeps its two notes.
-  await page.waitForTimeout(600) // PGlite relaxed durability, before opening Súper again
-  await page.goto("./?local=1#/super")
-  await page.reload()
-  await expect(board(page).getByTestId("notes-empty")).toContainText("Todavía no hay notas para esta compra.")
+  // The next list starts with an empty board; the finished one keeps its two notes.
+  await newList(page, { from: "empty" })
+  await expect(board(page).getByTestId("notes-empty")).toContainText("Todavía no hay notas para esta lista.")
   await expect(headerNew(page)).toHaveCount(0)
-  const kept = await localSql<{ body: string }>(page, "select body from public.notes where grocery_trip_id = $1 order by sort_order", [trip!.id])
+  const kept = await localSql<{ body: string }>(page, "select body from public.notes where grocery_trip_id = $1 order by sort_order", [list])
   expect(kept.map((k) => k.body)).toEqual(["Pasar por la farmacia: pastillas de la presión", "Hay 2x1 en café los jueves"])
-  // The finished trip's note, by its address: readable, frozen.
+  // The finished list's note, by its address: readable, frozen.
   const [old] = await localSql<{ id: string }>(page, "select id from public.notes where body like 'Pasar%'")
   await page.goto(`./?local=1#/super/notas/${old!.id}`)
   await expect(page.getByTestId("closed-notice")).toHaveText("Compra terminada: sus notas ya no se pueden cambiar.")
   await expect(page.getByTestId("note-read")).toHaveText("Pasar por la farmacia: pastillas de la presión")
   await expect(page.getByTestId("note-save")).toHaveCount(0)
+  await page.getByRole("link", { name: "Volver" }).click()
+  await expect(page.getByTestId("finished-summary")).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -617,7 +620,9 @@ test("data migration: the old 'Notas del mes' and 'Notas de esta compra' text be
     label: "Diciembre 2026", periodStart: "2026-12-01", salaryUsd: 3975, exchangeRate: 436, rateDate: "2026-11-30",
     payDate30: "2026-11-30", payDate15: "2026-12-15", excludeBaseIds: []
   }) as string
-  const tripId = (await localCall(page, "getGroceryTrip") as { id: string }).id
+  // As that version of the app did on opening Súper.
+  const tripId = (await localSql<{ id: string }>(page, `insert into public.grocery_trips (created_by)
+    values ('00000000-0000-4000-8000-00000000da71') returning id`))[0]!.id
   // Written the old way (one text box each), by Pau, as the old app did (audited for the month).
   const PAU = "00000000-0000-4000-8000-0000000000a0"
   await localSql(page, `with me as (select set_config('request.jwt.claim.sub', $1, true))
@@ -649,6 +654,7 @@ test("data migration: the old 'Notas del mes' and 'Notas de esta compra' text be
   await migrated.getByTestId("note-open").click()
   await expect(page.getByTestId("note-no-changes")).toContainText("Viene de las notas de antes")
   await page.getByTestId("tab-super").click()
+  await page.getByTestId("open-list").click()
   await expect(card(page, "Pasar por la farmacia").getByTestId("note-author")).toContainText("David")
   expect(errors).toEqual([])
 })

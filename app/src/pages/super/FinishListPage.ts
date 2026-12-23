@@ -155,7 +155,7 @@ const Content = FinishDef.fragment((h, model: Model, detail: ShoppingListDetail)
       missing.length > 0 && h.p.class("finish-missing").attr("data-testid", "finish-missing").children(
         h.strong.children(missing.length === 1 ? "Queda sin comprar: " : `Quedan ${missing.length} sin comprar: `), names, "."
       ),
-      list.unpricedCount > 0 && h.span.class("small muted").children(`${unpricedText(list.unpricedCount)}: no están en el estimado.`)
+      list.unpricedCount > 0 && h.span.class("small muted").children(`El estimado no incluye ${unpricedText(list.unpricedCount)}.`)
     ),
     TextField(h, {
       id: "pagado",

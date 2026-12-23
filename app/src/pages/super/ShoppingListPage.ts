@@ -301,8 +301,8 @@ const Open = ListDef.fragment((h, model: Model, detail: ShoppingListDetail) => {
 
 const notedText = (list: ShoppingList): string =>
   list.expenseName === null
-    ? "No se anotó en el presupuesto."
-    : `Anotada en ${list.expenseName}${list.expenseMonthLabel !== null ? ` de ${list.expenseMonthLabel}` : ""}.`
+    ? "no se anotó en el presupuesto"
+    : `anotada en ${list.expenseName}${list.expenseMonthLabel !== null ? ` de ${list.expenseMonthLabel}` : ""}`
 
 const Lines = ListDef.fragment((h, title: string, testId: string, items: ReadonlyArray<ShoppingLine>) =>
   items.length === 0
@@ -328,7 +328,7 @@ const Finished = ListDef.fragment((h, model: Model, detail: ShoppingListDetail) 
         cell("Quedó", "finished-left", crc(list.leftToBuy))
       ),
       h.p.class("small muted").attr("data-testid", "finished-meta").children(
-        `Terminada ${whenShort(list.finishedAt ?? "")}${list.finishedByName !== null ? ` por ${list.finishedByName}` : ""}. `,
+        `Terminada ${whenShort(list.finishedAt ?? "")}${list.finishedByName !== null ? ` por ${list.finishedByName}` : ""} · `,
         list.expenseId !== null && list.expenseMonthId !== null
           ? h.a.class("finished-expense").attr("href", AppRoute.EditExpense.href({ params: { monthId: list.expenseMonthId, expenseId: list.expenseId } }))
             .attr("data-testid", "finished-expense").children(notedText(list))
@@ -349,7 +349,7 @@ const Deleted = ListDef.fragment((h, model: Model, detail: ShoppingListDetail) =
     h.section.class("card").attr("data-testid", "list-deleted").children(
       h.span.class("card__title").children("Esta lista está eliminada"),
       h.span.class("small muted").children(
-        `La eliminó ${detail.list.deletedByName ?? "alguien"} ${whenShort(detail.list.deletedAt ?? "")}. Al restaurarla vuelve como estaba.`
+        `${whenShort(detail.list.deletedAt ?? "")} · ${detail.list.deletedByName ?? "alguien"} la eliminó. Al restaurarla vuelve como estaba.`
       ),
       model.error !== null && Alert(h, errorText(model.error)),
       h.button.class("btn btn--primary").attr("type", "button").attr("data-testid", "restore-list").disabled(model.busy || model.offline)

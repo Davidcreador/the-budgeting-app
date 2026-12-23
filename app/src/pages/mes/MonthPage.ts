@@ -331,7 +331,8 @@ const ExpenseRow = MonthDef.fragment((h, monthId: string, e: Expense, closed: bo
         .attr("aria-label", `${label}. Editar`).children(
           SymbolIcon(h, expenseIcon(e.name)),
           h.span.class("row__name").children(
-            e.name,
+            // The space keeps the name apart from "plan ₡…" when the row is read as text.
+            `${e.name} `,
             hasNote && h.span.class("row__note").attr("title", e.note ?? "").attr("data-testid", "row-note").children(NoteIcon(h)),
             e.fundedBy === "extra" &&
               h.span.class("row__tags").children(h.span.class("badge badge--blue").attr("data-testid", "row-extra").children("Extra"))

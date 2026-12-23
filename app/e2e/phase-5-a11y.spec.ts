@@ -67,7 +67,7 @@ const axe = async (page: Page) =>
   )
 
 test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or small tap targets at 360, 390, 430 and 1280 px", async ({ page }) => {
-  test.setTimeout(240_000)
+  test.setTimeout(360_000)
   const errors = collectErrors(page)
   // Signed out (local sign-in) and the empty state first.
   await page.goto("./?local=1")
@@ -108,9 +108,24 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
   for (const body of ["Pagar el agua", "Llamar a la muni"]) {
     await localCall(page, "setNoteDone", await localCall(page, "addNote", { kind: "month", monthId }, { body, color: "green" }), true)
   }
-  await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa" })
-  const trip = await localCall(page, "getGroceryTrip") as { id: string }
-  const tripNote = await localCall(page, "addNote", { kind: "trip", tripId: trip.id }, { body: "Pasar por la farmacia", color: "green" }) as string
+  // Súper (phase 11): the usual list; an open list attached to a split, half done, with an unpriced
+  // product and a long name; a finished one noted on Comida; a deleted one.
+  await localCall(page, "addUsualProduct", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa" })
+  await localCall(page, "addUsualProduct", { name: "Papel higiénico de doble hoja", quantity: "12", unitPriceCrc: 1650, note: null })
+  await localCall(page, "addUsualProduct", { name: "Sal", quantity: null, unitPriceCrc: null, note: null })
+  const [pay] = await localSql<{ id: string }>(page, "select id from public.pay_periods where slot = 15")
+  const start = (name: string, payPeriodId: string | null) =>
+    localCall(page, "createShoppingList", { name, payPeriodId, from: "usual", copyOf: null }) as Promise<string>
+  const list = await start("La quincena y lo del cumpleaños de Sofi en la casa", pay!.id)
+  const finished = await start("Semana 1", pay!.id)
+  const deleted = await start("De más", null)
+  await localCall(page, "deleteShoppingList", deleted)
+  const [shopLine] = await localSql<{ id: string }>(page, "select id from public.grocery_trip_items where trip_id = $1 and name = 'Leche'", [list])
+  await localCall(page, "setLineChecked", shopLine!.id, true)
+  const [comida] = await localSql<{ id: string }>(page, "select id from public.expenses where name = 'Comida' and pay_period_id = $1", [pay!.id])
+  await localCall(page, "finishShoppingList", finished, { paidCrc: 21000, expenseId: comida!.id, newExpense: null })
+  const [usual] = await localSql<{ id: string }>(page, "select id from public.grocery_items where name = 'Leche'")
+  const tripNote = await localCall(page, "addNote", { kind: "trip", tripId: list }, { body: "Pasar por la farmacia", color: "green" }) as string
 
   // The assistant (phase 10): a conversation with an answer, a change made and one waiting for "Aprobar"; one memory.
   const conversation = await localCall(page, "getAssistantConversation") as { id: string }
@@ -146,11 +161,34 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
     { name: "Gastos base", hash: `#/gastos-base?mes=${monthId}`, ready: heading("Gastos base") },
     { name: "Editar gasto base", hash: `#/gastos-base/${base!.id}?mes=${monthId}`, ready: heading(/gasto base/i) },
     { name: "Nuevo gasto base", hash: `#/gastos-base/nuevo?mes=${monthId}`, ready: heading(/gasto base/i) },
-    { name: "Súper (con notas)", hash: "#/super", ready: heading("Súper") },
+    { name: "Súper", hash: "#/super", ready: async (p) => { await expect(p.getByTestId("open-list")).toBeVisible() } },
+    { name: "Nueva lista", hash: "#/super/nueva", ready: async (p) => { await expect(p.getByTestId("pay-choice")).toHaveCount(3) } },
+    { name: "Lista abierta", hash: `#/super/${list}`, ready: async (p) => {
+      await expect(p.getByTestId("shop-line")).toHaveCount(3)
+      await p.getByRole("textbox", { name: "Producto", exact: true }).fill("caf")
+      await expect(p.getByRole("checkbox")).toBeVisible()
+    } },
+    { name: "Lista terminada", hash: `#/super/${finished}`, ready: async (p) => { await expect(p.getByTestId("finished-summary")).toBeVisible() } },
+    { name: "Lista eliminada", hash: `#/super/${deleted}`, ready: async (p) => { await expect(p.getByTestId("list-deleted")).toBeVisible() } },
+    { name: "Editar lista", hash: `#/super/${list}/editar`, ready: async (p) => {
+      await p.getByRole("button", { name: "Eliminar lista" }).click()
+      await expect(p.getByTestId("confirm-delete-list")).toBeVisible()
+    } },
+    { name: "Terminar compra", hash: `#/super/${list}/terminar`, ready: async (p) => {
+      await p.getByRole("textbox", { name: /Cuánto pagó/ }).fill("20000")
+      await p.getByTestId("finish-target").filter({ hasText: "Un gasto nuevo" }).click()
+      await expect(p.getByRole("textbox", { name: "Nombre del gasto" })).toBeVisible()
+    } },
+    { name: "Producto de una lista", hash: `#/super/${list}/producto/${shopLine!.id}`, ready: async (p) => { await expect(p.getByRole("button", { name: "Guardar cambios" })).toBeVisible() } },
+    { name: "Terminadas", hash: "#/super/terminadas", ready: async (p) => { await expect(p.getByTestId("list-row")).toBeVisible() } },
+    { name: "Eliminadas", hash: "#/super/eliminadas", ready: async (p) => { await expect(p.getByTestId("list-row")).toBeVisible() } },
+    { name: "La lista de siempre", hash: "#/super/lista", ready: async (p) => { await expect(p.getByTestId("usual-product")).toHaveCount(3) } },
+    { name: "Agregar a la lista de siempre", hash: "#/super/lista/nuevo", ready: heading("Agregar producto") },
+    { name: "Producto de la lista de siempre", hash: `#/super/lista/${usual!.id}`, ready: async (p) => { await expect(p.getByRole("button", { name: "Guardar cambios" })).toBeVisible() } },
     { name: "Nueva nota (mes)", hash: `#/mes/${monthId}/notas/nueva`, ready: heading("Nueva nota") },
     { name: "Nota (mes, lista)", hash: `#/mes/${monthId}/notas/${noteId}`, ready: heading("Nota") },
-    { name: "Nueva nota (compra)", hash: "#/super/notas/nueva", ready: heading("Nueva nota") },
-    { name: "Nota (compra)", hash: `#/super/notas/${tripNote}`, ready: heading("Nota") },
+    { name: "Nueva nota (lista)", hash: `#/super/${list}/notas/nueva`, ready: heading("Nueva nota") },
+    { name: "Nota (lista)", hash: `#/super/notas/${tripNote}`, ready: heading("Nota") },
     { name: "Más", hash: "#/mas", ready: heading("Más") },
     { name: "Asistente", hash: "#/asistente", ready: async (p) => { await expect(p.getByTestId("chat-proposal")).toBeVisible() } },
     { name: "Asistente, ajustes", hash: "#/asistente/ajustes", ready: async (p) => { await expect(p.getByTestId("assistant-memory-row")).toBeVisible() } },

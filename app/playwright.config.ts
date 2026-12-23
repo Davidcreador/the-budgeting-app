@@ -16,7 +16,7 @@ export default defineConfig({
   //  - supabase: a build configured for a FAKE Supabase project (dist-e2e-supabase, port 4174)
   //              whose HTTP API is answered by the test itself (e2e/fake-supabase.ts)
   projects: [
-    { name: "local", testIgnore: [/phase-5-webgpu/, /phase-5-supabase/] },
+    { name: "local", testIgnore: [/phase-5-webgpu/, /-supabase\.spec/] },
     {
       name: "webgpu",
       testMatch: /phase-5-webgpu/,
@@ -38,7 +38,7 @@ export default defineConfig({
         }
       }
     },
-    { name: "supabase", testMatch: /phase-5-supabase/, use: { baseURL: "http://localhost:4174/" } }
+    { name: "supabase", testMatch: /-supabase\.spec/, use: { baseURL: "http://localhost:4174/" } }
   ],
   use: {
     baseURL: "http://localhost:4173/",
