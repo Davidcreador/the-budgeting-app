@@ -1,12 +1,17 @@
 // Row mapping for the grocery tables and views (same JSON shape from PostgREST and to_jsonb).
 import type {
-  GroceryItem,
-  GroceryList,
-  GroceryPastTrip,
-  GroceryProductInput,
-  GroceryTarget,
-  GroceryTrip,
-  GroceryTripItem
+  FinishInput,
+  FinishTarget,
+  NewShoppingList,
+  PayPeriodChoice,
+  ProductInput,
+  ProductSuggestion,
+  ShoppingLine,
+  ShoppingList,
+  ShoppingListDetail,
+  ShoppingOverview,
+  UsualList,
+  UsualProduct
 } from "#domain/Groceries"
 import type { Row } from "./rows.ts"
 
@@ -14,8 +19,9 @@ const str = (v: unknown): string => (v === null || v === undefined ? "" : String
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v))
 const num = (v: unknown): number => Number(v ?? 0)
 const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v))
+const slot = (v: unknown): 30 | 15 => (Number(v) === 15 ? 15 : 30)
 
-export const toGroceryItem = (r: Row): GroceryItem => ({
+export const toUsualProduct = (r: Row): UsualProduct => ({
   id: str(r.id),
   name: str(r.name),
   quantity: strOrNull(r.quantity),
@@ -26,15 +32,46 @@ export const toGroceryItem = (r: Row): GroceryItem => ({
   sortOrder: num(r.sort_order)
 })
 
-export const toGroceryList = (items: ReadonlyArray<Row>, summary: Row | undefined): GroceryList => ({
-  items: items.map(toGroceryItem),
-  itemCount: num(summary?.item_count),
-  totalEstimated: num(summary?.total_estimated)
+/** The usual products with the usual_* columns of grocery_lists_summary. */
+export const toUsualList = (items: ReadonlyArray<Row>, summary: Row | undefined): UsualList => ({
+  items: items.map(toUsualProduct),
+  itemCount: num(summary?.usual_count),
+  unpricedCount: num(summary?.usual_unpriced_count),
+  totalEstimated: num(summary?.usual_total)
 })
 
-export const toGroceryTripItem = (r: Row): GroceryTripItem => ({
+export const toShoppingList = (r: Row): ShoppingList => ({
+  id: str(r.list_id),
+  name: str(r.name),
+  state: r.state === "finished" ? "finished" : r.state === "deleted" ? "deleted" : "open",
+  startedAt: str(r.started_at),
+  createdByName: strOrNull(r.created_by_name),
+  finishedAt: strOrNull(r.finished_at),
+  finishedByName: strOrNull(r.finished_by_name),
+  deletedAt: strOrNull(r.deleted_at),
+  deletedByName: strOrNull(r.deleted_by_name),
+  payPeriodId: strOrNull(r.pay_period_id),
+  slot: r.slot === null || r.slot === undefined ? null : slot(r.slot),
+  payDate: strOrNull(r.pay_date),
+  monthId: strOrNull(r.month_id),
+  monthLabel: strOrNull(r.month_label),
+  monthClosed: r.month_closed === true,
+  paidCrc: numOrNull(r.paid_crc),
+  expenseId: strOrNull(r.expense_id),
+  expenseName: strOrNull(r.expense_name),
+  expenseMonthId: strOrNull(r.expense_month_id),
+  expenseMonthLabel: strOrNull(r.expense_month_label),
+  itemCount: num(r.item_count),
+  checkedCount: num(r.checked_count),
+  unpricedCount: num(r.unpriced_count),
+  totalEstimated: num(r.total_estimated),
+  inCart: num(r.in_cart),
+  leftToBuy: num(r.left_to_buy)
+})
+
+export const toShoppingLine = (r: Row): ShoppingLine => ({
   id: str(r.id),
-  tripId: str(r.trip_id),
+  listId: str(r.trip_id),
   itemId: strOrNull(r.item_id),
   name: str(r.name),
   quantity: strOrNull(r.quantity),
@@ -46,46 +83,60 @@ export const toGroceryTripItem = (r: Row): GroceryTripItem => ({
   sortOrder: num(r.sort_order)
 })
 
-export const toGroceryTrip = (summary: Row, items: ReadonlyArray<Row>): GroceryTrip => ({
-  id: str(summary.trip_id),
-  startedAt: str(summary.started_at),
-  itemCount: num(summary.item_count),
-  checkedCount: num(summary.checked_count),
-  totalEstimated: num(summary.total_estimated),
-  inCart: num(summary.in_cart),
-  leftToBuy: num(summary.left_to_buy),
-  items: items.map(toGroceryTripItem),
+export const toShoppingListDetail = (list: Row, lines: ReadonlyArray<Row>): ShoppingListDetail => ({
+  list: toShoppingList(list),
+  items: lines.map(toShoppingLine),
   pendingSync: 0
 })
 
-export const toGroceryPastTrip = (r: Row): GroceryPastTrip => ({
-  id: str(r.trip_id),
-  startedAt: str(r.started_at),
-  finishedAt: str(r.finished_at),
-  finishedByName: strOrNull(r.finished_by_name),
-  paidCrc: numOrNull(r.paid_crc),
-  expenseName: strOrNull(r.expense_name),
-  monthLabel: strOrNull(r.month_label),
-  itemCount: num(r.item_count),
-  checkedCount: num(r.checked_count),
-  totalEstimated: num(r.total_estimated),
-  inCart: num(r.in_cart)
+export const toShoppingOverview = (
+  open: ReadonlyArray<Row>,
+  lastFinished: Row | undefined,
+  summary: Row | undefined
+): ShoppingOverview => ({
+  open: open.map(toShoppingList),
+  lastFinished: lastFinished === undefined ? null : toShoppingList(lastFinished),
+  finishedCount: num(summary?.finished_count),
+  deletedCount: num(summary?.deleted_count),
+  usualCount: num(summary?.usual_count),
+  usualUnpricedCount: num(summary?.usual_unpriced_count),
+  usualTotal: num(summary?.usual_total)
 })
 
-export const toGroceryTarget = (r: Row): GroceryTarget => ({
+export const toPayPeriodChoice = (r: Row): PayPeriodChoice => ({
+  payPeriodId: str(r.pay_period_id),
+  slot: slot(r.slot),
+  payDate: str(r.pay_date),
+  monthId: str(r.month_id),
+  monthLabel: str(r.month_label)
+})
+
+export const toFinishTarget = (r: Row): FinishTarget => ({
   expenseId: str(r.expense_id),
   monthLabel: str(r.month_label),
   name: str(r.name),
-  amountCrc: num(r.amount_crc),
+  slot: slot(r.slot),
   payDate: str(r.pay_date),
-  isFood: r.is_food === true
+  amountCrc: num(r.amount_crc),
+  notedCrc: numOrNull(r.noted_crc),
+  inSplit: r.in_split === true,
+  isFood: r.is_food === true,
+  isDefault: r.is_default === true
+})
+
+export const toProductSuggestion = (r: Row): ProductSuggestion => ({
+  name: str(r.name),
+  quantity: strOrNull(r.quantity),
+  unitPriceCrc: numOrNull(r.unit_price_crc),
+  note: strOrNull(r.note),
+  isUsual: r.is_usual === true
 })
 
 /**
  * Columns of a product as typed: the name trimmed, an empty quantity or note as null. Only the
  * unit price is written; the database derives price_crc (the line) from it.
  */
-export const groceryColumns = (input: GroceryProductInput): Record<string, unknown> => {
+export const groceryColumns = (input: ProductInput) => {
   const quantity = (input.quantity ?? "").trim()
   const note = (input.note ?? "").trim()
   return {
@@ -95,3 +146,22 @@ export const groceryColumns = (input: GroceryProductInput): Record<string, unkno
     note: note === "" ? null : note
   }
 }
+
+/** Parameters of the three list functions, by name (both backends send exactly these). */
+export const createListParams = (input: NewShoppingList) => ({
+  p_name: input.name,
+  p_pay_period_id: input.payPeriodId,
+  p_from: input.from,
+  p_copy_of: input.copyOf
+})
+export const addToListParams = (listId: string, input: ProductInput, always: boolean) => {
+  const c = groceryColumns(input)
+  return { p_list_id: listId, p_name: c.name, p_quantity: c.quantity, p_unit_price_crc: c.unit_price_crc, p_note: c.note, p_always: always }
+}
+export const finishListParams = (listId: string, input: FinishInput) => ({
+  p_list_id: listId,
+  p_paid_crc: input.paidCrc,
+  p_expense_id: input.expenseId,
+  p_new_expense_name: input.newExpense?.name ?? null,
+  p_new_pay_period_id: input.newExpense?.payPeriodId ?? null
+})

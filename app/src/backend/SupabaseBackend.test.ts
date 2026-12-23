@@ -2,7 +2,8 @@
 // the Backend's own logic (auth error mapping, session restore, the Realtime channel's life
 // cycle, the offline cache and the write guard). What it cannot prove: the real Supabase
 // project (GoTrue, PostgREST, Realtime); see docs/SETUP.md › Verification checklist.
-import { applyPendingTicks, type GroceryTrip } from "#domain/Groceries"
+import { applyPendingTicks, type ShoppingList } from "#domain/Groceries"
+import { toShoppingListDetail } from "./groceryRows.ts"
 import { BudgetKeys } from "#domain/Budget"
 import { Effect, Exit, Fiber, Option, Scope, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
@@ -327,100 +328,137 @@ describe("SupabaseBackend offline reading (fake supabase-js client, network fail
 })
 
 describe("SupabaseBackend groceries (fake supabase-js client)", () => {
-  /** A tiny grocery database behind the fake client: two lines, ticks applied when an update arrives. */
+  /** A tiny grocery database behind the fake client: two open lists, ticks applied when an update arrives. */
   const groceries = () => {
-    const checked: Record<string, string | null> = { a: null, b: null }
-    const lines = () => [
-      { id: "a", trip_id: "t1", item_id: "g1", name: "Arroz", quantity: "2 kg", price_crc: 3200, checked_at: checked.a, checked_by_name: checked.a ? "David" : null, sort_order: 1 },
-      { id: "b", trip_id: "t1", item_id: null, name: "Queque", quantity: null, price_crc: 9000, checked_at: checked.b, checked_by_name: checked.b ? "David" : null, sort_order: 2 }
+    const checked: Record<string, string | null> = { a: null, b: null, c: null }
+    const all = [
+      { id: "a", trip_id: "t1", item_id: "g1", name: "Arroz", quantity: "2 kg", unit_price_crc: 3200, price_crc: 3200, sort_order: 1 },
+      { id: "b", trip_id: "t1", item_id: null, name: "Pollo", quantity: null, unit_price_crc: 9000, price_crc: 9000, sort_order: 2 },
+      { id: "c", trip_id: "t2", item_id: null, name: "Queque", quantity: null, unit_price_crc: 5000, price_crc: 5000, sort_order: 1 }
     ]
+    const lines = (ids: ReadonlyArray<unknown>) =>
+      all.filter((l) => ids.includes(l.trip_id)).map((l) => ({ ...l, checked_at: checked[l.id], checked_by_name: checked[l.id] ? "David" : null }))
     const sum = (rows: ReadonlyArray<{ price_crc: number }>) => rows.reduce((n, r) => n + r.price_crc, 0)
+    const list = (id: string, name: string, position: number) => {
+      const mine = lines([id])
+      const inCart = mine.filter((l) => l.checked_at !== null)
+      return {
+        list_id: id, name, state: "open", started_at: "2026-11-30T21:00:00Z", list_position: position, item_count: mine.length, checked_count: inCart.length,
+        unpriced_count: 0, total_estimated: sum(mine), in_cart: sum(inCart), left_to_buy: sum(mine) - sum(inCart)
+      }
+    }
+    const lists = () => [list("t1", "Quincena", 1), list("t2", "Fiesta", 2)]
     const fallback = handle()
     return (q: FakeQuery): FakeResult => {
-      if (q.kind === "rpc" && q.table === "grocery_current_trip") return { data: "t1" }
-      if (q.table === "grocery_trip_list") return { data: lines() }
-      if (q.table === "grocery_trip_summary") {
-        const inCart = lines().filter((l) => l.checked_at !== null)
-        return { data: { trip_id: "t1", started_at: "2026-11-30T21:00:00Z", item_count: 2, checked_count: inCart.length, total_estimated: 12200, in_cart: sum(inCart), left_to_buy: 12200 - sum(inCart) } }
-      }
+      const filter = (column: string) => q.filters.find(([c]) => c === column)?.[2]
+      if (q.table === "grocery_trip_list") return { data: lines([filter("trip_id")].flat()) }
+      if (q.table === "grocery_lists" && q.single) return { data: lists().find((l) => l.list_id === filter("list_id")) ?? null }
+      if (q.table === "grocery_lists") return { data: filter("state") === "open" ? lists() : [] }
+      if (q.table === "grocery_lists_summary") return { data: [{ open_count: 2, finished_count: 0, deleted_count: 0, usual_count: 0, usual_unpriced_count: 0, usual_total: 0 }] }
       if (q.kind === "update" && q.table === "grocery_trip_items") {
-        const id = String(q.filters.find(([c]) => c === "id")?.[2])
+        const id = String(filter("id"))
         if (id === "gone") return { data: [], error: { message: "this shopping trip is finished", code: "23514" } }
         checked[id] = (q.values as { checked_at: string | null }).checked_at
         return { data: [{ id }] }
       }
+      if (q.kind === "rpc" && /^grocery_(create_list|add_to_list|finish_list)$/.test(q.table)) return { data: "new-id" }
       return fallback(q)
     }
   }
   const tickUpdates = (fake: Harness["fake"]) =>
     fake.queries.filter((q) => q.kind === "update" && q.table === "grocery_trip_items").map((q) => String(q.filters.find(([c]) => c === "id")?.[2]))
+  const figures = (l: ShoppingList) => [l.name, l.checkedCount, l.inCart, l.leftToBuy]
 
-  it("online: a tick is sent at once and the totals come from the database", async () => {
+  it("online: reading creates nothing; a tick is sent at once and the totals come from the database", async () => {
     const { backend, fake, invalidations } = await harness({ handle: groceries() })
-    expect(await run(backend.getGroceryTrip)).toMatchObject({ id: "t1", itemCount: 2, checkedCount: 0, inCart: 0, leftToBuy: 12200, pendingSync: 0 })
+    expect((await run(backend.getShoppingOverview)).open.map(figures)).toEqual([["Quincena", 0, 0, 12200], ["Fiesta", 0, 0, 5000]])
+    expect(fake.queries.filter((q) => q.kind !== "select")).toEqual([])
     const before = invalidations()
-    await run(backend.setGroceryChecked("a", true))
+    await run(backend.setLineChecked("a", true))
     expect(tickUpdates(fake)).toEqual(["a"])
     expect(invalidations()).toBe(before + 1)
-    const trip = await run(backend.getGroceryTrip)
-    expect(trip).toMatchObject({ checkedCount: 1, inCart: 3200, leftToBuy: 9000, pendingSync: 0 })
-    expect(trip.items.map((i) => [i.name, i.checkedAt !== null, i.checkedByName])).toEqual([["Arroz", true, "David"], ["Queque", false, null]])
+    const detail = await run(backend.getShoppingList("t1"))
+    expect([figures(detail.list), detail.pendingSync]).toEqual([["Quincena", 1, 3200, 9000], 0])
+    expect(detail.items.map((i) => [i.name, i.checkedAt !== null, i.checkedByName])).toEqual([["Arroz", true, "David"], ["Pollo", false, null]])
   })
 
-  it("no signal: ticks are kept on the device and shown; back online they are sent, in order, before anything else", async () => {
+  it("no signal: ticks on two lists are kept on the device and shown on each; back online they are sent in order", async () => {
     const store = memorySnapshotStore()
     const { backend, fake, online } = await harness({ handle: groceries() }, { store })
     await run(backend.currentUser)
-    await run(backend.getGroceryTrip)
+    // Only the overview was seen: both lists were kept with their lines, so either one opens offline.
+    await run(backend.getShoppingOverview)
     online.value = false
     fake.network.down = true
-    await run(backend.setGroceryChecked("b", true))
-    await run(backend.setGroceryChecked("a", true))
-    await run(backend.setGroceryChecked("a", false))
+    await run(backend.setLineChecked("b", true))
+    await run(backend.setLineChecked("c", true))
+    await run(backend.setLineChecked("a", true))
+    await run(backend.setLineChecked("a", false))
     expect(tickUpdates(fake)).toEqual([])
-    const offline = await run(backend.getGroceryTrip)
-    expect(offline).toMatchObject({ checkedCount: 1, inCart: 9000, leftToBuy: 3200, pendingSync: 2 })
-    expect(offline.items.map((i) => [i.name, i.checkedAt !== null, i.checkedByName])).toEqual([["Arroz", false, null], ["Queque", true, "David"]])
+    const [one, two] = [await run(backend.getShoppingList("t1")), await run(backend.getShoppingList("t2"))]
+    expect([figures(one.list), one.pendingSync, figures(two.list), two.pendingSync]).toEqual([["Quincena", 1, 9000, 3200], 2, ["Fiesta", 1, 5000, 0], 1])
+    expect(one.items.map((i) => [i.name, i.checkedAt !== null, i.checkedByName])).toEqual([["Arroz", false, null], ["Pollo", true, "David"]])
+    expect((await run(backend.getShoppingOverview)).open.map(figures)).toEqual([["Quincena", 1, 9000, 3200], ["Fiesta", 1, 5000, 0]])
     // Every other grocery write is refused as usual: nothing else is queued.
-    expect((await failure(backend.addGroceryToTrip({ name: "Sal", quantity: null, unitPriceCrc: null, note: null }, false))).reason).toBe("offline")
-    expect((await failure(backend.finishGroceryTrip("t1", null, null))).reason).toBe("offline")
+    const product = { name: "Sal", quantity: null, unitPriceCrc: null, note: null }
+    for (const write of [
+      backend.addToShoppingList("t1", product, false),
+      backend.createShoppingList({ name: null, payPeriodId: null, from: "empty", copyOf: null }),
+      backend.updateShoppingList("t1", { name: "x", payPeriodId: null }),
+      backend.deleteShoppingList("t1"),
+      backend.finishShoppingList("t1", { paidCrc: null, expenseId: null, newExpense: null })
+    ]) expect((await failure(write as typeof backend.signOut)).reason).toBe("offline")
 
     // A new start of the app while still offline: the waiting ticks survive (they are on the device).
     const again = await harness({ handle: groceries() }, { store, online: false })
     await run(again.backend.currentUser)
-    expect(await run(again.backend.getGroceryTrip)).toMatchObject({ checkedCount: 1, pendingSync: 2 })
+    expect((await run(again.backend.getShoppingList("t2"))).pendingSync).toBe(1)
 
     online.value = true
     fake.network.down = false
-    const synced = await run(backend.getGroceryTrip)
-    expect(tickUpdates(fake)).toEqual(["b", "a"])
-    expect(synced).toMatchObject({ checkedCount: 1, inCart: 9000, leftToBuy: 3200, pendingSync: 0 })
+    expect((await run(backend.getShoppingOverview)).open.map(figures)).toEqual([["Quincena", 1, 9000, 3200], ["Fiesta", 1, 5000, 0]])
+    expect(tickUpdates(fake)).toEqual(["b", "c", "a"])
+    expect((await run(backend.getShoppingList("t1"))).pendingSync).toBe(0)
   })
 
-  it("a waiting tick the database refuses (the trip was finished meanwhile) is dropped, not retried forever", async () => {
+  it("a waiting tick the database refuses (the list was finished meanwhile) is dropped, not retried forever", async () => {
     const { backend, fake, online } = await harness({ handle: groceries() })
     await run(backend.currentUser)
-    await run(backend.getGroceryTrip)
+    await run(backend.getShoppingOverview)
     online.value = false
-    await run(backend.setGroceryChecked("gone", true))
+    await run(backend.setLineChecked("gone", true))
     online.value = true
-    expect(await run(backend.getGroceryTrip)).toMatchObject({ pendingSync: 0 })
-    await run(backend.getGroceryTrip)
+    await run(backend.getShoppingOverview)
+    await run(backend.getShoppingList("t1"))
     expect(tickUpdates(fake)).toEqual(["gone"])
   })
 
-  it("notes: sent with the product; a note on the trip is refused offline like any other write", async () => {
+  it("the operations: the functions and columns, by name", async () => {
+    const { backend, fake } = await harness({ handle: groceries() })
+    const sent = (table: string) => fake.queries.filter((q) => q.table === table && q.kind !== "select").map((q) => q.values)
+    expect(await run(backend.createShoppingList({ name: "Fiesta", payPeriodId: "p15", from: "copy", copyOf: "t1" }))).toBe("new-id")
+    expect(sent("grocery_create_list")).toEqual([{ p_name: "Fiesta", p_pay_period_id: "p15", p_from: "copy", p_copy_of: "t1" }])
+    await run(backend.addToShoppingList("t1", { name: " Leche ", quantity: " ", unitPriceCrc: 5400, note: " sin lactosa " }, true))
+    expect(sent("grocery_add_to_list")).toEqual([
+      { p_list_id: "t1", p_name: "Leche", p_quantity: null, p_unit_price_crc: 5400, p_note: "sin lactosa", p_always: true }
+    ])
+    await run(backend.finishShoppingList("t1", { paidCrc: 100, expenseId: null, newExpense: { name: "Súper", payPeriodId: "p15" } }))
+    expect(sent("grocery_finish_list")).toEqual([
+      { p_list_id: "t1", p_paid_crc: 100, p_expense_id: null, p_new_expense_name: "Súper", p_new_pay_period_id: "p15" }
+    ])
+    await run(backend.suggestProducts("t1", "ca"))
+    await run(backend.listMonthShoppingLists(MONTH))
+    await run(backend.listFinishTargets("t1"))
+    expect([sent("grocery_suggestions"), sent("month_grocery_lists"), sent("grocery_finish_targets")])
+      .toEqual([[{ p_list_id: "t1", p_query: "ca" }], [{ p_month_id: MONTH }], [{ p_list_id: "t1" }]])
+  })
+
+  it("notes on a list: sent with their list; refused offline like any other write", async () => {
     const { backend, fake, online } = await harness({ handle: groceries() })
-    await run(backend.addGroceryToTrip({ name: " Leche ", quantity: null, unitPriceCrc: 5400, note: " sin lactosa " }, true))
-    expect(fake.queries.find((q) => q.kind === "rpc" && q.table === "grocery_add_to_trip")?.values).toEqual({
-      p_name: "Leche", p_quantity: null, p_always: true, p_note: "sin lactosa", p_unit_price_crc: 5400
-    })
     await run(backend.addNote({ kind: "trip", tripId: "t1" }, { body: "  pasar por la farmacia ", color: "pink" }))
     expect(fake.queries.filter((q) => q.kind === "insert" && q.table === "notes").map((q) => q.values)).toEqual([
       { body: "pasar por la farmacia", color: "pink", month_id: null, grocery_trip_id: "t1" }
     ])
-    // The trip's old note column is never written any more.
-    expect(fake.queries.some((q) => q.table === "grocery_trips")).toBe(false)
     online.value = false
     const sent = fake.queries.length
     expect((await failure(backend.addNote({ kind: "trip", tripId: "t1" }, { body: "otra", color: "pink" }))).reason).toBe("offline")
@@ -438,18 +476,15 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     expect(invalidations()).toBe(before + 1)
   })
 
-  it("applyPendingTicks redoes the counts and sums from the lines, and leaves a synced trip alone", () => {
-    const trip: GroceryTrip = {
-      id: "t", startedAt: "2026-11-30T21:00:00Z", itemCount: 3, checkedCount: 1, totalEstimated: 600, inCart: 100, leftToBuy: 500, pendingSync: 0,
-      items: [
-        { id: "x", tripId: "t", itemId: null, name: "X", quantity: null, note: null, unitPriceCrc: 100, priceCrc: 100, checkedAt: "2026-11-30T21:05:00Z", checkedByName: "Pau", sortOrder: 1 },
-        { id: "y", tripId: "t", itemId: null, name: "Y", quantity: null, note: null, unitPriceCrc: 200, priceCrc: 200, checkedAt: null, checkedByName: null, sortOrder: 2 },
-        { id: "z", tripId: "t", itemId: null, name: "Z", quantity: null, note: null, unitPriceCrc: null, priceCrc: null, checkedAt: null, checkedByName: null, sortOrder: 3 }
-      ]
-    }
-    expect(applyPendingTicks(trip, {}, "David", "now")).toBe(trip)
-    const next = applyPendingTicks(trip, { x: false, y: true, z: true, other: true }, "David", "2026-11-30T22:00:00Z")
-    expect(next).toMatchObject({ checkedCount: 2, inCart: 200, leftToBuy: 100, totalEstimated: 600, pendingSync: 4 })
+  it("applyPendingTicks redoes the counts and sums from the lines, only for the ticks of that list", () => {
+    const line = (id: string, sortOrder: number, priceCrc: number | null, checkedByName: string | null) =>
+      ({ id, listId: "t", itemId: null, name: id, quantity: null, note: null, unitPriceCrc: priceCrc, priceCrc, checkedAt: checkedByName === null ? null : "2026-11-30T21:05:00Z", checkedByName, sortOrder })
+    const detail = toShoppingListDetail({ list_id: "t", name: "T", state: "open", item_count: 3, checked_count: 1, unpriced_count: 1, total_estimated: 600, in_cart: 100, left_to_buy: 500 }, [])
+    const list = { ...detail, items: [line("x", 1, 100, "Pau"), line("y", 2, 500, null), line("z", 3, null, null)] }
+    expect(applyPendingTicks(list, {}, "David", "now")).toBe(list)
+    expect(applyPendingTicks(list, { other: true }, "David", "now")).toBe(list)
+    const next = applyPendingTicks(list, { x: false, y: true, z: true, other: true }, "David", "2026-11-30T22:00:00Z")
+    expect(next).toMatchObject({ list: { checkedCount: 2, inCart: 500, leftToBuy: 100, totalEstimated: 600, unpricedCount: 1 }, pendingSync: 3 })
     expect(next.items.map((i) => [i.checkedAt, i.checkedByName])).toEqual([[null, null], ["2026-11-30T22:00:00Z", "David"], ["2026-11-30T22:00:00Z", "David"]])
   })
 })

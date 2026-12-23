@@ -12,6 +12,7 @@ import type { BackendShape } from "#backend/Backend"
 import { BackendError, type Slot } from "#domain/Budget"
 import { MEMORY_MAX_LENGTH } from "#domain/Assistant"
 import { crc, dayMonth } from "#domain/Format"
+import type { ShoppingLine, ShoppingList, ShoppingListDetail } from "#domain/Groceries"
 import { NOTE_COLORS, type NoteScope, toNoteColor } from "#domain/Notes"
 import { Cause, Effect } from "effect"
 
@@ -104,9 +105,66 @@ const slotName = (s: Slot) => (s === 30 ? "quincena del 30" : "quincena del 15")
 // ---- shapes sent back to the model (trimmed: only what helps it reason) ----
 
 const noteScope = (input: ToolInput): NoteScope =>
-  oneOf(input, "board", ["month", "shopping_trip"]) === "month"
+  oneOf(input, "board", ["month", "shopping_list"]) === "month"
     ? { kind: "month", monthId: text(input, "board_id") }
     : { kind: "trip", tripId: text(input, "board_id") }
+
+/** A shopping list as the model sees it. Totals leave out the products without a price. */
+const listOut = (l: ShoppingList) => ({
+  list_id: l.id,
+  name: l.name,
+  state: l.state,
+  pay_block: l.payPeriodId === null ? null : { month_id: l.monthId, month: l.monthLabel, slot: l.slot, pay_date: l.payDate, month_closed: l.monthClosed },
+  products: l.itemCount,
+  in_cart: l.checkedCount,
+  products_without_price: l.unpricedCount,
+  total_estimated_crc: l.totalEstimated,
+  in_cart_crc: l.inCart,
+  left_to_buy_crc: l.leftToBuy,
+  ...(l.state === "finished"
+    ? { finished_at: l.finishedAt, finished_by: l.finishedByName, paid_crc: l.paidCrc, noted_on_expense: l.expenseName, noted_in_month: l.expenseMonthLabel }
+    : { started_at: l.startedAt, started_by: l.createdByName })
+})
+
+const lineOut = (i: ShoppingLine) => ({
+  line_id: i.id,
+  name: i.name,
+  quantity: i.quantity,
+  unit_price_crc: i.unitPriceCrc,
+  price_crc: i.priceCrc,
+  in_cart: i.checkedAt !== null,
+  note: i.note
+})
+
+const listNameOf = (backend: BackendShape, listId: string) => Effect.map(backend.getShoppingList(listId), (d) => d.list.name)
+const lineNameOf = (detail: ShoppingListDetail, lineId: string) => detail.items.find((i) => i.id === lineId)?.name ?? "?"
+
+/** The pay block a list is attached to ("quincena del 30 de Diciembre 2026"): month_id and slot go together, or neither. */
+const blockOf = (backend: BackendShape, input: ToolInput): Effect.Effect<{ readonly id: string; readonly text: string } | null, BackendError> => {
+  if (has(input, "month_id") !== has(input, "slot")) throw invalid("give both month_id and slot, or neither")
+  if (!has(input, "month_id")) return Effect.succeed(null)
+  const monthId = text(input, "month_id")
+  const s = slot(input, "slot")
+  return Effect.all({ period: payPeriodOf(backend, monthId, s), label: monthLabelOf(backend, monthId) }).pipe(
+    Effect.map(({ label, period }) => ({ id: period.id, text: `${slotName(s)} de ${label}` }))
+  )
+}
+
+const productOf = (input: ToolInput) => ({
+  name: text(input, "name"),
+  quantity: textOrNull(input, "quantity"),
+  unitPriceCrc: colonesOrNull(input, "unit_price_crc"),
+  note: textOrNull(input, "note")
+})
+
+/** A product of a list needs both ids; a usual product only its own. */
+const productRef = (input: ToolInput): { readonly listId: string; readonly lineId: string } | { readonly usualId: string } => {
+  const lineId = textOrNull(input, "line_id")
+  const usualId = textOrNull(input, "usual_item_id")
+  if (usualId !== null && lineId === null) return { usualId }
+  if (lineId !== null && usualId === null) return { lineId, listId: text(input, "list_id") }
+  throw invalid("give either list_id and line_id, or usual_item_id")
+}
 
 const monthLabelOf = (backend: BackendShape, monthId: string) =>
   Effect.map(backend.getMonthSummary(monthId), (m) => m.label)
@@ -275,37 +333,25 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
         })))
   }),
   tool({
-    name: "get_groceries",
+    name: "get_shopping_lists",
     kind: "read",
-    label: "la lista del súper",
+    label: "las listas del súper",
     description:
-      "The supermarket (\"Súper\"): the shopping trip in progress with each line (in the cart or not) and the usual list " +
-      "every new trip starts from. A line's price is quantity x unit price when the quantity is a plain number.",
+      "The supermarket (\"Súper\"): every open shopping list with its progress, estimated total and the pay block it belongs " +
+      "to (if any), the last finished one, and the usual list (\"la lista de siempre\"), the template a new list can start " +
+      "from. There can be none or many open lists. Totals leave out products_without_price: say so when it is not 0.",
     properties: {},
     required: [],
     run: (backend) =>
-      Effect.all({ trip: backend.getGroceryTrip, list: backend.getGroceryList }).pipe(
-        Effect.map(({ list, trip }) => ({
-          trip_in_progress: {
-            trip_id: trip.id,
-            started_at: trip.startedAt,
-            total_estimated_crc: trip.totalEstimated,
-            in_cart_crc: trip.inCart,
-            left_to_buy_crc: trip.leftToBuy,
-            lines: trip.items.map((i) => ({
-              trip_line_id: i.id,
-              name: i.name,
-              quantity: i.quantity,
-              unit_price_crc: i.unitPriceCrc,
-              price_crc: i.priceCrc,
-              in_cart: i.checkedAt !== null,
-              from_usual_list: i.itemId !== null,
-              note: i.note
-            }))
-          },
+      Effect.all({ overview: backend.getShoppingOverview, usual: backend.getUsualList }).pipe(
+        Effect.map(({ overview, usual }) => ({
+          open_lists: overview.open.map(listOut),
+          last_finished: overview.lastFinished === null ? null : listOut(overview.lastFinished),
+          finished_lists: overview.finishedCount,
           usual_list: {
-            total_estimated_crc: list.totalEstimated,
-            products: list.items.map((i) => ({
+            total_estimated_crc: usual.totalEstimated,
+            products_without_price: usual.unpricedCount,
+            products: usual.items.map((i) => ({
               usual_item_id: i.id,
               name: i.name,
               quantity: i.quantity,
@@ -318,61 +364,36 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
       )
   }),
   tool({
+    name: "get_shopping_list",
+    kind: "read",
+    label: "una lista del súper",
+    description:
+      "One shopping list, open or finished, line by line (in the cart / bought or not). A line's price is quantity x unit " +
+      "price when the quantity is a plain number.",
+    properties: { list_id: S.id("the shopping list") },
+    required: ["list_id"],
+    run: (backend, input) =>
+      Effect.map(backend.getShoppingList(text(input, "list_id")), (d) => ({ ...listOut(d.list), lines: d.items.map(lineOut) }))
+  }),
+  tool({
     name: "get_shopping_history",
     kind: "read",
-    label: "las compras anteriores",
+    label: "las compras terminadas",
     description:
-      "Finished shopping trips, newest first: when, how much was estimated, what was paid at the till, and the expense it " +
-      "was noted on. Pass trip_id to also get that trip's lines.",
-    properties: { trip_id: S.stringOrNull("A finished trip to see line by line, or null for the list of trips.") },
+      "Finished shopping lists, newest first: when, how much was estimated, what was paid at the till, and the expense it " +
+      "was noted on. Use get_shopping_list to see one line by line.",
+    properties: {},
     required: [],
-    run: (backend, input) => {
-      const pastTrip = (t: {
-        readonly id: string
-        readonly finishedAt: string
-        readonly finishedByName: string | null
-        readonly paidCrc: number | null
-        readonly expenseName: string | null
-        readonly monthLabel: string | null
-        readonly itemCount: number
-        readonly checkedCount: number
-        readonly totalEstimated: number
-        readonly inCart: number
-      }) => ({
-        trip_id: t.id,
-        finished_at: t.finishedAt,
-        finished_by: t.finishedByName,
-        paid_crc: t.paidCrc,
-        noted_on_expense: t.expenseName,
-        month: t.monthLabel,
-        lines: t.itemCount,
-        bought: t.checkedCount,
-        estimated_total_crc: t.totalEstimated,
-        estimated_bought_crc: t.inCart
-      })
-      const tripId = textOrNull(input, "trip_id")
-      return tripId === null
-        ? Effect.map(backend.listGroceryHistory, (trips) => trips.map(pastTrip))
-        : Effect.map(backend.getGroceryPastTrip(tripId), (d) => ({
-          ...pastTrip(d.trip),
-          items: d.items.map((i) => ({
-            name: i.name,
-            quantity: i.quantity,
-            unit_price_crc: i.unitPriceCrc,
-            price_crc: i.priceCrc,
-            bought: i.checkedAt !== null
-          }))
-        }))
-    }
+    run: (backend) => Effect.map(backend.listShoppingLists("finished"), (lists) => lists.map(listOut))
   }),
   tool({
     name: "get_notes",
     kind: "read",
     label: "las notas",
-    description: "The paper notes on a month's board or on a shopping trip's board (open and done).",
+    description: "The paper notes on a month's board or on a shopping list's board (open and done).",
     properties: {
-      board: { type: "string", enum: ["month", "shopping_trip"], description: "Which kind of board." },
-      board_id: S.string("The month_id or the trip_id.")
+      board: { type: "string", enum: ["month", "shopping_list"], description: "Which kind of board." },
+      board_id: S.string("The month_id or the list_id.")
     },
     required: ["board", "board_id"],
     run: (backend, input) =>
@@ -757,40 +778,123 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
 
   // ------------------------------------------------------------------ writes: groceries
   tool({
+    name: "create_shopping_list",
+    kind: "write",
+    label: "Crear una lista del súper",
+    description:
+      "Creates a shopping list. start_from: \"empty\", \"usual_list\" (all of \"la lista de siempre\") or \"copy\" (the products " +
+      "of copy_list_id). Without a name it is called after today (\"Compra del 22 dic\"). month_id and slot attach it to a " +
+      "pay block of an open month; leave both out for none. Returns list_id, which add_grocery_product needs.",
+    properties: {
+      name: S.stringOrNull("Name in Spanish, at most 60 characters, or null for the default."),
+      start_from: { type: "string", enum: ["empty", "usual_list", "copy"], description: "How it starts." },
+      copy_list_id: S.stringOrNull("The list to copy, when start_from is \"copy\"."),
+      month_id: S.stringOrNull("Month of the pay block it belongs to."),
+      slot: S.slot
+    },
+    required: ["start_from"],
+    describe: (backend, input) =>
+      Effect.gen(function*() {
+        const from = oneOf(input, "start_from", ["empty", "usual_list", "copy"])
+        const name = textOrNull(input, "name")
+        const block = yield* blockOf(backend, input)
+        const start = from === "empty" ? "vacía" : from === "usual_list" ? "con la lista de siempre" : `copiando «${yield* listNameOf(backend, text(input, "copy_list_id"))}»`
+        return `Crear la lista del súper${name !== null ? ` «${name}»` : ""} ${start}${block !== null ? `, para la ${block.text}` : ""}.`
+      }),
+    run: (backend, input) =>
+      Effect.flatMap(blockOf(backend, input), (block) => {
+        const from = oneOf(input, "start_from", ["empty", "usual_list", "copy"])
+        return backend.createShoppingList({
+          name: textOrNull(input, "name"),
+          payPeriodId: block?.id ?? null,
+          from: from === "usual_list" ? "usual" : from,
+          copyOf: from === "copy" ? text(input, "copy_list_id") : null
+        })
+      }).pipe(Effect.map((id) => ({ list_id: id })))
+  }),
+  tool({
+    name: "update_shopping_list",
+    kind: "write",
+    label: "Cambiar una lista del súper",
+    description:
+      "Renames an open shopping list and / or changes the pay block it belongs to: month_id and slot attach it to that " +
+      "block (of an open month); detach=true leaves it in none. Only what you pass changes.",
+    properties: {
+      list_id: S.id("the shopping list"),
+      name: S.stringOrNull("New name, at most 60 characters."),
+      month_id: S.stringOrNull("Month of the pay block."),
+      slot: S.slot,
+      detach: S.bool("true: not attached to any pay block.")
+    },
+    required: ["list_id"],
+    describe: (backend, input) =>
+      Effect.gen(function*() {
+        const current = yield* listNameOf(backend, text(input, "list_id"))
+        const block = yield* blockOf(backend, input)
+        const parts = [
+          has(input, "name") ? `nombre «${text(input, "name")}»` : undefined,
+          block !== null ? `asignarla a la ${block.text}` : has(input, "detach") && bool(input, "detach") ? "dejarla sin asignar a un pago" : undefined
+        ].filter((x) => x !== undefined)
+        return `Cambiar la lista «${current}»: ${parts.length > 0 ? parts.join("; ") : "sin cambios"}.`
+      }),
+    run: (backend, input) =>
+      Effect.gen(function*() {
+        const listId = text(input, "list_id")
+        const { list } = yield* backend.getShoppingList(listId)
+        const block = yield* blockOf(backend, input)
+        yield* backend.updateShoppingList(listId, {
+          name: has(input, "name") ? text(input, "name") : list.name,
+          payPeriodId: block !== null ? block.id : has(input, "detach") && bool(input, "detach") ? null : list.payPeriodId
+        })
+        return { saved: true }
+      })
+  }),
+  tool({
+    name: "set_shopping_list_deleted",
+    kind: "write",
+    label: "Eliminar o restaurar una lista del súper",
+    description: "Deletes an open shopping list (it can be restored), or restores a deleted one. Finished lists stay.",
+    properties: { list_id: S.id("the shopping list"), deleted: S.bool("true deletes it, false restores it.") },
+    required: ["list_id", "deleted"],
+    describe: (backend, input) =>
+      Effect.map(listNameOf(backend, text(input, "list_id")), (name) =>
+        `${bool(input, "deleted") ? "Eliminar" : "Restaurar"} la lista del súper «${name}».`),
+    run: (backend, input) =>
+      (bool(input, "deleted") ? backend.deleteShoppingList(text(input, "list_id")) : backend.restoreShoppingList(text(input, "list_id")))
+        .pipe(Effect.as({ saved: true }))
+  }),
+  tool({
     name: "add_grocery_product",
     kind: "write",
     label: "Agregar un producto al súper",
     description:
-      "Adds a product to the supermarket. where: \"this_trip\" (only the trip in progress), \"usual_list\" (every future " +
-      "trip, not this one) or \"both\". quantity is free text; when it is a plain number (\"4\") the line costs quantity x " +
-      "unit price.",
+      "Adds one product. where: \"list\" (the open list list_id), \"usual_list\" (\"la lista de siempre\", for lists made from " +
+      "now on) or \"both\". With only a name, the quantity and price it was last known by are used. quantity is free text; " +
+      "when it is a plain number (\"4\") the line costs quantity x unit price. A product already on the list is refused: " +
+      "change its line instead.",
     properties: {
-      where: { type: "string", enum: ["this_trip", "usual_list", "both"], description: "Where to add it." },
+      where: { type: "string", enum: ["list", "usual_list", "both"], description: "Where to add it." },
+      list_id: S.stringOrNull("The open list (for \"list\" and \"both\")."),
       name: S.string("Product name."),
       quantity: S.stringOrNull("Quantity as written on a list: \"4\", \"2 kg\", \"cartón de 30\"."),
       unit_price_crc: { type: ["integer", "null"], minimum: 0, description: "Estimated price of one unit, whole colones." },
       note: S.stringOrNull("Optional note (brand, size).")
     },
     required: ["where", "name"],
-    describe: (_backend, input) =>
-      Effect.sync(() => {
-        const where = oneOf(input, "where", ["this_trip", "usual_list", "both"])
-        const quantity = textOrNull(input, "quantity")
-        const price = colonesOrNull(input, "unit_price_crc")
-        return `Agregar «${text(input, "name")}»${quantity !== null ? ` (${quantity})` : ""}${price !== null ? ` a ${crc(price)} la unidad` : ""} ` +
-          (where === "this_trip" ? "a la compra de hoy." : where === "usual_list" ? "a la lista de siempre." : "a la compra de hoy y a la lista de siempre.")
+    describe: (backend, input) =>
+      Effect.gen(function*() {
+        const where = oneOf(input, "where", ["list", "usual_list", "both"])
+        const p = productOf(input)
+        const target = where === "usual_list"
+          ? "a la lista de siempre"
+          : `a la lista «${yield* listNameOf(backend, text(input, "list_id"))}»${where === "both" ? " y a la lista de siempre" : ""}`
+        return `Agregar «${p.name}»${p.quantity !== null ? ` (${p.quantity})` : ""}${p.unitPriceCrc !== null ? ` a ${crc(p.unitPriceCrc)} la unidad` : ""} ${target}.`
       }),
     run: (backend, input) => {
-      const where = oneOf(input, "where", ["this_trip", "usual_list", "both"])
-      const product = {
-        name: text(input, "name"),
-        quantity: textOrNull(input, "quantity"),
-        unitPriceCrc: colonesOrNull(input, "unit_price_crc"),
-        note: textOrNull(input, "note")
-      }
+      const where = oneOf(input, "where", ["list", "usual_list", "both"])
       return where === "usual_list"
-        ? Effect.map(backend.addGroceryItem(product), (id) => ({ usual_item_id: id }))
-        : Effect.map(backend.addGroceryToTrip(product, where === "both"), (id) => ({ trip_line_id: id }))
+        ? Effect.map(backend.addUsualProduct(productOf(input)), (id) => ({ usual_item_id: id }))
+        : Effect.map(backend.addToShoppingList(text(input, "list_id"), productOf(input), where === "both"), (id) => ({ line_id: id }))
     }
   }),
   tool({
@@ -798,10 +902,11 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
     kind: "write",
     label: "Cambiar un producto del súper",
     description:
-      "Changes a product. Give trip_line_id (a line of the trip in progress) or usual_item_id (a product of the usual " +
-      "list). All four fields are saved as given: pass the current values for what should stay.",
+      "Changes a product: a line of an open list (list_id and line_id) or a product of the usual list (usual_item_id). All " +
+      "four fields are saved as given: pass the current values for what should stay.",
     properties: {
-      trip_line_id: S.stringOrNull("A line of the trip in progress."),
+      list_id: S.stringOrNull("The list the line is on."),
+      line_id: S.stringOrNull("A line of that list."),
       usual_item_id: S.stringOrNull("A product of the usual list."),
       name: S.string("Product name."),
       quantity: S.stringOrNull("Quantity as written on a list."),
@@ -809,24 +914,16 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
       note: S.stringOrNull("Note.")
     },
     required: ["name", "quantity", "unit_price_crc", "note"],
-    describe: (_backend, input) =>
-      Effect.sync(() => {
-        const quantity = textOrNull(input, "quantity")
-        const price = colonesOrNull(input, "unit_price_crc")
-        return `Dejar «${text(input, "name")}»${quantity !== null ? ` (${quantity})` : ""}${price !== null ? ` a ${crc(price)} la unidad` : " sin precio"} ` +
-          (has(input, "trip_line_id") ? "en la compra de hoy." : "en la lista de siempre.")
+    describe: (backend, input) =>
+      Effect.gen(function*() {
+        const p = productOf(input)
+        const ref = productRef(input)
+        const where = "usualId" in ref ? "en la lista de siempre" : `en la lista «${yield* listNameOf(backend, ref.listId)}»`
+        return `Dejar «${p.name}»${p.quantity !== null ? ` (${p.quantity})` : ""}${p.unitPriceCrc !== null ? ` a ${crc(p.unitPriceCrc)} la unidad` : " sin precio"} ${where}.`
       }),
     run: (backend, input) => {
-      const product = {
-        name: text(input, "name"),
-        quantity: textOrNull(input, "quantity"),
-        unitPriceCrc: colonesOrNull(input, "unit_price_crc"),
-        note: textOrNull(input, "note")
-      }
-      const line = textOrNull(input, "trip_line_id")
-      const item = textOrNull(input, "usual_item_id")
-      if ((line === null) === (item === null)) throw invalid("give exactly one of trip_line_id or usual_item_id")
-      return (line !== null ? backend.updateGroceryTripItem(line, product) : backend.updateGroceryItem(item as string, product))
+      const ref = productRef(input)
+      return ("usualId" in ref ? backend.updateUsualProduct(ref.usualId, productOf(input)) : backend.updateShoppingLine(ref.lineId, productOf(input)))
         .pipe(Effect.as({ saved: true }))
     }
   }),
@@ -835,25 +932,23 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
     kind: "write",
     label: "Quitar un producto del súper",
     description:
-      "Takes a product off. trip_line_id removes that line from the trip in progress only; usual_item_id removes the " +
-      "product from the usual list (future trips).",
+      "Takes a product off: a line of one open list (list_id and line_id), or a product of the usual list (usual_item_id), " +
+      "which does not touch the lists already made.",
     properties: {
-      trip_line_id: S.stringOrNull("A line of the trip in progress."),
+      list_id: S.stringOrNull("The list the line is on."),
+      line_id: S.stringOrNull("A line of that list."),
       usual_item_id: S.stringOrNull("A product of the usual list.")
     },
     required: [],
     describe: (backend, input) => {
-      const line = textOrNull(input, "trip_line_id")
-      const item = textOrNull(input, "usual_item_id")
-      return line !== null
-        ? Effect.map(backend.getGroceryTrip, (trip) => `Quitar «${trip.items.find((i) => i.id === line)?.name ?? "?"}» de la compra de hoy.`)
-        : Effect.map(backend.getGroceryList, (list) => `Quitar «${list.items.find((i) => i.id === item)?.name ?? "?"}» de la lista de siempre.`)
+      const ref = productRef(input)
+      return "usualId" in ref
+        ? Effect.map(backend.getUsualList, (l) => `Quitar «${l.items.find((i) => i.id === ref.usualId)?.name ?? "?"}» de la lista de siempre.`)
+        : Effect.map(backend.getShoppingList(ref.listId), (d) => `Quitar «${lineNameOf(d, ref.lineId)}» de la lista «${d.list.name}».`)
     },
     run: (backend, input) => {
-      const line = textOrNull(input, "trip_line_id")
-      const item = textOrNull(input, "usual_item_id")
-      if ((line === null) === (item === null)) throw invalid("give exactly one of trip_line_id or usual_item_id")
-      return (line !== null ? backend.removeGroceryTripItem(line) : backend.setGroceryItemActive(item as string, false))
+      const ref = productRef(input)
+      return ("usualId" in ref ? backend.setUsualProductActive(ref.usualId, false) : backend.removeShoppingLine(ref.lineId))
         .pipe(Effect.as({ removed: true }))
     }
   }),
@@ -861,14 +956,14 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
     name: "set_grocery_in_cart",
     kind: "write",
     label: "Marcar un producto en el carrito",
-    description: "Ticks (in the cart) or unticks a line of the trip in progress.",
-    properties: { trip_line_id: S.id("the trip line"), in_cart: S.bool("true = in the cart.") },
-    required: ["trip_line_id", "in_cart"],
+    description: "Ticks (in the cart) or unticks a line of an open list.",
+    properties: { list_id: S.id("the list"), line_id: S.id("the line"), in_cart: S.bool("true = in the cart.") },
+    required: ["list_id", "line_id", "in_cart"],
     describe: (backend, input) =>
-      Effect.map(backend.getGroceryTrip, (trip) =>
-        `${bool(input, "in_cart") ? "Marcar en el carrito" : "Sacar del carrito"} «${trip.items.find((i) => i.id === text(input, "trip_line_id"))?.name ?? "?"}».`),
+      Effect.map(backend.getShoppingList(text(input, "list_id")), (d) =>
+        `${bool(input, "in_cart") ? "Marcar en el carrito" : "Sacar del carrito"} «${lineNameOf(d, text(input, "line_id"))}» de la lista «${d.list.name}».`),
     run: (backend, input) =>
-      backend.setGroceryChecked(text(input, "trip_line_id"), bool(input, "in_cart")).pipe(Effect.as({ saved: true }))
+      backend.setLineChecked(text(input, "line_id"), bool(input, "in_cart")).pipe(Effect.as({ saved: true }))
   }),
 
   // ------------------------------------------------------------------ writes: notes, undo
@@ -876,17 +971,17 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
     name: "add_note",
     kind: "write",
     label: "Agregar una nota",
-    description: "Sticks a paper note on a month's board or on the shopping trip's board (max 500 characters).",
+    description: "Sticks a paper note on a month's board or on an open shopping list's board (max 500 characters).",
     properties: {
-      board: { type: "string", enum: ["month", "shopping_trip"], description: "Which kind of board." },
-      board_id: S.string("The month_id or the trip_id."),
+      board: { type: "string", enum: ["month", "shopping_list"], description: "Which kind of board." },
+      board_id: S.string("The month_id or the list_id."),
       text: S.string("The note, in Spanish."),
       color: { type: "string", enum: NOTE_COLORS.map((c) => c.key), description: "Paper colour (default yellow)." }
     },
     required: ["board", "board_id", "text"],
     describe: (_backend, input) =>
       Effect.sync(() =>
-        `Agregar la nota «${text(input, "text")}» ${oneOf(input, "board", ["month", "shopping_trip"]) === "month" ? "en el mes" : "en la compra"}.`
+        `Agregar la nota «${text(input, "text")}» ${oneOf(input, "board", ["month", "shopping_list"]) === "month" ? "en el mes" : "en la lista del súper"}.`
       ),
     run: (backend, input) =>
       backend.addNote(noteScope(input), { body: text(input, "text"), color: toNoteColor(input.color) })

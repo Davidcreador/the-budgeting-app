@@ -313,7 +313,7 @@ export const historyItems = (
         ...base,
         title: `“${entry.rowName ?? "Nota"}”`,
         lines: entry.action === "updated" ? describeChange(entry, ctx).filter((l) => l.text === undefined) : [],
-        detail: entry.monthId !== null ? "Nota del mes" : "Nota de la compra"
+        detail: entry.monthId !== null ? "Nota del mes" : "Nota de una lista del súper"
       })
       continue
     }

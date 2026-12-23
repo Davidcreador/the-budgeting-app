@@ -22,6 +22,14 @@ export const errorText = (error: BackendError): string => {
         ? "Ese mes ya existe."
         : /trip is finished/.test(error.message)
         ? "Esta compra ya se terminó: ya no se puede cambiar."
+        : /shopping list was deleted/.test(error.message)
+        ? "Esta lista está eliminada. Restáurela para cambiarla."
+        : /already on this list/.test(error.message)
+        ? "Ese producto ya está en la lista."
+        : /expense was already paid/.test(error.message)
+        ? "Ese gasto ya está pagado. Elija otro."
+        : /grocery_trips_name_length/.test(error.message)
+        ? "El nombre no puede quedar vacío ni pasar de 60 letras."
         : /notes_body_length/.test(error.message)
         ? "La nota no puede quedar vacía ni pasar de 500 caracteres."
         : "Los datos no son válidos."

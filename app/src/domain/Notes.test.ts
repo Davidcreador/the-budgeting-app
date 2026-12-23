@@ -48,7 +48,7 @@ describe("notes", () => {
       ["Nota cambiada", "cambios", "edit", "“Aguinaldo llega el 20”", "Nota del mes"],
       ["Nota lista", "cambios", "edit", "“Aguinaldo llega el 20”", "Nota del mes"],
       ["Nota eliminada", "eliminados", "del", "“Aguinaldo llega el 20”", "Nota del mes"],
-      ["Nota agregada", "agregados", "add", "“Aguinaldo llega el 20”", "Nota de la compra"]
+      ["Nota agregada", "agregados", "add", "“Aguinaldo llega el 20”", "Nota de una lista del súper"]
     ])
     expect(items[1]!.lines).toEqual([])
     expect(undoLabel(entry({ action: "deleted" }), false)).toBe("Restaurar")

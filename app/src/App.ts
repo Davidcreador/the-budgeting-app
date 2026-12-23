@@ -20,10 +20,13 @@ import { SignInPage } from "./pages/entrar/SignInPage.ts"
 import { AssistantPage } from "./pages/asistente/AssistantPage.ts"
 import { AssistantSettingsPage } from "./pages/asistente/AssistantSettingsPage.ts"
 import { GroceriesPage } from "./pages/super/GroceriesPage.ts"
-import { GroceryFinishPage } from "./pages/super/GroceryFinishPage.ts"
-import { GroceryHistoryPage, GroceryPastTripPage } from "./pages/super/GroceryHistoryPage.ts"
-import { GroceryListPage } from "./pages/super/GroceryListPage.ts"
-import { GroceryProductPage } from "./pages/super/GroceryProductPage.ts"
+import { EditListPage } from "./pages/super/EditListPage.ts"
+import { FinishListPage } from "./pages/super/FinishListPage.ts"
+import { ListsPage } from "./pages/super/ListsPage.ts"
+import { NewListPage } from "./pages/super/NewListPage.ts"
+import { ProductPage } from "./pages/super/ProductPage.ts"
+import { ShoppingListPage } from "./pages/super/ShoppingListPage.ts"
+import { UsualListPage } from "./pages/super/UsualListPage.ts"
 import { AddExpensePage } from "./pages/mes/agregar/AddExpensePage.ts"
 import { EditMonthPage } from "./pages/mes/editar/EditMonthPage.ts"
 import { ExtraPage } from "./pages/mes/extra/ExtraPage.ts"
@@ -54,16 +57,18 @@ export const routeMonthId = (route: AppRoute): string | null =>
     Assistant: () => null,
     AssistantSettings: () => null,
     Groceries: () => null,
-    GroceryAdd: () => null,
-    GroceryTripItem: () => null,
-    GroceryFinish: () => null,
-    GroceryList: () => null,
-    GroceryListNew: () => null,
-    GroceryListItem: () => null,
-    GroceryHistory: () => null,
-    GroceryPastTrip: () => null,
-    GroceryNoteNew: () => null,
+    NewShoppingList: () => null,
+    NewUsualProduct: () => null,
+    UsualProduct: () => null,
+    UsualList: () => null,
+    FinishedLists: () => null,
+    DeletedLists: () => null,
     GroceryNote: () => null,
+    GroceryNoteNew: () => null,
+    ShoppingLine: () => null,
+    FinishList: () => null,
+    EditList: () => null,
+    ShoppingList: () => null,
     NewMonth: () => null,
     Months: () => null,
     NotFound: () => null,
@@ -113,16 +118,18 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     Assistant: () => "assistant" as const,
     AssistantSettings: () => "assistant" as const,
     Groceries: () => "super" as const,
-    GroceryAdd: () => "super" as const,
-    GroceryTripItem: () => "super" as const,
-    GroceryFinish: () => "super" as const,
-    GroceryList: () => "super" as const,
-    GroceryListNew: () => "super" as const,
-    GroceryListItem: () => "super" as const,
-    GroceryHistory: () => "super" as const,
-    GroceryPastTrip: () => "super" as const,
-    GroceryNoteNew: () => "super" as const,
+    NewShoppingList: () => "super" as const,
+    NewUsualProduct: () => "super" as const,
+    UsualProduct: () => "super" as const,
+    UsualList: () => "super" as const,
+    FinishedLists: () => "super" as const,
+    DeletedLists: () => "super" as const,
     GroceryNote: () => "super" as const,
+    GroceryNoteNew: () => "super" as const,
+    ShoppingLine: () => "super" as const,
+    FinishList: () => "super" as const,
+    EditList: () => "super" as const,
+    ShoppingList: () => "super" as const,
     Account: () => "more" as const,
     NotFound: () => null
   })
@@ -298,11 +305,18 @@ const UpdateNotice = AppDef.fragment((h, entry: HistoryEntry) => {
   )
 })
 
-/** "Sin conexión · datos de 3:41 p. m.": the screen shows the saved copy; nothing can be saved. */
-const OfflineBanner = AppDef.fragment((h, cachedAt: string | null) =>
+/**
+ * "Sin conexión · datos de 3:41 p. m.": the screen shows the saved copy; nothing can be saved,
+ * except the ticks on a shopping list, which the phone keeps and sends later.
+ */
+const OfflineBanner = AppDef.fragment((h, cachedAt: string | null, route: AppRoute) =>
   h.div.class("offline-banner").attr("role", "status").attr("data-testid", "offline-banner").children(
     h.strong.children(cachedAt !== null ? `Sin conexión · datos de ${time(cachedAt)}` : "Sin conexión"),
-    h.span.children("Solo lectura: para guardar cambios hace falta conexión. No se guarda nada mientras tanto.")
+    h.span.children(
+      route._tag === "ShoppingList" || route._tag === "Groceries"
+        ? "Puede marcar productos: quedan en este teléfono y se envían solos. Para lo demás hace falta conexión."
+        : "Solo lectura: para guardar cambios hace falta conexión. No se guarda nada mientras tanto."
+    )
   ))
 
 /**
@@ -389,25 +403,28 @@ const Screen = AppDef.fragment((h, route: AppRoute, user: User, monthId: string 
     Assistant: () => AssistantPage(h, { key: "assistant" }),
     AssistantSettings: () => AssistantSettingsPage(h, { key: "assistant-settings" }),
     Groceries: () => GroceriesPage(h, { key: "groceries" }),
-    GroceryAdd: () => GroceryProductPage(h, { key: "grocery-trip-new", props: { place: "trip-new", id: null } }),
-    GroceryTripItem: ({ params }) =>
-      GroceryProductPage(h, { key: `grocery-line-${params.lineId}`, props: { place: "trip-edit", id: params.lineId } }),
-    GroceryFinish: () => GroceryFinishPage(h, { key: "grocery-finish" }),
-    GroceryList: () => GroceryListPage(h, { key: "grocery-list" }),
-    GroceryListNew: () => GroceryProductPage(h, { key: "grocery-list-new", props: { place: "list-new", id: null } }),
-    GroceryListItem: ({ params }) =>
-      GroceryProductPage(h, { key: `grocery-item-${params.itemId}`, props: { place: "list-edit", id: params.itemId } }),
-    GroceryHistory: () => GroceryHistoryPage(h, { key: "grocery-history" }),
-    GroceryPastTrip: ({ params }) => GroceryPastTripPage(h, { key: `grocery-past-${params.tripId}`, props: { tripId: params.tripId } }),
-    GroceryNoteNew: () => NotePage(h, { key: "grocery-note-new", props: { place: "trip", monthId: null, noteId: null } }),
+    NewShoppingList: () => NewListPage(h, { key: "new-list" }),
+    NewUsualProduct: () => ProductPage(h, { key: "usual-new", props: { place: "usual-new", id: null, listId: null } }),
+    UsualProduct: ({ params }) =>
+      ProductPage(h, { key: `usual-${params.itemId}`, props: { place: "usual-edit", id: params.itemId, listId: null } }),
+    UsualList: () => UsualListPage(h, { key: "usual-list" }),
+    FinishedLists: () => ListsPage(h, { key: "finished-lists", props: { state: "finished" } }),
+    DeletedLists: () => ListsPage(h, { key: "deleted-lists", props: { state: "deleted" } }),
+    ShoppingList: ({ params }) => ShoppingListPage(h, { key: `list-${params.listId}`, props: params }),
+    ShoppingLine: ({ params }) =>
+      ProductPage(h, { key: `line-${params.lineId}`, props: { place: "line", id: params.lineId, listId: params.listId } }),
+    EditList: ({ params }) => EditListPage(h, { key: `edit-list-${params.listId}`, props: params }),
+    FinishList: ({ params }) => FinishListPage(h, { key: `finish-${params.listId}`, props: params }),
+    GroceryNoteNew: ({ params }) =>
+      NotePage(h, { key: `list-note-new-${params.listId}`, props: { place: "trip", monthId: null, tripId: params.listId, noteId: null } }),
     GroceryNote: ({ params }) =>
-      NotePage(h, { key: `grocery-note-${params.noteId}`, props: { place: "trip", monthId: null, noteId: params.noteId } }),
+      NotePage(h, { key: `list-note-${params.noteId}`, props: { place: "trip", monthId: null, tripId: null, noteId: params.noteId } }),
     MonthNoteNew: ({ params }) =>
-      NotePage(h, { key: `month-note-new-${params.monthId}`, props: { place: "month", monthId: params.monthId, noteId: null } }),
+      NotePage(h, { key: `month-note-new-${params.monthId}`, props: { place: "month", monthId: params.monthId, tripId: null, noteId: null } }),
     MonthNote: ({ params }) =>
       NotePage(h, {
         key: `month-note-${params.noteId}`,
-        props: { place: "month", monthId: params.monthId, noteId: params.noteId }
+        props: { place: "month", monthId: params.monthId, tripId: null, noteId: params.noteId }
       }),
     Account: () => AccountPage(h, { key: "account", props: { mode: h.props.mode, userId: user.id, name: user.name, email: user.email } }),
     Home: () => HomePage(h, { key: "home" }),
@@ -518,7 +535,7 @@ export const AppNoDeps = AppDef.make({
       model.user === null
         ? SignInPage(h, { key: "sign-in", props: { mode: h.props.mode, notice: h.props.authNotice } })
         : [
-          !model.connection.online && OfflineBanner(h, model.connection.cachedAt),
+          !model.connection.online && OfflineBanner(h, model.connection.cachedAt, model.route),
           model.update !== null && UpdateNotice(h, model.update),
           model.error !== null && h.p.class("alert account-alert").attr("role", "alert").children(errorText(model.error)),
           // Keyed by user: switching user remounts the screen and its queries.

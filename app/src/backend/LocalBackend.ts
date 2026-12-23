@@ -40,7 +40,19 @@ import {
   toMonthSummary,
   toPayPeriod
 } from "./rows.ts"
-import { groceryColumns, toGroceryList, toGroceryPastTrip, toGroceryTarget, toGroceryTrip, toGroceryTripItem } from "./groceryRows.ts"
+import {
+  addToListParams,
+  createListParams,
+  finishListParams,
+  groceryColumns,
+  toFinishTarget,
+  toPayPeriodChoice,
+  toProductSuggestion,
+  toShoppingList,
+  toShoppingListDetail,
+  toShoppingOverview,
+  toUsualList
+} from "./groceryRows.ts"
 import { noteColumns, noteEditColumns, toNote, toNoteBoard } from "./noteRows.ts"
 import { exposeInspector } from "./inspector.ts"
 import type { SqlSources } from "./sql.ts"
@@ -146,6 +158,27 @@ const SETUP_REALTIME = `
   drop trigger if exists zz_local_realtime on public.changes;
   create trigger zz_local_realtime after insert on public.changes
     for each row execute function local_meta.notify_change();
+
+  -- The grocery tables are not in public.changes: Supabase publishes them themselves, so here
+  -- each statement on them says which table and who (no history row, so no id).
+  create or replace function local_meta.notify_grocery() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+  begin
+    if coalesce(current_setting('presupuesto.quiet', true), '') <> 'on' then
+      perform pg_notify('${LOCAL_REALTIME_CHANNEL}', json_build_object('table_name', tg_table_name, 'changed_by', auth.uid())::text);
+    end if;
+    return null;
+  end $$;
+  do $$
+  declare t text;
+  begin
+    foreach t in array array['grocery_items', 'grocery_trips', 'grocery_trip_items'] loop
+      if to_regclass('public.' || t) is not null then
+        execute format('drop trigger if exists zz_local_realtime on public.%I', t);
+        execute format('create trigger zz_local_realtime after insert or update on public.%I for each statement execute function local_meta.notify_grocery()', t);
+      end if;
+    end loop;
+  end $$;
 `
 
 /** Who a Backend call acts as, when it is not the signed-in user (inspector `callAs`). */
@@ -211,6 +244,10 @@ const scalar = async <A>(tx: Tx, sql: string, params: ReadonlyArray<unknown> = [
   const r = await tx.query<{ v: A }>(sql, params as Array<unknown>)
   return r.rows[0]?.v as A
 }
+
+/** select public.<fn>(name => value, ...): the same parameters by name PostgREST gets. */
+const callByName = <A = unknown>(tx: Tx, fn: string, params: Record<string, unknown>): Promise<A> =>
+  scalar<A>(tx, `select public.${fn}(${Object.keys(params).map((k, i) => `${k} => $${i + 1}`).join(", ")}) as v`, Object.values(params))
 
 /** update <table> set <patch> where id = $1 returning id; fails not_found when RLS hides the row. */
 const updateById = async (tx: Tx, table: string, id: string, columns: Record<string, unknown>, extraWhere = "") => {
@@ -291,7 +328,8 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
           source: "remote",
           table: typeof row.table_name === "string" ? row.table_name : undefined,
           monthId: typeof row.month_id === "string" ? row.month_id : null,
-          changeId: typeof row.id === "number" ? row.id : Number(row.id),
+          // A grocery change has no history row: refresh, with nothing to announce.
+          changeId: row.id === undefined || row.id === null ? undefined : Number(row.id),
           changedBy
         })
       }))
@@ -580,37 +618,76 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         ),
 
       // ---- groceries ----
-      // Not `write`: opening the screen may create the trip, and a read must not announce a change.
-      getGroceryTrip: asUser(async (tx) => {
-        const id = await scalar<string>(tx, "select public.grocery_current_trip() as v")
-        const summary = await jsonOne(tx, "select to_jsonb(s) as j from public.grocery_trip_summary s where s.trip_id = $1", [id])
-        const items = await json(
-          tx,
-          "select to_jsonb(i) as j from public.grocery_trip_list i where i.trip_id = $1 order by i.sort_order, i.created_at",
-          [id]
-        )
-        return toGroceryTrip(summary, items)
+      getShoppingOverview: asUser(async (tx) => {
+        const lists = (where: string) =>
+          json(tx, `select to_jsonb(l) as j from public.grocery_lists l where ${where} order by l.list_position`)
+        const open = await lists("l.state = 'open'")
+        const last = await lists("l.state = 'finished' and l.list_position = 1")
+        const summary = await json(tx, "select to_jsonb(s) as j from public.grocery_lists_summary s")
+        return toShoppingOverview(open, last[0], summary[0])
       }),
-      getGroceryList: asUser(async (tx) =>
-        toGroceryList(
+      listShoppingLists: (state) =>
+        asUser((tx) =>
+          json(tx, "select to_jsonb(l) as j from public.grocery_lists l where l.state = $1 order by l.list_position", [state])
+            .then((rows) => rows.map(toShoppingList))
+        ),
+      listMonthShoppingLists: (monthId) =>
+        asUser((tx) =>
+          json(tx, "select to_jsonb(l) as j from public.month_grocery_lists($1) l", [monthId]).then((rows) => rows.map(toShoppingList))
+        ),
+      getShoppingList: (listId) =>
+        asUser(async (tx) =>
+          toShoppingListDetail(
+            await jsonOne(tx, "select to_jsonb(l) as j from public.grocery_lists l where l.list_id = $1", [listId]),
+            await json(
+              tx,
+              "select to_jsonb(i) as j from public.grocery_trip_list i where i.trip_id = $1 order by i.sort_order, i.created_at",
+              [listId]
+            )
+          )
+        ),
+      listPayPeriodChoices: asUser((tx) =>
+        json(tx, "select to_jsonb(c) as j from public.grocery_pay_period_choices c order by c.choice_position")
+          .then((rows) => rows.map(toPayPeriodChoice))
+      ),
+      createShoppingList: (input) =>
+        write("grocery_trips", (tx) => callByName<string>(tx, "grocery_create_list", createListParams(input))),
+      updateShoppingList: (listId, input) =>
+        write("grocery_trips", (tx) =>
+          updateById(tx, "grocery_trips", listId, { name: input.name.trim(), pay_period_id: input.payPeriodId })),
+      deleteShoppingList: (listId) =>
+        write("grocery_trips", (tx) => updateById(tx, "grocery_trips", listId, { deleted_at: nowIso() }, "and deleted_at is null")),
+      restoreShoppingList: (listId) =>
+        write("grocery_trips", (tx) => updateById(tx, "grocery_trips", listId, { deleted_at: null }, "and deleted_at is not null")),
+      suggestProducts: (listId, query) =>
+        asUser((tx) =>
+          json(tx, "select to_jsonb(s) as j from public.grocery_suggestions($1, $2) s", [listId, query])
+            .then((rows) => rows.map(toProductSuggestion))
+        ),
+      addToShoppingList: (listId, input, always) =>
+        write("grocery_trip_items", (tx) => callByName<string>(tx, "grocery_add_to_list", addToListParams(listId, input, always))),
+      updateShoppingLine: (lineId, input) =>
+        write("grocery_trip_items", (tx) => updateById(tx, "grocery_trip_items", lineId, groceryColumns(input))),
+      removeShoppingLine: (lineId) =>
+        write("grocery_trip_items", (tx) =>
+          updateById(tx, "grocery_trip_items", lineId, { removed_at: nowIso() }, "and removed_at is null")),
+      setLineChecked: (lineId, checked) =>
+        write("grocery_trip_items", (tx) =>
+          updateById(tx, "grocery_trip_items", lineId, { checked_at: checked ? nowIso() : null })),
+      listFinishTargets: (listId) =>
+        asUser((tx) =>
+          json(tx, "select to_jsonb(t) as j from public.grocery_finish_targets($1) t order by t.target_position", [listId])
+            .then((rows) => rows.map(toFinishTarget))
+        ),
+      finishShoppingList: (listId, input) =>
+        write("grocery_trips", (tx) => callByName(tx, "grocery_finish_list", finishListParams(listId, input))).pipe(Effect.asVoid),
+      getUsualList: asUser(async (tx) =>
+        toUsualList(
           await json(tx, "select to_jsonb(g) as j from public.grocery_items g where g.active order by g.sort_order, g.created_at"),
-          (await json(tx, "select to_jsonb(s) as j from public.grocery_list_summary s"))[0]
+          (await json(tx, "select to_jsonb(s) as j from public.grocery_lists_summary s"))[0]
         )
       ),
-      setGroceryChecked: (tripItemId, checked) =>
-        write("grocery_trip_items", (tx) =>
-          updateById(tx, "grocery_trip_items", tripItemId, { checked_at: checked ? nowIso() : null })),
-      addGroceryToTrip: (input, always) => {
-        const c = groceryColumns(input)
-        return write("grocery_trip_items", (tx) =>
-          scalar<string>(tx, "select public.grocery_add_to_trip($1, $2, null, $3, $4, $5) as v", [c.name, c.quantity, always, c.note, c.unit_price_crc]))
-      },
-      updateGroceryTripItem: (tripItemId, input) =>
-        write("grocery_trip_items", (tx) => updateById(tx, "grocery_trip_items", tripItemId, groceryColumns(input))),
-      removeGroceryTripItem: (tripItemId) =>
-        write("grocery_trip_items", (tx) =>
-          updateById(tx, "grocery_trip_items", tripItemId, { removed_at: nowIso() }, "and removed_at is null")),
-      addGroceryItem: (input) => {
+      addUsualProduct: (input) => {
         const c = groceryColumns(input)
         return write("grocery_items", (tx) =>
           scalar<string>(
@@ -620,36 +697,10 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
             [c.name, c.quantity, c.unit_price_crc, c.note]
           ))
       },
-      updateGroceryItem: (itemId, input) =>
+      updateUsualProduct: (itemId, input) =>
         write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, groceryColumns(input))),
-      setGroceryItemActive: (itemId, active) =>
+      setUsualProductActive: (itemId, active) =>
         write("grocery_items", (tx) => updateById(tx, "grocery_items", itemId, { active })),
-      listGroceryHistory: asUser((tx) =>
-        json(tx, "select to_jsonb(h) as j from public.grocery_trip_history h order by h.finished_at desc").then((rows) =>
-          rows.map(toGroceryPastTrip)
-        )
-      ),
-      getGroceryPastTrip: (tripId) =>
-        asUser(async (tx) => {
-          const trip = await jsonOne(tx, "select to_jsonb(h) as j from public.grocery_trip_history h where h.trip_id = $1", [tripId])
-          const items = await json(
-            tx,
-            "select to_jsonb(i) as j from public.grocery_trip_list i where i.trip_id = $1 order by i.sort_order, i.created_at",
-            [tripId]
-          )
-          return { trip: toGroceryPastTrip(trip), items: items.map(toGroceryTripItem) }
-        }),
-      listGroceryTargets: asUser((tx) =>
-        json(
-          tx,
-          `select to_jsonb(t) as j from public.grocery_expense_targets t
-           order by t.is_food desc, t.period_start, t.pay_date, t.sort_order`
-        ).then((rows) => rows.map(toGroceryTarget))
-      ),
-      finishGroceryTrip: (tripId, paidCrc, expenseId) =>
-        write("grocery_trips", async (tx) => {
-          await tx.query("select public.grocery_finish_trip($1, $2, $3)", [tripId, paidCrc, expenseId])
-        }),
 
       // ---- notes ----
       getNoteBoard: (scope) =>

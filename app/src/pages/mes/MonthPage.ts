@@ -12,6 +12,8 @@ import { Backend } from "#backend/Backend"
 import { BackendError, type Expense, type ExtraIncome, type MonthSummary, type MonthView, type PayPeriod } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { crc, dayMonth, rate, usd, whenShort } from "#domain/Format"
+import type { ShoppingList } from "#domain/Groceries"
+import { ListMonthShoppingLists } from "#queries/GroceryQueries"
 import { GetMonthComparison, GetMonthView, ListExtraIncome, ListMonths } from "#queries/BudgetQueries"
 import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -37,6 +39,7 @@ import {
 } from "#components/Ui"
 import { NotesBoard } from "#components/NotesBoard"
 import { monthScope } from "#domain/Notes"
+import { ListRow } from "../super/pieces.ts"
 import { AppRoute } from "../../routes.ts"
 
 const monthParams = (monthId: string) => ({ params: { monthId } })
@@ -100,7 +103,8 @@ const MonthDef = Html.component({
     view: { query: GetMonthView, args: ({ props }) => ({ monthId: props.monthId }) },
     extras: { query: ListExtraIncome, args: ({ props }) => ({ monthId: props.monthId }) },
     months: { query: ListMonths, args: () => ({}) },
-    comparison: { query: GetMonthComparison, args: ({ props }) => ({ monthId: props.monthId }) }
+    comparison: { query: GetMonthComparison, args: ({ props }) => ({ monthId: props.monthId }) },
+    lists: { query: ListMonthShoppingLists, args: ({ props }) => ({ monthId: props.monthId }) }
   }
 })
 
@@ -358,6 +362,30 @@ const SplitTotals = MonthDef.fragment((h, period: PayPeriod) =>
       )
     ))
 
+/**
+ * The shopping lists attached to this split (Súper), apart from its totals: their money is in the
+ * budget only once a list is noted on an expense, which is then a row above like any other.
+ */
+const SplitLists = MonthDef.fragment((h, period: PayPeriod) => {
+  const lists = AsyncResult.isSuccess(h.queries.lists) ? h.queries.lists.value.filter((l) => l.payPeriodId === period.id) : []
+  const detail = (l: ShoppingList) =>
+    l.state === "open"
+      ? `Abierta · ${l.checkedCount} de ${l.itemCount} en el carrito`
+      : l.expenseName !== null
+      ? `Terminada · anotada en ${l.expenseName}`
+      : "Terminada · sin anotar"
+  return lists.length === 0
+    ? h.span.attr("hidden", "")
+    : h.section.class("split-lists").attr("aria-label", `Listas del súper del ${dayMonth(period.payDate)}`).attr("data-testid", "split-lists").children(
+      h.p.class("split-lists__title").children(
+        lists.length === 1 ? "Lista del súper" : "Listas del súper",
+        // Once noted on an expense, that expense is in the totals like any other.
+        lists.some((l) => l.expenseId === null) && h.span.class("small muted").children(" · aparte de los totales")
+      ),
+      ...lists.map((l) => ListRow(h, l, { testId: "split-list", detail: detail(l) }))
+    )
+})
+
 // Start with unfinished dates open. An explicit choice survives data refreshes.
 const isOpen = (model: MonthPageModel, p: PayPeriod) =>
   model.visibility[p.id] ?? (p.expenseCount === 0 || p.paidCount < p.expenseCount)
@@ -418,6 +446,7 @@ const Split = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary, peri
           ...expenses.map((e) => ExpenseRow(h, s.monthId, e, closed))
         ),
         SplitTotals(h, period),
+        SplitLists(h, period),
         !closed && h.a.class("add-link")
           .attr("href", AppRoute.AddExpense.href({ params: { monthId: s.monthId }, search: { slot: period.slot === 30 ? "30" : "15" } }))
           .children(PlusIcon(h), `Agregar gasto al pago del ${day}`)
@@ -583,6 +612,7 @@ export const MonthPage = MonthPageNoDeps.pipe(
     ListExtraIncome.layer,
     ListMonths.layer,
     GetMonthComparison.layer,
+    ListMonthShoppingLists.layer,
     TogglePaid.layer
   ])
 )

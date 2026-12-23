@@ -1,106 +1,190 @@
-// "Súper": the supermarket list. Domain types shared by both backends and the UI.
-// Totals (itemCount, totalEstimated, inCart, leftToBuy) come from the database views; the one
-// exception is `applyPendingTicks`, used only while ticks made without signal wait to be sent.
+// "Súper": shopping lists and the usual list. Domain types shared by both backends and the UI.
+// Counts, totals and order come from the database (grocery_lists and friends); the one exception
+// is `applyPendingTicks`, used only while ticks made without signal wait to be sent.
 import { Schema } from "effect"
-import { crc } from "#domain/Format"
+import { crc, dayMonth } from "#domain/Format"
+
+const Text = Schema.NullOr(Schema.String)
+const Amount = Schema.NullOr(Schema.Number)
 
 /**
- * A product of the usual list ("lista de siempre"). `unitPriceCrc` is what one costs;
+ * A product of the usual list ("la lista de siempre"). `unitPriceCrc` is what one costs;
  * `priceCrc` is the whole line (units x unit price), worked out by the database.
  */
-export const GroceryItem = Schema.Struct({
+export const UsualProduct = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
-  quantity: Schema.NullOr(Schema.String),
-  unitPriceCrc: Schema.NullOr(Schema.Number),
-  priceCrc: Schema.NullOr(Schema.Number),
+  quantity: Text,
+  unitPriceCrc: Amount,
+  priceCrc: Amount,
   /** A short note on the product ("la de tapa azul"). */
-  note: Schema.NullOr(Schema.String),
+  note: Text,
   active: Schema.Boolean,
   sortOrder: Schema.Number
 })
-export type GroceryItem = typeof GroceryItem.Type
+export type UsualProduct = typeof UsualProduct.Type
 
-/** The usual list with its totals (grocery_list_summary). */
-export const GroceryList = Schema.Struct({
-  items: Schema.Array(GroceryItem),
+/** The usual list, the template for new lists, with its totals. */
+export const UsualList = Schema.Struct({
+  items: Schema.Array(UsualProduct),
   itemCount: Schema.Number,
+  /** How many products have no price: the total does not include them. */
+  unpricedCount: Schema.Number,
   totalEstimated: Schema.Number
 })
-export type GroceryList = typeof GroceryList.Type
+export type UsualList = typeof UsualList.Type
 
-/** A line of the trip's checklist (grocery_trip_list). `itemId` null = only this time. */
-export const GroceryTripItem = Schema.Struct({
+export const ListState = Schema.Literals(["open", "finished", "deleted"])
+export type ListState = typeof ListState.Type
+
+/** A shopping list as a card shows it (grocery_lists). */
+export const ShoppingList = Schema.Struct({
   id: Schema.String,
-  tripId: Schema.String,
-  itemId: Schema.NullOr(Schema.String),
   name: Schema.String,
-  quantity: Schema.NullOr(Schema.String),
-  unitPriceCrc: Schema.NullOr(Schema.Number),
-  priceCrc: Schema.NullOr(Schema.Number),
-  note: Schema.NullOr(Schema.String),
-  checkedAt: Schema.NullOr(Schema.String),
-  checkedByName: Schema.NullOr(Schema.String),
-  sortOrder: Schema.Number
-})
-export type GroceryTripItem = typeof GroceryTripItem.Type
-
-/** The open shopping trip: totals from grocery_trip_summary, lines from grocery_trip_list. */
-export const GroceryTrip = Schema.Struct({
-  id: Schema.String,
+  state: ListState,
   startedAt: Schema.String,
+  createdByName: Text,
+  finishedAt: Text,
+  finishedByName: Text,
+  deletedAt: Text,
+  deletedByName: Text,
+  /** The part of the month it belongs to, when it was attached to one. */
+  payPeriodId: Text,
+  slot: Schema.NullOr(Schema.Literals([30, 15])),
+  payDate: Text,
+  monthId: Text,
+  monthLabel: Text,
+  /** That month is closed: nothing can be noted in it. */
+  monthClosed: Schema.Boolean,
+  /** What was paid at the till, when it was said. */
+  paidCrc: Amount,
+  /** The expense it was noted on, when there is one. */
+  expenseId: Text,
+  expenseName: Text,
+  expenseMonthId: Text,
+  expenseMonthLabel: Text,
   itemCount: Schema.Number,
   checkedCount: Schema.Number,
+  /** How many products have no price: the totals do not include them. */
+  unpricedCount: Schema.Number,
   totalEstimated: Schema.Number,
   inCart: Schema.Number,
-  leftToBuy: Schema.Number,
-  items: Schema.Array(GroceryTripItem),
-  /** Ticks made without signal that have not reached the database yet. */
+  leftToBuy: Schema.Number
+})
+export type ShoppingList = typeof ShoppingList.Type
+
+/** A line of a list (grocery_trip_list). */
+export const ShoppingLine = Schema.Struct({
+  id: Schema.String,
+  listId: Schema.String,
+  /** The usual product it came from, if any. */
+  itemId: Text,
+  name: Schema.String,
+  quantity: Text,
+  unitPriceCrc: Amount,
+  priceCrc: Amount,
+  note: Text,
+  checkedAt: Text,
+  checkedByName: Text,
+  sortOrder: Schema.Number
+})
+export type ShoppingLine = typeof ShoppingLine.Type
+
+/** One list with its lines. */
+export const ShoppingListDetail = Schema.Struct({
+  list: ShoppingList,
+  items: Schema.Array(ShoppingLine),
+  /** Ticks of this list made without signal that have not reached the database yet. */
   pendingSync: Schema.Number
 })
-export type GroceryTrip = typeof GroceryTrip.Type
+export type ShoppingListDetail = typeof ShoppingListDetail.Type
 
-/** A finished shopping trip with its totals (grocery_trip_history). */
-export const GroceryPastTrip = Schema.Struct({
-  id: Schema.String,
-  startedAt: Schema.String,
-  finishedAt: Schema.String,
-  finishedByName: Schema.NullOr(Schema.String),
-  /** What was paid at the till, when it was noted. */
-  paidCrc: Schema.NullOr(Schema.Number),
-  /** The expense it was noted on, when there is one. */
-  expenseName: Schema.NullOr(Schema.String),
-  monthLabel: Schema.NullOr(Schema.String),
-  itemCount: Schema.Number,
-  checkedCount: Schema.Number,
-  totalEstimated: Schema.Number,
-  inCart: Schema.Number
+/** What the Súper tab opens on: the open lists, and the rest at a glance. */
+export const ShoppingOverview = Schema.Struct({
+  open: Schema.Array(ShoppingList),
+  lastFinished: Schema.NullOr(ShoppingList),
+  finishedCount: Schema.Number,
+  deletedCount: Schema.Number,
+  usualCount: Schema.Number,
+  usualUnpricedCount: Schema.Number,
+  usualTotal: Schema.Number
 })
-export type GroceryPastTrip = typeof GroceryPastTrip.Type
+export type ShoppingOverview = typeof ShoppingOverview.Type
 
-/** A finished trip opened: its totals and its lines as they were left. */
-export const GroceryPastTripDetail = Schema.Struct({ trip: GroceryPastTrip, items: Schema.Array(GroceryTripItem) })
-export type GroceryPastTripDetail = typeof GroceryPastTripDetail.Type
+/** A pay split a list can be attached to: one of an open month. */
+export const PayPeriodChoice = Schema.Struct({
+  payPeriodId: Schema.String,
+  slot: Schema.Literals([30, 15]),
+  payDate: Schema.String,
+  monthId: Schema.String,
+  monthLabel: Schema.String
+})
+export type PayPeriodChoice = typeof PayPeriodChoice.Type
 
-/** An unpaid expense a finished trip can be noted on (grocery_expense_targets). */
-export const GroceryTarget = Schema.Struct({
+/** "Pago 30 · 30 noviembre": how a pay split is called in Súper. */
+export const payLabel = (slot: number, payDate: string): string => `Pago ${slot} · ${dayMonth(payDate)}`
+export const listPayLabel = (list: ShoppingList): string | null =>
+  list.slot !== null && list.payDate !== null ? payLabel(list.slot, list.payDate) : null
+
+/** An expense a list can be noted on when it finishes (grocery_finish_targets). */
+export const FinishTarget = Schema.Struct({
   expenseId: Schema.String,
   monthLabel: Schema.String,
   name: Schema.String,
-  amountCrc: Schema.Number,
+  slot: Schema.Literals([30, 15]),
   payDate: Schema.String,
-  isFood: Schema.Boolean
+  amountCrc: Schema.Number,
+  /** What other lists already noted on it (this one adds to that); null = not paid yet. */
+  notedCrc: Amount,
+  /** Of the split the list is attached to. */
+  inSplit: Schema.Boolean,
+  isFood: Schema.Boolean,
+  isDefault: Schema.Boolean
 })
-export type GroceryTarget = typeof GroceryTarget.Type
+export type FinishTarget = typeof FinishTarget.Type
+
+/** A known product to add with one tap: a usual one, or one from an earlier list. */
+export const ProductSuggestion = Schema.Struct({
+  name: Schema.String,
+  quantity: Text,
+  unitPriceCrc: Amount,
+  note: Text,
+  isUsual: Schema.Boolean
+})
+export type ProductSuggestion = typeof ProductSuggestion.Type
+
+/** How a list starts: with nothing, with the usual list, or as a copy of another list. */
+export const NewShoppingList = Schema.Struct({
+  /** null = the database names it ("Compra del 22 dic"). */
+  name: Text,
+  payPeriodId: Text,
+  from: Schema.Literals(["empty", "usual", "copy"]),
+  copyOf: Text
+})
+export type NewShoppingList = typeof NewShoppingList.Type
+
+/** What finishing a list notes in the budget: nothing, an existing expense, or a new one in a split. */
+export const FinishInput = Schema.Struct({
+  paidCrc: Amount,
+  expenseId: Text,
+  newExpense: Schema.NullOr(Schema.Struct({ name: Schema.String, payPeriodId: Schema.String }))
+})
+export type FinishInput = typeof FinishInput.Type
+
+export const LIST_NAME_MAX = 60
+
+/** "3 productos sin precio", or null when every one has it. */
+export const unpricedText = (count: number): string | null =>
+  count === 0 ? null : count === 1 ? "1 producto sin precio" : `${count} productos sin precio`
 
 /** What the person types for a product: the price is for one unit, the database works out the line. */
-export const GroceryProductInput = Schema.Struct({
+export const ProductInput = Schema.Struct({
   name: Schema.String,
   quantity: Schema.NullOr(Schema.String),
   unitPriceCrc: Schema.NullOr(Schema.Number),
   note: Schema.NullOr(Schema.String)
 })
-export type GroceryProductInput = typeof GroceryProductInput.Type
+export type ProductInput = typeof ProductInput.Type
 
 /**
  * How many units a quantity means, the same rule as public.grocery_quantity_units: a quantity
@@ -134,30 +218,32 @@ export const quantityText = (p: { readonly quantity: string | null; readonly uni
     ? `${p.quantity} × ${crc(p.unitPriceCrc)}`
     : p.quantity
 
-/** Ticks waiting to be sent: trip item id -> in the cart or not. */
+/** Ticks waiting to be sent: line id -> in the cart or not (every list together). */
 export type PendingTicks = Readonly<Record<string, boolean>>
 
 /**
- * The trip as the person left it while offline: the waiting ticks applied on top of the last
- * copy from the database, with the counts and sums redone from the lines. Only used while
- * something is waiting; once sent, the database's own totals are shown again.
+ * The list as the person left it while offline: the waiting ticks of ITS lines applied on top of
+ * the last copy from the database, with the counts and sums redone from the lines. Only used
+ * while something is waiting; once sent, the database's own totals are shown again.
  */
-export const applyPendingTicks = (trip: GroceryTrip, pending: PendingTicks, who: string | null, nowIso: string): GroceryTrip => {
-  const waiting = Object.keys(pending).length
-  if (waiting === 0) return trip
-  const items = trip.items.map((item) => {
+export const applyPendingTicks = (detail: ShoppingListDetail, pending: PendingTicks, who: string | null, nowIso: string): ShoppingListDetail => {
+  const waiting = detail.items.filter((i) => pending[i.id] !== undefined).length
+  if (waiting === 0) return detail
+  const items = detail.items.map((item) => {
     const want = pending[item.id]
     if (want === undefined || want === (item.checkedAt !== null)) return item
     return want ? { ...item, checkedAt: nowIso, checkedByName: who } : { ...item, checkedAt: null, checkedByName: null }
   })
-  const price = (list: ReadonlyArray<GroceryTripItem>) => list.reduce((n, i) => n + (i.priceCrc ?? 0), 0)
+  const price = (lines: ReadonlyArray<ShoppingLine>) => lines.reduce((n, i) => n + (i.priceCrc ?? 0), 0)
   const inCart = items.filter((i) => i.checkedAt !== null)
   return {
-    ...trip,
+    list: {
+      ...detail.list,
+      checkedCount: inCart.length,
+      inCart: price(inCart),
+      leftToBuy: price(items) - price(inCart)
+    },
     items,
-    checkedCount: inCart.length,
-    inCart: price(inCart),
-    leftToBuy: price(items) - price(inCart),
     pendingSync: waiting
   }
 }
