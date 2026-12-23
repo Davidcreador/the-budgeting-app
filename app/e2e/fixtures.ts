@@ -19,6 +19,8 @@ export const EVIDENCE_DIR = path.join(repo, "docs", "evidence", "phase-1")
 /**
  * Two runs can differ by antialiasing noise only (a value of 1 or 2 in a few corner pixels
  * of rounded borders): then the committed file is kept, so a second run leaves git clean.
+ * The edges of the tilted paper notes can differ by 3 or 4 instead, in a dozen pixels: up to
+ * 40 such pixels in the whole picture are noise too (nothing one could see is that small).
  * Any real change (a larger difference, or more than 0.2 % of the pixels) is written.
  */
 const sameWithinNoise = async (file: string, next: Buffer): Promise<boolean> => {
@@ -32,13 +34,14 @@ const sameWithinNoise = async (file: string, next: Buffer): Promise<boolean> => 
   const b = PNG.sync.read(next)
   if (a.width !== b.width || a.height !== b.height) return false
   let differing = 0
+  let edges = 0
   for (let i = 0; i < a.data.length; i += 4) {
     const d = Math.max(
       Math.abs(a.data[i]! - b.data[i]!),
       Math.abs(a.data[i + 1]! - b.data[i + 1]!),
       Math.abs(a.data[i + 2]! - b.data[i + 2]!)
     )
-    if (d > 2) return false
+    if (d > 4 || (d > 2 && ++edges > 40)) return false
     if (d > 0) differing++
   }
   return differing <= (a.width * a.height) / 500

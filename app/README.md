@@ -272,7 +272,7 @@ reload that must see a write.)
 
 **Screenshots**: `shotIn` blurs the focused element, moves the mouse away and waits two frames, and
 keeps the committed file when the new picture differs only by antialiasing noise (≤ 2 per channel
-on ≤ 0.2 % of the pixels), so a second run leaves `git status` clean.
+on ≤ 0.2 % of the pixels, of which at most 40 may differ by 3 or 4: the edges of tilted notes), so a second run leaves `git status` clean.
 
 **Accessibility checks**: `phase-5-a11y.spec.ts` runs axe-core (WCAG 2.1 A/AA tags) on every screen
 and checks overflow and tap targets at 360 / 390 / 430 / 1280 px, plus the focus outline; the sign-in
