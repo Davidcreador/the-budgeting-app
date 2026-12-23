@@ -477,3 +477,11 @@ was built with this migration added to it, and its own browser tests for the mon
 Not proven here: the migration and the new functions on the live Supabase project (PostgREST, its default grants, Realtime
 between two phones); the real assistant choosing these tools well (its model is scripted in the test); the sticky bar and
 the keyboard on a real iPhone or Android phone; a real store without signal. Checklist: `docs/SETUP.md` section 16.
+
+**Screenshots not yet stable between runs** (the tests pass either way; the committed picture is kept):
+
+- `phase-11/11-finish-new-expense.png`: the "con esta compra ₡…" part of the Comida option arrives a moment after the amount
+  is typed (the query waits for the typing to stop) and the test does not wait for it before the picture. The committed
+  picture is from before it arrives; with it, the page is 20 px taller. Fix: wait for that text before the shot.
+- `phase-8/02-editor-new-note.png`: changed once in a full run and not again in later ones; cause not found (probably
+  antialiasing on the note's edge).
