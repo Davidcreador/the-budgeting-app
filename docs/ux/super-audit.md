@@ -105,12 +105,16 @@ someone made it. Before, it was one tap because there was always a list, wanted 
 
 What became of each finding: 1, 2 and 11 lists are made on purpose, have a name and can be many or copied · 3 a list can
 belong to a payment and the month shows it there · 4 the total stays on top while scrolling and says "+ 2 productos sin
-precio" · 5 a second purchase adds to what "Comida" already carries · 6 touching the name ticks; a pencil changes · 7 one
+precio" · 5 **solved**: any number of lists can be noted
+on the same "Comida". Before confirming, the screen says "plan ₡130.000 · ya anotado ₡53.850 · con esta compra ₡133.850" and
+warns when that goes over the plan; the expense shows which lists make up its amount · 6 touching the name ticks; a pencil changes · 7 one
 writes products on the list itself, with suggestions · 8 the empty screen has one button, "Nueva lista" · 9 a closed
 month says so, and what was not bought is one line · 10 one notice, the true one; what cannot be done is not shown ·
 12 on a list, a done note is "hecha".
 
 ### Still not ideal
 - A price changed on a list does not change "la lista de siempre"; it has to be changed in both.
+- When a second list is noted on "Comida", the month shows only its new total; to see the parts one opens the expense
+  (or looks at the lists under that payment).
 - There is no order by aisle: products come in the order they were written.
 - The payment's name ("Pago 30 · 30 noviembre") is for December's budget. It is right, but it takes a second to read.

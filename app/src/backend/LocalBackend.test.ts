@@ -596,16 +596,29 @@ describe("groceries (Súper): shopping lists", () => {
     const [a, b, c] = [await make("A"), await make("B"), await make("C")]
     const line = await run(backend.addToShoppingList(a, product("Pollo", null, 7800), false))
     await run(backend.setLineChecked(line, true))
-    const targets = await run(backend.listFinishTargets(a))
+    const targets = await run(backend.listFinishTargets(a, null))
     expect(targets[0]).toMatchObject({ name: "Comida", slot: 15, payDate: "2026-12-15", amountCrc: 130000, notedCrc: null, inSplit: true, isFood: true, isDefault: true })
     const history = (await run(backend.getMonthHistory(monthId))).length
     const none = { paidCrc: null, expenseId: null, newExpense: null }
     await run(backend.finishShoppingList(a, { ...none, paidCrc: 7500, expenseId: targets[0]!.expenseId }))
     expect(await run(backend.getExpense(targets[0]!.expenseId))).toMatchObject({ amountCrc: 130000, actualAmountCrc: 7500 })
     expect(await run(backend.getMonthHistory(monthId))).toHaveLength(history + 1)
-    expect((await run(backend.listFinishTargets(b)))[0]).toMatchObject({ name: "Comida", notedCrc: 7500, isDefault: true })
+    expect(targets[0]).toMatchObject({ resultCrc: null, overCrc: null })
+    expect((await run(backend.listFinishTargets(b, 125000)))[0]).toMatchObject({ name: "Comida", notedCrc: 7500, resultCrc: 132500, overCrc: 2500, isDefault: true })
     await run(backend.finishShoppingList(b, { ...none, paidCrc: 2500, expenseId: targets[0]!.expenseId }))
     expect(await run(backend.getExpense(targets[0]!.expenseId))).toMatchObject({ actualAmountCrc: 10000 })
+    // The lists behind the real amount, and what is not theirs; an undone note no longer counts.
+    const behind = async () => {
+      const e = await run(backend.getExpenseLists(targets[0]!.expenseId))
+      return [e.lists.map((l) => [l.name, l.paidCrc]), e.realCrc, e.handCrc]
+    }
+    expect(await behind()).toEqual([[["A", 7500], ["B", 2500]], 10000, 0])
+    await run(backend.undoChange((await run(backend.getMonthHistory(monthId)))[0]!.id))
+    expect(await behind()).toEqual([[["A", 7500]], 7500, 0])
+    expect((await run(backend.getShoppingList(b))).list).toMatchObject({ paidCrc: 2500, expenseId: null, noteUndone: true })
+    await run(backend.undoChange((await run(backend.getMonthHistory(monthId)))[0]!.id))
+    await run(backend.setExpenseActualAmount(targets[0]!.expenseId, 10400))
+    expect(await behind()).toEqual([[["A", 7500], ["B", 2500]], 10400, 400])
     await run(backend.finishShoppingList(c, { ...none, paidCrc: 4000, newExpense: { name: "Fiesta", payPeriodId: pay } }))
     expect((await run(backend.listExpenses(monthId))).find((e) => e.name === "Fiesta")).toMatchObject({ slot: 15, amountCrc: 4000, actualAmountCrc: 4000 })
 

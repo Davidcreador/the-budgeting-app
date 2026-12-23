@@ -323,7 +323,8 @@ html:has(.list-bar) { scroll-padding-top: 130px; }
 .start-choice--primary .small { color: var(--color-on-accent-muted); }
 .start-copy { align-self: flex-start; gap: 8px; }
 .start-copy .symbol { width: 20px; height: 20px; }
-.finish-missing { margin: 0; line-height: 1.5; }
+.finish-missing, .finish-over { margin: 0; line-height: 1.5; }
+.expense-lists .row--sum { justify-content: space-between; min-height: 44px; }
 .finished-expense { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
 /* A split's shopping lists on Mes, apart from its totals. */

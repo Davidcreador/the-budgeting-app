@@ -28,7 +28,9 @@ alter table public.grocery_trips
   -- How it started. 'visit': by opening the screen in the previous version of the app.
   add column if not exists started_from  text not null default 'visit',
   add column if not exists deleted_at    timestamptz,
-  add column if not exists deleted_by    uuid references public.profiles (id);
+  add column if not exists deleted_by    uuid references public.profiles (id),
+  -- The history row of the expense change that noted it (see "What a list put on an expense").
+  add column if not exists expense_change_id bigint references public.changes (id);
 alter table public.grocery_trips alter column started_from set default 'empty';
 
 drop index if exists public.grocery_trips_one_open;
@@ -44,6 +46,15 @@ as $$
          (array['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'])[extract(month from d)::int]
   from (select (p_at at time zone 'America/Costa_Rica')::date as d) x;
 $$;
+
+-- Trips noted on an expense before: the change made in the same transaction (both stamped now()).
+alter table public.grocery_trips disable trigger user;
+update public.grocery_trips t
+set expense_change_id = (
+  select max(c.id) from public.changes c
+  where c.table_name = 'expenses' and c.row_id = t.expense_id and c.changed_at = t.finished_at)
+where t.expense_id is not null and t.expense_change_id is null;
+alter table public.grocery_trips enable trigger user;
 
 -- Trips from before: named after the day they finished (or started, while open); two on the same
 -- day are told apart with "(2)". Triggers off, so finished trips accept it and updated_at stays.
@@ -125,6 +136,13 @@ begin
 
   if new.finished_at is not null then
     new.finished_by := coalesce(auth.uid(), new.finished_by);
+    -- Finishing notes the expense first, in this transaction: that change is the list's note
+    -- (none when the amount did not change anything). Client values are ignored.
+    new.expense_change_id := (
+      select max(c.id) from public.changes c
+      where c.table_name = 'expenses' and c.row_id = new.expense_id and c.tx_id = txid_current());
+  else
+    new.expense_change_id := null;
   end if;
   if new.deleted_at is null then
     new.deleted_by := null;
@@ -273,6 +291,21 @@ $$;
 -- 4. Reads.
 -- ---------------------------------------------------------------------------
 
+-- What a list put on an expense: its `paid_crc`, while its note stands. The note no longer stands
+-- when its change was undone ("Deshacer"; undoing that undo brings it back) or the expense was
+-- deleted.
+create or replace function public.change_is_undone(p_change_id bigint) returns boolean
+language plpgsql
+stable
+security invoker
+set search_path = ''
+as $$
+begin
+  return exists (select 1 from public.changes u where u.undo_of = p_change_id and not public.change_is_undone(u.id));
+end;
+$$;
+create index if not exists changes_undo_of_idx on public.changes (undo_of) where undo_of is not null;
+
 -- Every list with everything a card shows. `state`: open | finished | deleted; `list_position`:
 -- its place among the lists of that state, the latest first.
 create or replace view public.grocery_lists with (security_invoker = true) as
@@ -295,10 +328,11 @@ select
   m.label                                                          as month_label,
   coalesce(m.closed_at is not null, false)                         as month_closed,
   t.paid_crc,
-  t.expense_id,
+  e.id                                                             as expense_id,
   e.name                                                           as expense_name,
   e.month_id                                                       as expense_month_id,
   em.label                                                         as expense_month_label,
+  t.expense_id is not null and e.id is null                        as note_undone,
   l.item_count,
   l.checked_count,
   l.unpriced_count,
@@ -325,7 +359,7 @@ left join public.profiles fp on fp.id = t.finished_by
 left join public.profiles dp on dp.id = t.deleted_by
 left join public.pay_periods pp on pp.id = t.pay_period_id
 left join public.months m on m.id = pp.month_id
-left join public.expenses e on e.id = t.expense_id
+left join public.expenses e on e.id = t.expense_id and e.deleted_at is null and not public.change_is_undone(t.expense_change_id)
 left join public.months em on em.id = e.month_id;
 
 -- One row: how many lists of each kind, and the usual list (the template) at a glance.
@@ -409,36 +443,62 @@ as $$
   limit greatest(0, least(coalesce(p_limit, 6), 50));
 $$;
 
--- Where a list can be noted when it finishes: the expenses of open months that are not paid yet,
--- or that are paid only by lists noted on them (`noted_crc` = what they carry so far: another
--- list ADDS to it). The list's own split first, food first. `is_default`: the one to offer.
-create or replace function public.grocery_finish_targets(p_list_id uuid)
+-- The lists behind an expense's real amount, the first one noted first.
+create or replace function public.expense_grocery_lists(p_expense_id uuid)
+returns setof public.grocery_lists
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select * from public.grocery_lists where expense_id = p_expense_id order by finished_at, list_id;
+$$;
+
+-- For each expense with lists: real amount = what its lists put (lists_crc) + the rest, typed by
+-- hand (hand_crc). A hand edit of the real amount is respected as it is and shows as that
+-- difference, which is negative when the amount was lowered. Not paid: no real amount, no rest.
+create or replace view public.expense_grocery_notes with (security_invoker = true) as
+select e.id as expense_id, e.month_id, e.amount_crc, x.real_crc, l.list_count, l.lists_crc, x.real_crc - l.lists_crc as hand_crc
+from (
+  select expense_id, count(*) as list_count, coalesce(sum(paid_crc), 0)::bigint as lists_crc
+  from public.grocery_lists where expense_id is not null group by expense_id
+) l
+join public.expenses e on e.id = l.expense_id
+cross join lateral (select case when e.paid_at is not null then coalesce(e.actual_amount_crc, e.amount_crc) end as real_crc) x;
+
+-- Where a list can be noted when it finishes, with what would happen for the amount paid
+-- (p_paid_crc). Expenses of open months: every one of the list's own split, paid or not; elsewhere
+-- the ones not paid yet, or that carry lists already. `noted_crc`: what a paid one carries (this
+-- list ADDS to it), null = not paid yet. `result_crc`: its real amount with this list;
+-- `over_crc`: how much that is over the plan, 0 when it is not (a warning, never a refusal).
+-- The list's split first, food first. `is_default`: the one to offer.
+create or replace function public.grocery_finish_targets(p_list_id uuid, p_paid_crc bigint default null)
 returns table (
-  expense_id uuid, month_label text, name text, slot smallint, pay_date date, amount_crc bigint,
-  noted_crc bigint, in_split boolean, is_food boolean, is_default boolean, target_position bigint
+  expense_id uuid, month_label text, name text, slot smallint, pay_date date, amount_crc bigint, noted_crc bigint,
+  result_crc bigint, over_crc bigint, in_split boolean, is_food boolean, is_default boolean, target_position bigint
 )
 language sql
 stable
 security invoker
 set search_path = ''
 as $$
-  select x.expense_id, x.month_label, x.name, x.slot, x.pay_date, x.amount_crc, x.noted_crc, x.in_split, x.is_food,
-         x.in_split and x.is_food and x.pos = 1, x.pos
+  select x.id, x.label, x.name, x.slot, x.pay_date, x.amount_crc, x.noted,
+         coalesce(x.noted, 0) + p_paid_crc,
+         case when p_paid_crc is not null then greatest(coalesce(x.noted, 0) + p_paid_crc - x.amount_crc, 0) end,
+         x.in_split, x.is_food, x.in_split and x.is_food and x.pos = 1, x.pos
   from (
-    select e.id, m.label, e.name, pp.slot, pp.pay_date, e.amount_crc,
-           case when e.paid_at is not null then coalesce(e.actual_amount_crc, e.amount_crc) end as noted_crc,
-           coalesce(e.pay_period_id = t.pay_period_id, false) as in_split,
-           f.is_food,
-           row_number() over (order by coalesce(e.pay_period_id = t.pay_period_id, false) desc, f.is_food desc,
-                              m.period_start, pp.pay_date, e.sort_order, e.id) as pos
+    select e.id, m.label, e.name, pp.slot, pp.pay_date, e.amount_crc, s.in_split, f.is_food,
+           case when e.paid_at is not null then coalesce(e.actual_amount_crc, e.amount_crc) end as noted,
+           row_number() over (order by s.in_split desc, f.is_food desc, m.period_start, pp.pay_date, e.sort_order, e.id) as pos
     from public.grocery_trips t
     cross join public.expenses e
     join public.months m on m.id = e.month_id
     join public.pay_periods pp on pp.id = e.pay_period_id
     cross join lateral (select public.grocery_key(e.name) ~ '^(comida|super|mercado)' as is_food) f
+    cross join lateral (select coalesce(e.pay_period_id = t.pay_period_id, false) as in_split) s
     where t.id = p_list_id and e.deleted_at is null and m.closed_at is null
-      and (e.paid_at is null or exists (select 1 from public.grocery_trips o where o.expense_id = e.id))
-  ) x (expense_id, month_label, name, slot, pay_date, amount_crc, noted_crc, in_split, is_food, pos)
+      and (e.paid_at is null or s.in_split or exists (select 1 from public.grocery_lists o where o.expense_id = e.id))
+  ) x
   order by x.pos;
 $$;
 
@@ -538,9 +598,9 @@ $$;
 
 -- Finishes a list. What was paid can be noted on ONE expense: an existing one (p_expense_id) or a
 -- new one in a split (p_new_expense_name + p_new_pay_period_id), which is created already paid.
---   not paid yet            -> paid, real amount = p_paid_crc (the plan stays)
---   paid by other lists     -> its real amount grows by p_paid_crc (two shops from one "Comida")
---   paid by hand            -> refused: a real amount someone typed is never replaced
+--   not paid yet   -> paid, real amount = p_paid_crc (the plan stays)
+--   already paid   -> its real amount (the plan, when none was typed) grows by p_paid_crc, whoever
+--                     put it there: two shops from one "Comida". Nothing is ever replaced.
 -- One transaction; ordinary audited writes to `expenses`, refused in a closed month (the list then
 -- stays open). Returns the expense, if any.
 create or replace function public.grocery_finish_list(
@@ -580,9 +640,6 @@ begin
     if not found then
       raise exception 'expense % not found', p_expense_id using errcode = 'no_data_found';
     end if;
-    if e.paid_at is not null and not exists (select 1 from public.grocery_trips where expense_id = e.id) then
-      raise exception 'this expense was already paid' using errcode = 'check_violation';
-    end if;
     update public.expenses
        set paid_at = coalesce(paid_at, now()),
            actual_amount_crc = p_paid_crc + case when e.paid_at is null then 0 else coalesce(e.actual_amount_crc, e.amount_crc) end
@@ -600,23 +657,25 @@ $$;
 -- Privileges: household members only (RLS on the tables), nobody else.
 -- ---------------------------------------------------------------------------
 revoke all on public.grocery_lists, public.grocery_lists_summary, public.grocery_pay_period_choices,
-              public.grocery_known_products
+              public.grocery_known_products, public.expense_grocery_notes
   from public, anon, authenticated;
 grant select on public.grocery_lists, public.grocery_lists_summary, public.grocery_pay_period_choices,
-                public.grocery_known_products
+                public.grocery_known_products, public.expense_grocery_notes
   to authenticated;
 
 revoke execute on function
   public.tg_grocery_list_name(), public.tg_grocery_trip_guard(), public.tg_grocery_trip_item_guard(), public.tg_notes_guard(),
   public.grocery_default_name(timestamptz), public.grocery_key(text),
-  public.month_grocery_lists(uuid), public.grocery_suggestions(uuid, text, integer), public.grocery_finish_targets(uuid),
+  public.month_grocery_lists(uuid), public.grocery_suggestions(uuid, text, integer), public.grocery_finish_targets(uuid, bigint),
+  public.change_is_undone(bigint), public.expense_grocery_lists(uuid),
   public.grocery_create_list(text, uuid, text, uuid),
   public.grocery_add_to_list(uuid, text, text, bigint, text, boolean),
   public.grocery_finish_list(uuid, bigint, uuid, text, uuid)
   from public, anon, authenticated;
 grant execute on function
   public.grocery_default_name(timestamptz), public.grocery_key(text),
-  public.month_grocery_lists(uuid), public.grocery_suggestions(uuid, text, integer), public.grocery_finish_targets(uuid),
+  public.month_grocery_lists(uuid), public.grocery_suggestions(uuid, text, integer), public.grocery_finish_targets(uuid, bigint),
+  public.change_is_undone(bigint), public.expense_grocery_lists(uuid),
   public.grocery_create_list(text, uuid, text, uuid),
   public.grocery_add_to_list(uuid, text, text, bigint, text, boolean),
   public.grocery_finish_list(uuid, bigint, uuid, text, uuid)

@@ -1,7 +1,9 @@
 // "Terminar compra" (#/super/:listId/terminar): what stays out, what was paid (optional) and, only
 // once an amount is written, where to note it in the budget:
 //   - the list is attached to a pay split: that split's "Comida" is chosen already; also a new
-//     expense there, any other expense, or not noting it
+//     expense there, any other expense, or not noting it. An expense that is paid already is
+//     offered too: the amount is ADDED to what it carries, and the screen says what it carries,
+//     what it would carry, and when that goes over its plan (all from grocery_finish_targets)
 //   - not attached (or its month is closed): "No anotar" is chosen; the open expenses are offered
 // The button says exactly what will happen. The noting itself is grocery_finish_list: an ordinary
 // change of an expense, with its history, refused in a closed month.
@@ -67,7 +69,7 @@ const FinishDef = Html.component({
   message: FinishListMessage,
   queries: {
     detail: { query: GetShoppingList, args: ({ props }) => ({ listId: props.listId }) },
-    targets: { query: ListFinishTargets, args: ({ props }) => ({ listId: props.listId }) }
+    targets: { query: ListFinishTargets, args: ({ model, props }) => ({ listId: props.listId, paidCrc: parseColones(model.paid) ?? null }), debounce: "250 millis" }
   }
 })
 type Model = typeof FinishDef.model.Type
@@ -86,6 +88,18 @@ export const paidHint = (paid: number | undefined, estimated: number): string =>
 const choiceOf = (model: Model, targets: ReadonlyArray<FinishTarget>): string =>
   parseColones(model.paid) === undefined ? NONE : model.choice ?? targets.find((t) => t.isDefault)?.expenseId ?? NONE
 
+/** The figures on screen are for the amount typed (not for the one before it, still being asked). */
+const fresh = (result: AsyncResult.AsyncResult<unknown, unknown>) => AsyncResult.isSuccess(result) && !AsyncResult.isWaiting(result)
+
+/** "plan ₡130.000 · ya anotado ₡61.850 · con esta compra ₡101.850" */
+const targetDetail = (t: FinishTarget, isFresh: boolean): string =>
+  [
+    t.inSplit ? null : t.monthLabel,
+    `plan ${crc(t.amountCrc)}`,
+    t.notedCrc !== null ? `ya anotado ${crc(t.notedCrc)}` : null,
+    t.notedCrc !== null && t.resultCrc !== null && isFresh ? `con esta compra ${crc(t.resultCrc)}` : null
+  ].filter((x) => x !== null).join(" · ")
+
 const canCreate = (list: ShoppingList) => list.payPeriodId !== null && !list.monthClosed
 
 const Targets = FinishDef.fragment((h, model: Model, list: ShoppingList, targets: ReadonlyArray<FinishTarget>) => {
@@ -96,6 +110,7 @@ const Targets = FinishDef.fragment((h, model: Model, list: ShoppingList, targets
   const likely = targets.filter((t) => t.isFood && (list.payPeriodId === null || t.inSplit))
   const shown = model.showAll ? targets : targets.filter((t) => likely.includes(t) || t.expenseId === chosen)
   const target = targets.find((t) => t.expenseId === chosen)
+  const isFresh = fresh(h.queries.targets)
   const option = (key: string, label: string, detail: string) =>
     h.button.key(key).class("choice choice--detail").attr("type", "button").attr("aria-pressed", chosen === key ? "true" : "false")
       .attr("data-testid", "finish-target").disabled(model.busy).on("click", FinishListMessage.ChoseTarget({ choice: key })).children(
@@ -112,12 +127,16 @@ const Targets = FinishDef.fragment((h, model: Model, list: ShoppingList, targets
         option(
           t.expenseId,
           `${t.name} · ${payLabel(t.slot, t.payDate)}`,
-          t.notedCrc === null ? `${t.monthLabel} · plan ${crc(t.amountCrc)}` : `${t.monthLabel} · plan ${crc(t.amountCrc)} · ya lleva ${crc(t.notedCrc)}`
+          targetDetail(t, isFresh)
         )
       ),
       canCreate(list) && option(NEW, "Un gasto nuevo", `Se agrega al ${pay ?? "pago"}.`),
       option(NONE, "No anotar", "El presupuesto no cambia.")
     ),
+    target !== undefined && isFresh && target.overCrc !== null && target.overCrc > 0 &&
+      h.p.class("warning finish-over").attr("role", "status").attr("data-testid", "finish-over").children(
+        `Con esta compra, ${target.name} se pasa del plan por ${crc(target.overCrc)}. Se puede anotar igual.`
+      ),
     !model.showAll && targets.length > shown.length &&
       h.button.class("text-link").attr("type", "button").attr("data-testid", "finish-show-all")
         .on("click", FinishListMessage.ClickedShowAll()).children("Ver otros gastos"),
@@ -133,7 +152,7 @@ const Targets = FinishDef.fragment((h, model: Model, list: ShoppingList, targets
         ? ""
         : target.notedCrc === null
         ? `${target.name} queda pagado con ${crc(paid)} como monto real. El plan no cambia.`
-        : `${crc(paid)} se suma a lo que ${target.name} ya lleva. El plan no cambia.`
+        : `Se suma a lo que ${target.name} ya tiene anotado. El plan no cambia.`
     )
   )
 })
@@ -170,7 +189,9 @@ const Content = FinishDef.fragment((h, model: Model, detail: ShoppingListDetail)
     }),
     paid !== undefined && AsyncResult.isSuccess(h.queries.targets) && Targets(h, model, list, targets),
     model.error !== null && Alert(h, errorText(model.error)),
-    h.button.class("btn btn--primary btn--block").attr("type", "submit").attr("data-testid", "finish-submit").disabled(model.busy)
+    h.button.class("btn btn--primary btn--block").attr("type", "submit").attr("data-testid", "finish-submit")
+      // Not before the figures of the chosen expense are the ones for this amount.
+      .disabled(model.busy || (target !== undefined && AsyncResult.isWaiting(h.queries.targets)))
       .children(
         model.busy
           ? "Terminando…"

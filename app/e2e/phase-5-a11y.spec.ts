@@ -180,6 +180,7 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
       await expect(p.getByRole("textbox", { name: "Nombre del gasto" })).toBeVisible()
     } },
     { name: "Producto de una lista", hash: `#/super/${list}/producto/${shopLine!.id}`, ready: async (p) => { await expect(p.getByRole("button", { name: "Guardar cambios" })).toBeVisible() } },
+    { name: "Gasto con sus listas", hash: `#/mes/${monthId}/gasto/${comida!.id}`, ready: async (p) => { await expect(p.getByTestId("expense-lists")).toBeVisible() } },
     { name: "Terminadas", hash: "#/super/terminadas", ready: async (p) => { await expect(p.getByTestId("list-row")).toBeVisible() } },
     { name: "Eliminadas", hash: "#/super/eliminadas", ready: async (p) => { await expect(p.getByTestId("list-row")).toBeVisible() } },
     { name: "La lista de siempre", hash: "#/super/lista", ready: async (p) => { await expect(p.getByTestId("usual-product")).toHaveCount(3) } },

@@ -26,8 +26,6 @@ export const errorText = (error: BackendError): string => {
         ? "Esta lista está eliminada. Restáurela para cambiarla."
         : /already on this list/.test(error.message)
         ? "Ese producto ya está en la lista."
-        : /expense was already paid/.test(error.message)
-        ? "Ese gasto ya está pagado. Elija otro."
         : /grocery_trips_name_length/.test(error.message)
         ? "El nombre no puede quedar vacío ni pasar de 60 letras."
         : /notes_body_length/.test(error.message)

@@ -136,7 +136,7 @@ test('attached to a pay split: choices are the splits of open months; change, de
   assert.deepEqual((await inMonth(jan)).map((l) => l.name), ['Feria']);
 });
 
-test('finishing: on the food of its split by default; a second list adds to it; a new expense; never over one paid by hand', async () => {
+test('finishing: on the food of its split by default; a second list adds to it; a new expense; one paid by hand is added to, never replaced', async () => {
   const db = await freshDb();
   const dec = await as(db, DAVID, createDecember);
   const d15 = await as(db, DAVID, (tx) => payPeriodId(tx, dec, 15));
@@ -167,12 +167,14 @@ test('finishing: on the food of its split by default; a second list adds to it; 
   assert.deepEqual(await expense(comida), { plan: 130000, real: 93850, paid: true, funded_by: 'salary' });
   assert.equal(await remaining(), left, 'the plan did not change, so neither did "Quedarían"');
 
-  // Paid by hand: not offered, and refused.
+  // Paid by hand: offered to a list of that split (not to others), and added to.
   const carne = t.find((x) => x.name === 'Carne').id;
-  await as(db, DAVID, (tx) => tx.query('update public.expenses set paid_at = now(), actual_amount_crc = 41000 where id = $1', [carne]));
+  await as(db, DAVID, (tx) => tx.query('update public.expenses set paid_at = now(), actual_amount_crc = 30000 where id = $1', [carne]));
+  const d = await as(db, DAVID, (tx) => create(tx, { name: 'Carnicería', split: d15 }));
+  assert.equal((await targets(d)).find((x) => x.id === carne).noted, 30000);
   assert.ok(!(await targets(c)).some((x) => x.id === carne));
-  await rejects(as(db, DAVID, (tx) => finish(tx, c, { paid: 100, expense: carne })), /already paid/);
-  assert.equal((await expense(carne)).real, 41000);
+  await as(db, DAVID, (tx) => finish(tx, d, { paid: 5000, expense: carne }));
+  assert.equal((await expense(carne)).real, 35000);
 
   // A new expense in a split: one row in the history, paid with what was paid.
   last = await changes(db);
@@ -186,6 +188,66 @@ test('finishing: on the food of its split by default; a second list adds to it; 
   await rejects(as(db, PAU, (tx) => finish(tx, c)), /shopping trip is finished/);
   await rejects(as(db, PAU, (tx) => tx.query('update public.grocery_trips set pay_period_id = null where id = $1', [a])), /shopping trip is finished/);
   await rejects(as(db, PAU, (tx) => finish(tx, a, { paid: 1, expense: comida, newName: 'x', split: d15 })), /give an expense, or/);
+});
+
+test('several lists on one expense: they add up, over the plan is said and allowed; the lists explain the real amount; a hand edit is the rest; undo; closed month', async () => {
+  const db = await freshDb();
+  const dec = await as(db, DAVID, createDecember);
+  const split = await as(db, DAVID, (tx) => payPeriodId(tx, dec, 30));
+  const comida = await as(db, DAVID, (tx) => expenseId(tx, dec, 'Comida', 30));
+  const start = (name) => as(db, DAVID, (tx) => create(tx, { name, split }));
+  const [a, b, c] = [await start('Semana 1'), await start('Semana 2'), await start('Semana 3')];
+  const target = (id, paid) => as(db, PAU, (tx) => one(tx, `select noted_crc::int noted, result_crc::int result, over_crc::int "over"
+    from public.grocery_finish_targets($1, $2) where expense_id = $3`, [id, paid, comida]));
+  const real = async () => (await one(db, 'select actual_amount_crc::int r from public.expenses where id = $1', [comida])).r;
+  const notes = () => as(db, PAU, (tx) => one(tx, `select real_crc::int real, list_count::int n, lists_crc::int lists, hand_crc::int hand
+    from public.expense_grocery_notes where expense_id = $1`, [comida]));
+  const behind = async () => (await as(db, PAU, (tx) => rows(tx, 'select name, paid_crc::int paid from public.expense_grocery_lists($1)', [comida]))).map((l) => [l.name, l.paid]);
+
+  assert.equal(await notes(), undefined);
+  assert.deepEqual(await target(a, 61850), { noted: null, result: 61850, over: 0 });
+  assert.deepEqual(await target(a, null), { noted: null, result: null, over: null });
+  await as(db, DAVID, (tx) => finish(tx, a, { paid: 61850, expense: comida }));
+  assert.deepEqual(await target(b, 40000), { noted: 61850, result: 101850, over: 0 });
+  assert.deepEqual(await target(b, 80000), { noted: 61850, result: 141850, over: 11850 });
+  await as(db, PAU, (tx) => finish(tx, b, { paid: 80000, expense: comida }));
+  assert.equal(await real(), 141850, 'over the plan is allowed');
+  assert.deepEqual(await notes(), { real: 141850, n: 2, lists: 141850, hand: 0 });
+  assert.deepEqual(await behind(), [['Semana 1', 61850], ['Semana 2', 80000]]);
+  const last = await one(db, `select id, changed_by_name who, fields from public.change_history where row_id = $1 order by id desc limit 1`, [comida]);
+  assert.deepEqual([last.who, last.fields], ['pau', [{ field: 'actual_amount_crc', before: 61850, after: 141850 }]]);
+  // Another list still links to the change that noted it, whatever the client sends.
+  assert.equal((await one(db, 'select expense_change_id::int id from public.grocery_trips where id = $1', [b])).id, Number(last.id));
+
+  // Undo of the second note: the first total is back, and the second list no longer counts. Undoing the undo brings both back.
+  const undo = async (id) => (await as(db, DAVID, (tx) => one(tx, 'select public.undo_change($1)::int id', [id]))).id;
+  const first = (await one(db, 'select expense_change_id::int id from public.grocery_trips where id = $1', [a])).id;
+  await rejects(undo(first), /changed again since/);
+  const undone = await undo(Number(last.id));
+  assert.equal(await real(), 61850);
+  assert.deepEqual([await notes(), await behind()], [{ real: 61850, n: 1, lists: 61850, hand: 0 }, [['Semana 1', 61850]]]);
+  const l = await as(db, DAVID, (tx) => list(tx, b));
+  assert.deepEqual([l.state, l.paid, l.expense_id, l.note_undone], ['finished', 80000, null, true]);
+  await undo(undone);
+  assert.deepEqual([await real(), await notes()], [141850, { real: 141850, n: 2, lists: 141850, hand: 0 }]);
+
+  // A real amount typed by hand is respected: the difference is the part put by hand, and the next list adds on top.
+  const type = (amount) => as(db, DAVID, (tx) => tx.query('update public.expenses set actual_amount_crc = $2 where id = $1', [comida, amount]));
+  await type(145000);
+  assert.deepEqual(await notes(), { real: 145000, n: 2, lists: 141850, hand: 3150 });
+  await type(140000);
+  assert.deepEqual(await notes(), { real: 140000, n: 2, lists: 141850, hand: -1850 });
+  // Not paid any more: no real amount to explain. Paid again without an amount counts as the plan.
+  await as(db, DAVID, (tx) => tx.query('update public.expenses set paid_at = null where id = $1', [comida]));
+  assert.deepEqual(await notes(), { real: null, n: 2, lists: 141850, hand: null });
+  await as(db, DAVID, (tx) => tx.query('update public.expenses set paid_at = now() where id = $1', [comida]));
+  assert.deepEqual(await target(c, 1000), { noted: 130000, result: 131000, over: 1000 });
+
+  // A closed month refuses the note, and the list stays open.
+  await as(db, DAVID, (tx) => tx.query('update public.months set closed_at = now() where id = $1', [dec]));
+  const before = await changes(db);
+  await rejects(as(db, DAVID, (tx) => finish(tx, c, { paid: 1000, expense: comida })), /is closed/);
+  assert.deepEqual([await changes(db), (await as(db, DAVID, (tx) => list(tx, c))).state, await target(c, 1000)], [before, 'open', undefined]);
 });
 
 test('adding: what is known of a product comes with its name; a repeated product is refused; "always" keeps it; suggestions', async () => {
@@ -254,7 +316,7 @@ test('only household members read or change lists', async () => {
   const id = await as(db, DAVID, (tx) => create(tx, { from: 'usual' }));
   await db.query(`insert into auth.users (id, email) values ($1, 'stranger@example.com')`, [STRANGER]);
   for (const q of ['public.grocery_lists', 'public.grocery_pay_period_choices', 'public.grocery_known_products',
-    `public.month_grocery_lists('${dec}')`, `public.grocery_suggestions('${id}', '')`, `public.grocery_finish_targets('${id}')`]) {
+    `public.month_grocery_lists('${dec}')`, `public.grocery_suggestions('${id}', '')`, `public.grocery_finish_targets('${id}')`, 'public.expense_grocery_notes', `public.expense_grocery_lists('${id}')`]) {
     assert.deepEqual(await as(db, STRANGER, (tx) => rows(tx, `select 1 from ${q}`)), [], q);
     await rejects(asAnon(db, (tx) => tx.query(`select 1 from ${q}`)), /permission denied/);
   }
@@ -325,6 +387,9 @@ test('data migration: the open trip and the finished ones become lists with name
     const names = async () => Object.fromEntries((await rows(db, 'select list_id, name, state from public.grocery_lists')).map((l) => [l.list_id, `${l.state}: ${l.name}`]));
     const expected = { [a]: 'finished: Compra del 5 dic', [b]: 'finished: Compra del 5 dic (2)', [c]: 'finished: Compra del 13 dic', [open]: 'open: Compra del 20 dic' };
     assert.deepEqual(await names(), expected);
+    // The one noted on Comida before is what explains its real amount, and is linked to the change that noted it.
+    assert.deepEqual(await one(db, 'select real_crc::int real, lists_crc::int lists, hand_crc::int hand from public.expense_grocery_notes where expense_id = $1', [comida]),
+      { real: 53850, lists: 53850, hand: 0 });
     assert.ok((await rows(db, `select tgenabled e from pg_trigger where tgrelid = 'public.grocery_trips'::regclass and not tgisinternal`)).every((t) => t.e === 'O'));
 
     // The previous app, still running: the same trip, ticking, finishing and starting the next one.

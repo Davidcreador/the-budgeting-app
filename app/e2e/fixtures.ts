@@ -52,7 +52,8 @@ export const shotIn = (phase: string) => async (page: Page, name: string, fullPa
   await page.mouse.move(0, 0)
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
   const file = path.join(repo, "docs", "evidence", phase, `${name}.png`)
-  const png = await page.screenshot({ fullPage })
+  // Frozen: a picture taken in the middle of a CSS animation (the voice panel) would change on every run.
+  const png = await page.screenshot({ fullPage, animations: "disabled" })
   if (!(await sameWithinNoise(file, png))) await writeFile(file, png)
 }
 

@@ -183,6 +183,8 @@ frozen clock nothing after the first sync reaches IndexedDB and a reload loses t
 the seconds/milliseconds of stored timestamps and the uuids (neither is on screen). Keep each screenshot
 within the first minute of its test (or after a `setClock`), or the minute shown could change.
 
+`shotIn` freezes CSS animations (`animations: "disabled"`): the voice panel's moving bars used to differ on every run.
+
 Notes have no animation. Found with `phase-8/04-done-note.png`: the notes' entrance (translate + scale, replayed
 each time the board mounted within 30 s of a note's creation) and the "lista" stamp (scale 1.7, wider than its note)
 were still running when the test tapped "Lista"; depending on how far they had got when the tap's re-render landed,
@@ -323,6 +325,9 @@ visiting a screen**; keep it that way. Rules and reads: `docs/data-model.md` ›
   refused product comes back with its reason. Suggestions are a query with `debounce`.
 - **Mes** (`SplitLists` in `MonthPage`): the split's lists under its totals, from their own query: if it fails, the month
   still shows.
+- **Finishing on an expense that is paid already** adds to it. The figures ("ya anotado", "con esta compra", over the plan) come
+  from `grocery_finish_targets` for the amount typed, and the button waits until they are for that amount. The expense's
+  screen (`EditExpensePage` › `Lists`, `expense-lists`) shows the lists behind its real amount and what was put by hand.
 - **Offline** (SupabaseBackend): `setLineChecked` is the ONE write that is queued, by line id, for every list together
   (`grocery-pending-ticks`). Reading the overview keeps every open list with its lines on the device, so any of them opens
   without signal. `applyPendingTicks` redoes one list's figures while its ticks wait; `sendWaiting` runs before each read.

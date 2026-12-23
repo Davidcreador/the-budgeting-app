@@ -300,7 +300,9 @@ const Open = ListDef.fragment((h, model: Model, detail: ShoppingListDetail) => {
 // ---- finished and deleted ----
 
 const notedText = (list: ShoppingList): string =>
-  list.expenseName === null
+  list.noteUndone
+    ? "su anotación en el presupuesto se deshizo"
+    : list.expenseName === null
     ? "no se anotó en el presupuesto"
     : `anotada en ${list.expenseName}${list.expenseMonthLabel !== null ? ` de ${list.expenseMonthLabel}` : ""}`
 

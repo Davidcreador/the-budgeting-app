@@ -39,6 +39,7 @@ import type {
   User
 } from "#domain/Budget"
 import type {
+  ExpenseLists,
   FinishInput,
   FinishTarget,
   ListState,
@@ -240,11 +241,16 @@ export interface BackendShape {
    * once, and sent when the connection is back (the one write that is queued), whatever its list.
    */
   readonly setLineChecked: (lineId: string, checked: boolean) => Effect.Effect<void, BackendError>
-  /** The expenses the list can be noted on: its own split first, food first. */
-  readonly listFinishTargets: (listId: string) => Effect.Effect<ReadonlyArray<FinishTarget>, BackendError>
+  /**
+   * The expenses the list can be noted on (its own split first, food first), each with what it
+   * already carries and, for `paidCrc`, what it would carry and how much that is over its plan.
+   */
+  readonly listFinishTargets: (listId: string, paidCrc: number | null) => Effect.Effect<ReadonlyArray<FinishTarget>, BackendError>
+  /** The lists noted on an expense, and the part of its real amount put by hand. */
+  readonly getExpenseLists: (expenseId: string) => Effect.Effect<ExpenseLists, BackendError>
   /**
    * grocery_finish_list: finishes the list and, when asked, notes what was paid on an expense (an
-   * existing one, or a new one in a split), recorded in the month's history like any expense change.
+   * existing one, adding to what it carries, or a new one in a split), recorded in the month's history like any expense change.
    */
   readonly finishShoppingList: (listId: string, input: FinishInput) => Effect.Effect<void, BackendError>
   /** The usual list ("la lista de siempre"): the active products with their totals. */

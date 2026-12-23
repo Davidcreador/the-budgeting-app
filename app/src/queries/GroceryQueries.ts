@@ -3,6 +3,7 @@
 import { Backend } from "#backend/Backend"
 import { BackendError, BudgetKeys } from "#domain/Budget"
 import {
+  ExpenseLists,
   FinishTarget,
   ListState,
   PayPeriodChoice,
@@ -81,15 +82,26 @@ export class SuggestProducts extends Query.Service<SuggestProducts>()("groceries
   static readonly layer = this.toLayer(Backend.useSync((backend) => ({ listId, query }) => backend.suggestProducts(listId, query)))
 }
 
-/** The expenses a list can be noted on when it finishes. */
+/** The expenses a list can be noted on when it finishes, and what each would carry with `paidCrc`. */
 export class ListFinishTargets extends Query.Service<ListFinishTargets>()("groceries/ListFinishTargets", {
-  args: { listId: Schema.String },
+  args: { listId: Schema.String, paidCrc: Schema.NullOr(Schema.Number) },
   success: Schema.Array(FinishTarget),
   error: BackendError,
   staleTime: STALE_TIME,
   reactivityKeys: () => BudgetKeys
 }) {
-  static readonly layer = this.toLayer(Backend.useSync((backend) => ({ listId }) => backend.listFinishTargets(listId)))
+  static readonly layer = this.toLayer(Backend.useSync((backend) => ({ listId, paidCrc }) => backend.listFinishTargets(listId, paidCrc)))
+}
+
+/** The lists noted on an expense, and the part of its real amount put by hand. */
+export class GetExpenseLists extends Query.Service<GetExpenseLists>()("groceries/GetExpenseLists", {
+  args: { expenseId: Schema.String },
+  success: ExpenseLists,
+  error: BackendError,
+  staleTime: STALE_TIME,
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(Backend.useSync((backend) => ({ expenseId }) => backend.getExpenseLists(expenseId)))
 }
 
 /** The usual list ("la lista de siempre") with its totals. */

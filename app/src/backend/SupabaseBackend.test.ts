@@ -354,6 +354,8 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
       if (q.table === "grocery_trip_list") return { data: lines([filter("trip_id")].flat()) }
       if (q.table === "grocery_lists" && q.single) return { data: lists().find((l) => l.list_id === filter("list_id")) ?? null }
       if (q.table === "grocery_lists") return { data: filter("state") === "open" ? lists() : [] }
+      if (q.table === "expense_grocery_notes") return { data: [{ expense_id: filter("expense_id"), real_crc: 10400, hand_crc: 400 }] }
+      if (q.kind === "rpc" && q.table === "expense_grocery_lists") return { data: [] }
       if (q.table === "grocery_lists_summary") return { data: [{ open_count: 2, finished_count: 0, deleted_count: 0, usual_count: 0, usual_unpriced_count: 0, usual_total: 0 }] }
       if (q.kind === "update" && q.table === "grocery_trip_items") {
         const id = String(filter("id"))
@@ -448,9 +450,11 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     ])
     await run(backend.suggestProducts("t1", "ca"))
     await run(backend.listMonthShoppingLists(MONTH))
-    await run(backend.listFinishTargets("t1"))
+    await run(backend.listFinishTargets("t1", 7500))
     expect([sent("grocery_suggestions"), sent("month_grocery_lists"), sent("grocery_finish_targets")])
-      .toEqual([[{ p_list_id: "t1", p_query: "ca" }], [{ p_month_id: MONTH }], [{ p_list_id: "t1" }]])
+      .toEqual([[{ p_list_id: "t1", p_query: "ca" }], [{ p_month_id: MONTH }], [{ p_list_id: "t1", p_paid_crc: 7500 }]])
+    expect(await run(backend.getExpenseLists("e1"))).toEqual({ lists: [], realCrc: 10400, handCrc: 400 })
+    expect(sent("expense_grocery_lists")).toEqual([{ p_expense_id: "e1" }])
   })
 
   it("notes on a list: sent with their list; refused offline like any other write", async () => {

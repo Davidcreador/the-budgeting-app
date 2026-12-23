@@ -493,6 +493,9 @@ In the SQL editor:
 - [ ] `select count(*) from public.changes where table_name like 'grocery%';` is 0.
 - [ ] `select tgname, tgenabled from pg_trigger where tgrelid = 'public.grocery_trips'::regclass and not tgisinternal;`
       lists `t10_name`, `t20_guard`, `t30_no_hard_delete`, `t40_stamp`, all `O`.
+- [ ] Purchases noted on an expense before are linked to it: `select count(*) from public.grocery_trips where expense_id is not
+      null and expense_change_id is null;` is 0, and `select real_crc, lists_crc, hand_crc from public.expense_grocery_notes;`
+      has one row per expense with `real_crc = lists_crc + hand_crc` (`hand_crc` is 0 unless its amount was changed by hand).
 - [ ] `select * from public.grocery_pay_period_choices order by choice_position;` lists the two payments of each open month.
 - [ ] Signed out, `curl https://<project-ref>.supabase.co/rest/v1/grocery_lists -H "apikey: <publishable key>"` is refused.
 - [ ] Database › Publications › `supabase_realtime` still includes `grocery_trips`, `grocery_trip_items`, `grocery_items`.
@@ -507,6 +510,7 @@ On the phones, with the new app:
 - [ ] Both phones on the same list: a tick on one shows on the other within a few seconds.
 - [ ] Airplane mode with the list open: ticks stay and say they are saved; back online they reach the other phone.
 - [ ] "Terminar compra" with an amount suggests "Comida" of that payment; the month and the Historial show it. A second
-      list noted on the same "Comida" adds to it.
+      list on the same payment offers "Comida" again with "ya anotado" and "con esta compra", warns when it goes over the
+      plan, and adds to it; the expense then shows both lists. "Deshacer" on that change brings the first amount back.
 - [ ] Editar lista › Eliminar lista, then Eliminadas › Restaurar lista: it comes back as it was.
 - [ ] The assistant: "¿qué listas del súper hay abiertas?" and "hágame una lista vacía para el cumpleaños".

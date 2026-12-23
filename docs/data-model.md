@@ -222,12 +222,24 @@ say "trip" where they did; the screens never do.
   price, which the totals leave out, noted expense, `list_position`), `grocery_lists_summary` (counts, and the usual list
   at a glance), `month_grocery_lists(month)`, `grocery_known_products` / `grocery_suggestions(list, text)` (usual products
   and those of earlier lists, accents and capitals ignored, without what is already on the list),
-  `grocery_finish_targets(list)` (its split first, food first; `is_default`; `noted_crc`).
+  `grocery_finish_targets(list, paid)` (below), `expense_grocery_lists(expense)`, `expense_grocery_notes`.
 - `grocery_create_list(name, split, from, copy_of)`; `grocery_add_to_list(list, name, ...)`: only a name brings the
   quantity, price and note it is known by; a product already on the list is refused.
 - `grocery_finish_list(list, paid, expense | new name + split)`, one transaction. Unpaid expense: paid, real amount = paid.
-  Expense already paid **by other lists**: the amount is **added** (two shops from one "Comida"). Paid by hand: refused, a
-  typed real amount is never replaced. New expense: created paid, plan = real = paid, so "Quedarían" goes down by it.
+  Expense already paid, by other lists or by hand: the amount is **added** to its real amount (to the plan, when it was
+  paid without typing one). Nothing is ever replaced. New expense: created paid, plan = real = paid, so "Quedarían" goes down by it.
+- **Several lists on one expense.** `grocery_finish_targets` offers every expense of the list's own split, paid or not
+  (elsewhere, the ones not paid yet or that carry lists), with `noted_crc` (what it carries), `result_crc` (with this list)
+  and `over_crc` (over the plan: a warning, never a refusal).
+  - *The link*: a finished list keeps `expense_id`, its contribution `paid_crc`, and `expense_change_id`, the history row of
+    the change that noted it (stamped by the trigger, also when the previous app finishes; filled in for trips noted before).
+  - *Undo*: noting is an ordinary change of the expense, so "Deshacer" works under the usual rules (the newest first).
+    `change_is_undone(id)` then says the note no longer stands: the list is no longer behind that expense and says so
+    (`note_undone`); undoing the undo brings it back. The same when the expense is deleted / restored.
+  - *Hand edits*: always `real = sum of its lists + the rest` (`expense_grocery_notes`: `lists_crc`, `hand_crc`). A real amount
+    typed by hand is respected as it is and the lists are not touched: the difference shows as "Puesto a mano", or "Ajuste
+    a mano" when it is negative. The next list adds on top of the amount typed. An unpaid expense has no real amount,
+    so there is nothing to split; paid again without an amount, it counts as the plan and the rest absorbs the difference.
 - **Existing data**: every trip gets a name from the day it finished (or started, while open) and nothing else changes:
   not `updated_at`, not a line, not a row in `changes`. The file can be run twice.
 - **What the previous app sees after the migration** (rollout: migration first): the same trip on its screen, and the
@@ -237,7 +249,7 @@ say "trip" where they did; the screens never do.
   splits. A phone that has not taken the new version yet can still open a list by itself; it appears in the new app as
   an ordinary open list.
 
-Tests: `supabase/tests/grocery-lists.test.mjs` (10); `groceries.test.mjs`, unchanged, is the previous app's calls.
+Tests: `supabase/tests/grocery-lists.test.mjs` (11); `groceries.test.mjs`, unchanged, is the previous app's calls.
 
 ## Notes (migration `20261208000100_notes.sql`)
 

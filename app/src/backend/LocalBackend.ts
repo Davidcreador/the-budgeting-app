@@ -45,6 +45,7 @@ import {
   createListParams,
   finishListParams,
   groceryColumns,
+  toExpenseLists,
   toFinishTarget,
   toPayPeriodChoice,
   toProductSuggestion,
@@ -674,10 +675,17 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
       setLineChecked: (lineId, checked) =>
         write("grocery_trip_items", (tx) =>
           updateById(tx, "grocery_trip_items", lineId, { checked_at: checked ? nowIso() : null })),
-      listFinishTargets: (listId) =>
+      listFinishTargets: (listId, paidCrc) =>
         asUser((tx) =>
-          json(tx, "select to_jsonb(t) as j from public.grocery_finish_targets($1) t order by t.target_position", [listId])
+          json(tx, "select to_jsonb(t) as j from public.grocery_finish_targets($1, $2) t order by t.target_position", [listId, paidCrc])
             .then((rows) => rows.map(toFinishTarget))
+        ),
+      getExpenseLists: (expenseId) =>
+        asUser(async (tx) =>
+          toExpenseLists(
+            await json(tx, "select to_jsonb(l) as j from public.expense_grocery_lists($1) l", [expenseId]),
+            (await json(tx, "select to_jsonb(n) as j from public.expense_grocery_notes n where n.expense_id = $1", [expenseId]))[0]
+          )
         ),
       finishShoppingList: (listId, input) =>
         write("grocery_trips", (tx) => callByName(tx, "grocery_finish_list", finishListParams(listId, input))).pipe(Effect.asVoid),

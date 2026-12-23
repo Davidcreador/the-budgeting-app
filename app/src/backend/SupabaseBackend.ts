@@ -37,6 +37,7 @@ import {
   createListParams,
   finishListParams,
   groceryColumns,
+  toExpenseLists,
   toFinishTarget,
   toPayPeriodChoice,
   toProductSuggestion,
@@ -750,9 +751,18 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
           }
           yield* notify({ source: "self", table: "grocery_trip_items" })
         }),
-      listFinishTargets: (listId) =>
-        run<ReadonlyArray<Row>>(() => client.rpc("grocery_finish_targets", { p_list_id: listId }).order("target_position"))
-          .pipe(Effect.map((rows) => rows.map(toFinishTarget))),
+      listFinishTargets: (listId, paidCrc) =>
+        run<ReadonlyArray<Row>>(() =>
+          client.rpc("grocery_finish_targets", { p_list_id: listId, p_paid_crc: paidCrc }).order("target_position")
+        ).pipe(Effect.map((rows) => rows.map(toFinishTarget))),
+      getExpenseLists: (expenseId) =>
+        cache.cached(
+          `expense-lists:${expenseId}`,
+          Effect.all({
+            lists: run<ReadonlyArray<Row>>(() => client.rpc("expense_grocery_lists", { p_expense_id: expenseId })),
+            notes: run<ReadonlyArray<Row>>(() => client.from("expense_grocery_notes").select("*").eq("expense_id", expenseId))
+          }, { concurrency: "unbounded" }).pipe(Effect.map(({ lists, notes }) => toExpenseLists(lists, notes[0])))
+        ),
       // Waiting ticks go first, so the finished list has them.
       finishShoppingList: (listId, input) =>
         write(

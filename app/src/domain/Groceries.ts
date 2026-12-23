@@ -63,6 +63,8 @@ export const ShoppingList = Schema.Struct({
   expenseName: Text,
   expenseMonthId: Text,
   expenseMonthLabel: Text,
+  /** It was noted, but the note was undone (or that expense was deleted): it counts nowhere. */
+  noteUndone: Schema.Boolean,
   itemCount: Schema.Number,
   checkedCount: Schema.Number,
   /** How many products have no price: the totals do not include them. */
@@ -134,14 +136,29 @@ export const FinishTarget = Schema.Struct({
   slot: Schema.Literals([30, 15]),
   payDate: Schema.String,
   amountCrc: Schema.Number,
-  /** What other lists already noted on it (this one adds to that); null = not paid yet. */
+  /** What it already carries as its real amount (this list adds to that); null = not paid yet. */
   notedCrc: Amount,
+  /** Its real amount with this list, for the amount asked about; null without an amount. */
+  resultCrc: Amount,
+  /** How much that is over the plan; 0 when it is not. */
+  overCrc: Amount,
   /** Of the split the list is attached to. */
   inSplit: Schema.Boolean,
   isFood: Schema.Boolean,
   isDefault: Schema.Boolean
 })
 export type FinishTarget = typeof FinishTarget.Type
+
+/**
+ * What explains an expense's real amount: what each list put on it, and the rest, typed by hand
+ * (negative when the amount was lowered). `realCrc` / `handCrc` null = not paid.
+ */
+export const ExpenseLists = Schema.Struct({
+  lists: Schema.Array(ShoppingList),
+  realCrc: Amount,
+  handCrc: Amount
+})
+export type ExpenseLists = typeof ExpenseLists.Type
 
 /** A known product to add with one tap: a usual one, or one from an earlier list. */
 export const ProductSuggestion = Schema.Struct({

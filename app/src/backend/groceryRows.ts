@@ -1,5 +1,6 @@
 // Row mapping for the grocery tables and views (same JSON shape from PostgREST and to_jsonb).
 import type {
+  ExpenseLists,
   FinishInput,
   FinishTarget,
   NewShoppingList,
@@ -61,6 +62,7 @@ export const toShoppingList = (r: Row): ShoppingList => ({
   expenseName: strOrNull(r.expense_name),
   expenseMonthId: strOrNull(r.expense_month_id),
   expenseMonthLabel: strOrNull(r.expense_month_label),
+  noteUndone: r.note_undone === true,
   itemCount: num(r.item_count),
   checkedCount: num(r.checked_count),
   unpricedCount: num(r.unpriced_count),
@@ -119,9 +121,17 @@ export const toFinishTarget = (r: Row): FinishTarget => ({
   payDate: str(r.pay_date),
   amountCrc: num(r.amount_crc),
   notedCrc: numOrNull(r.noted_crc),
+  resultCrc: numOrNull(r.result_crc),
+  overCrc: numOrNull(r.over_crc),
   inSplit: r.in_split === true,
   isFood: r.is_food === true,
   isDefault: r.is_default === true
+})
+
+export const toExpenseLists = (lists: ReadonlyArray<Row>, notes: Row | undefined): ExpenseLists => ({
+  lists: lists.map(toShoppingList),
+  realCrc: numOrNull(notes?.real_crc),
+  handCrc: numOrNull(notes?.hand_crc)
 })
 
 export const toProductSuggestion = (r: Row): ProductSuggestion => ({

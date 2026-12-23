@@ -291,7 +291,8 @@ test("adding: suggestions from the usual list and from earlier lists, one tap ea
   expect(errors).toEqual([])
 })
 
-test("finishing: on the food of its split by default, a second list adds to it, a new expense, another expense, or without noting", async ({ page }) => {
+test("finishing: on the food of its split by default, a second list adds to it and the expense shows its lists, a new expense, another expense, or without noting", async ({ page }) => {
+  test.setTimeout(120_000)
   const errors = collectErrors(page)
   const monthId = await createDecember(page)
   const p15 = await payPeriod(page, 15)
@@ -328,17 +329,44 @@ test("finishing: on the food of its split by default, a second list adds to it, 
   await page.getByTestId("finished-expense").click()
   await expect(h1(page)).toHaveText("Editar gasto")
 
-  // 2. The next week, from the same Comida: it says what it carries and adds.
-  await start("Semana 2", p15)
+  // 2. The next week, from the same Comida: what it carries, what it would carry, and over the plan or not.
+  const second = await start("Semana 2", p15)
   await page.getByTestId("finish-list").click()
   await paidField(page).fill("40000")
-  await expect(pick(page, "Comida")).toContainText("plan ₡130.000 · ya lleva ₡53.850")
-  await expect(page.getByTestId("finish-hint")).toHaveText("₡40.000 se suma a lo que Comida ya lleva. El plan no cambia.")
+  await expect(pick(page, "Comida")).toContainText("plan ₡130.000 · ya anotado ₡53.850 · con esta compra ₡93.850")
+  await expect(page.getByTestId("finish-over")).toHaveCount(0)
+  await paidField(page).fill("80000")
+  await expect(pick(page, "Comida")).toContainText("ya anotado ₡53.850 · con esta compra ₡133.850")
+  await expect(page.getByTestId("finish-over")).toHaveText("Con esta compra, Comida se pasa del plan por ₡3.850. Se puede anotar igual.")
+  await expect(page.getByTestId("finish-hint")).toHaveText("Se suma a lo que Comida ya tiene anotado. El plan no cambia.")
+  await shot(page, "22-finish-second-list")
   await page.getByTestId("finish-submit").click()
-  await expect(page.getByTestId("finished-paid")).toHaveText("₡40.000")
-  expect(await expense(comida)).toMatchObject({ plan: 130000, real: 93850 })
-  const history = await localSql(page, "select action, changed_by_name who from public.change_history where row_id = $1 order by id", [comida])
-  expect(history.slice(-2)).toEqual([{ action: "updated", who: "David" }, { action: "updated", who: "David" }])
+  await expect(page.getByTestId("finished-paid")).toHaveText("₡80.000")
+  expect(await expense(comida)).toMatchObject({ plan: 130000, real: 133850 })
+  const history = await localSql(page, "select action, changed_by_name who, fields from public.change_history where row_id = $1 order by id desc limit 1", [comida])
+  expect(history).toEqual([{ action: "updated", who: "David", fields: [{ field: "actual_amount_crc", before: 53850, after: 133850 }] }])
+
+  // The month shows both lists under the split, and the expense which lists make its amount.
+  await page.goto(`./?local=1#/mes/${monthId}`)
+  await expect(page.getByTestId("split-15").getByTestId("split-list")).toHaveText([/Semana 2.*anotada en Comida.*₡80\.000/, /Semana 1.*anotada en Comida.*₡53\.850/])
+  await shot(page, "23-month-lists-behind-comida")
+  await page.goto(`./?local=1#/mes/${monthId}/gasto/${comida}`)
+  const behind = page.getByTestId("expense-lists")
+  await expect(behind.getByTestId("expense-list")).toHaveText([/^Semana 1.*₡53\.850/, /^Semana 2.*₡80\.000/])
+  await expect(behind.getByTestId("expense-real")).toHaveText("Monto real₡133.850")
+  await expect(behind.getByTestId("expense-by-hand")).toHaveCount(0)
+  // Typed by hand over it: respected, and shown as the difference.
+  await localCall(page, "setExpenseActualAmount", comida, 135000)
+  await expect(behind.getByTestId("expense-by-hand")).toHaveText("Puesto a mano₡1.150")
+  await shot(page, "24-expense-with-its-lists")
+  await localCall(page, "setExpenseActualAmount", comida, 133850)
+  // "Deshacer" on the second note: the first total is back and that list says so.
+  const [note] = await localSql<{ id: number }>(page, "select expense_change_id::int id from public.grocery_trips where id = $1", [second])
+  await localCall(page, "undoChange", note!.id)
+  await expect(behind.getByTestId("expense-list")).toHaveText([/^Semana 1/])
+  await expect(behind.getByTestId("expense-real")).toHaveText("Monto real₡53.850")
+  await page.goto(`./?local=1#/super/${second}`)
+  await expect(page.getByTestId("finished-meta")).toHaveText("Terminada hoy 3:41 p. m. por David · su anotación en el presupuesto se deshizo")
 
   // 3. A new expense in that split, named after the list unless changed.
   const before = await remaining()
@@ -356,7 +384,18 @@ test("finishing: on the food of its split by default, a second list adds to it, 
   expect(await expense(party!.id)).toEqual({ name: "Fiesta de Sofi", plan: 12500, real: 12500, paid: true })
   expect(await remaining()).toBe(before - 12500)
 
-  // 4. Not attached: "No anotar" is chosen; any open expense can be.
+  // Paid by hand already (Feria): offered to a list of its split, and added to.
+  await localSql(page, "update public.expenses set paid_at = now(), actual_amount_crc = 20000 where name = 'Feria' and pay_period_id = $1", [p15])
+  await start("La feria", p15)
+  await page.getByTestId("finish-list").click()
+  await paidField(page).fill("3000")
+  await page.getByTestId("finish-show-all").click()
+  await expect(pick(page, "Feria · Pago 15")).toContainText("plan ₡25.000 · ya anotado ₡20.000 · con esta compra ₡23.000")
+  await pick(page, "Feria · Pago 15").click()
+  await page.getByTestId("finish-submit").click()
+  await expect(page.getByTestId("finished-meta")).toContainText("anotada en Feria")
+
+  // 4. Not attached: "No anotar" is chosen; any expense not paid yet can be.
   await start("Suelta", null)
   await page.getByTestId("finish-list").click()
   await paidField(page).fill("41000")
@@ -380,9 +419,10 @@ test("finishing: on the food of its split by default, a second list adds to it, 
   // The month: the expenses with what was paid, and the finished lists under their split.
   await page.goto(`./?local=1#/mes/${monthId}`)
   const rows = page.getByTestId("split-15").getByTestId("split-list")
-  await expect(rows).toHaveCount(4)
-  await expect(rows.filter({ hasText: "Semana 2" })).toContainText("Terminada · anotada en Comida₡40.000pagado")
-  await expect(rows.filter({ hasText: "Sin anotar" })).toContainText("Terminada · sin anotar")
+  await expect(rows).toHaveCount(5)
+  await expect(rows.filter({ hasText: "Semana 1" })).toContainText("Terminada · anotada en Comida₡53.850pagado")
+  await expect(rows.filter({ hasText: "Semana 2" })).toContainText("Terminada · sin anotar")
+  await expect(rows.filter({ hasText: "Terminada · sin anotar" })).toHaveCount(2)
   expect(errors).toEqual([])
 })
 
@@ -395,6 +435,7 @@ test("finishing with a closed month: it says why, and finishes without noting; c
   await page.goto(`./?local=1#/super/${id}/terminar`)
   await paidField(page).fill("7500")
   await expect(page.getByTestId("finish-submit")).toHaveText("Terminar y anotar en Comida")
+  await expect(page.getByTestId("finish-submit")).toBeEnabled()
   // Closed from elsewhere, not heard of here yet: refused with the reason.
   await localSql(page, "update public.months set closed_at = now() where id = $1", [monthId])
   await page.getByTestId("finish-submit").click()
