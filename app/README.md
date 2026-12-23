@@ -201,7 +201,7 @@ Playwright under `xvfb-run` when there is no display):
 | --- | --- | --- |
 | `local` | `dist` :4173 | phase-1..5 on LocalBackend. This Chrome has `navigator.gpu` but **no adapter**: the shader's fallback path. |
 | `webgpu` | `dist` :4173 | `phase-5-webgpu.spec.ts`. `--enable-unsafe-webgpu` + Vulkan on SwiftShader gives a software WebGPU adapter. Headless Chrome gets the adapter but never composites a WebGPU canvas into screenshots; a headed Chrome on the virtual display does, so this project is headed when `DISPLAY` is set. |
-| `supabase` | `dist-e2e-supabase` :4174 | `phase-5-supabase.spec.ts`: a build with `VITE_SUPABASE_URL=https://fake-project.supabase.test`; `e2e/fake-supabase.ts` answers every request with `page.route` (tiny GoTrue + PostgREST; rows from the real SQL views run on PGlite in Node, timestamps pinned). Realtime's websocket is refused there. |
+| `supabase` | `dist-e2e-supabase` :4174 | `phase-5-supabase.spec.ts`, `phase-11-supabase.spec.ts`: a build with `VITE_SUPABASE_URL=https://fake-project.supabase.test`; `e2e/fake-supabase.ts` answers every request with `page.route` (tiny GoTrue + PostgREST; rows from the real SQL views run on PGlite in Node, timestamps pinned). Realtime's websocket is refused there. |
 
 **"Quedarían" shader** (`components/heroMood.ts`, `components/HeroShader.ts`, `components/heroShaderGpu.ts`):
 - `heroMood(remaining, salaryCrc)` (both from `month_summary`) gives the tone (`plenty` ≥ 40 % left,
@@ -305,39 +305,34 @@ and offline screens of Supabase mode are checked in `phase-5-supabase.spec.ts`.
 - The session is supabase-js's (`persistSession`, refresh tokens); the backend also asks the browser to keep
   its storage (`navigator.storage.persist()`).
 
-### Phase 8 additions ("Súper", the supermarket list)
+### "Súper": shopping lists (evidence `docs/evidence/phase-11/`, audit `docs/ux/super-audit.md`)
 
-- **Database**: `supabase/migrations/20261204000100_groceries.sql`: `grocery_items` (usual list),
-  `grocery_trips` (one open at a time), `grocery_trip_items` (the checklist); views `grocery_trip_summary`,
-  `grocery_trip_list`, `grocery_list_summary`, `grocery_expense_targets`; functions `grocery_current_trip`,
-  `grocery_add_to_trip`, `grocery_finish_trip`. Not audited into `changes` (only the expense a trip is noted
-  on is). Published for realtime themselves.
-- **Domain / Backend**: `domain/Groceries.ts`, `backend/groceryRows.ts`, queries in `queries/GroceryQueries.ts`,
-  the `groceries` block of `Backend.ts`. `getGroceryTrip` may create the trip, so in LocalBackend it is a read
-  (`asUser`), never `write` (a read that announced a change would refetch forever).
-- **Offline ticks** (SupabaseBackend): `setGroceryChecked` is the ONE write that is queued. Without a
-  connection the tick goes to `grocery-pending-ticks` (per user, IndexedDB), `getGroceryTrip` serves the saved
-  copy with `applyPendingTicks` on top (`pendingSync` > 0 shows a notice), and `flushTicks` sends them when the
-  browser is online again (on `online`, before each trip read, before finishing).
-- **Screens** (`pages/super/`): `GroceriesPage` (`#/super`, tab "Súper"), `GroceryProductPage` (one form in
-  four places: `trip-new`, `trip-edit`, `list-new`, `list-edit`), `GroceryListPage` (`#/super/lista`),
-  `GroceryFinishPage` (`#/super/terminar`). Gastos base is in Más.
-- **Notes** (migration `20261205000100_grocery_notes.sql`): `note` on `grocery_items`, `grocery_trip_items` and
-  `grocery_trips`. The product form has "Nota (opcional)"; lines show it (`grocery-note`). `grocery_add_to_trip`
-  takes `p_note`. The trip's own text box ("Notas de esta compra", `SaveGroceryNote`, `setGroceryTripNote`) was
-  replaced by the trip's notes board (see "Notes as paper notes"); `grocery_trips.note` is deprecated.
-- **Quantity x unit price** (migration `20261214000100_grocery_unit_price.sql`, evidence `docs/evidence/phase-9/`):
-  the product form asks "Precio por unidad (₡)". With a quantity that is just a number the line is quantity x
-  price, worked out by the database (`price_crc`); the form shows it while typing (`grocery-line-total`,
-  `linePreview` in `domain/Groceries.ts`, the same rule as `grocery_quantity_units`). Rows show "4 × ₡1.000"
-  under the name (`grocery-detail`, `quantityText`).
-- **Compras anteriores** (migration `20261214000200_grocery_history.sql`): `#/super/compras` lists the finished
-  trips (`grocery_trip_history`, latest first) and `#/super/compras/:tripId` shows one, read only: what was
-  bought (with who ticked it), what was not, paid / estimated, and its notes. Linked from the bottom of "Súper"
-  (`grocery-history-link`). Pages in `pages/super/GroceryHistoryPage.ts`.
-- Test ids: `tab-super`, `grocery-line` (+ `data-line-id`), `grocery-toggle`, `grocery-progress`,
-  `grocery-total|in-cart|left`, `grocery-pending`, `grocery-once`, `grocery-finish`, `grocery-list-item`,
-  `grocery-list-count|total`, `grocery-target`, `finish-progress|in-cart|missing`.
+A list is made on purpose, there can be any number open, and it can belong to a pay split. **Nothing is created by
+visiting a screen**; keep it that way. Rules and reads: `docs/data-model.md` › Groceries › Shopping lists.
+
+- **Names in code**: `ShoppingList` (summary), `ShoppingLine`, `ShoppingListDetail` in `domain/Groceries.ts`; the usual list
+  is `UsualList` / `UsualProduct`. The database keeps `grocery_trips` / `grocery_trip_items`; notes keep the scope
+  `{ kind: "trip", tripId }`. On screen: "lista", "compra", "la lista de siempre", "Pago 30"; never "viaje".
+- **Screens** (`pages/super/`): `GroceriesPage` (`#/super`: open lists, last finished, the rest), `NewListPage`
+  (`/nueva`; the button that says how to start creates the list), `ShoppingListPage` (`/:listId`, in its three states),
+  `EditListPage` (`/:listId/editar`: name, split, delete), `FinishListPage` (`/:listId/terminar`), `ProductPage` (a line,
+  or a usual product), `ListsPage` (`/terminadas`, `/eliminadas`), `UsualListPage` (`/lista`). Shared views: `pieces.ts`.
+- **The bar** (`list-bar`): sticky at the top; the figures come from `grocery_lists`. Products without a price are not in the
+  total and the bar says how many. `html:has(.list-bar)` sets the scroll padding so focus is not hidden under it.
+- **Adding**: the form empties on submit and keeps the focus (`HtmlCommand.focus`); `AddProduct` is a queued command; a
+  refused product comes back with its reason. Suggestions are a query with `debounce`.
+- **Mes** (`SplitLists` in `MonthPage`): the split's lists under its totals, from their own query: if it fails, the month
+  still shows.
+- **Offline** (SupabaseBackend): `setLineChecked` is the ONE write that is queued, by line id, for every list together
+  (`grocery-pending-ticks`). Reading the overview keeps every open list with its lines on the device, so any of them opens
+  without signal. `applyPendingTicks` redoes one list's figures while its ticks wait; `sendWaiting` runs before each read.
+- **Local mode**: the grocery tables also NOTIFY (as Supabase publishes them), so `callAs("Pau", ...)` shows live.
+- **Prices**: "Precio por unidad"; with a quantity that is just a number the line is quantity x price, worked out by the
+  database (`price_crc`). `linePreview` shows it while typing, with the same rule as `grocery_quantity_units`.
+- Test ids: `open-list`, `list-name|amount|progress|pay`, `new-list`, `start-usual|empty|copy`, `copy-choice`, `pay-choice`,
+  `list-bar`, `list-total|in-cart|left|unpriced|pending`, `add-product`, `suggestion`, `shop-line`, `line-toggle|edit|price|detail|note`,
+  `finish-list|target|targets|submit|hint|closed|missing`, `finished-*`, `last-finished`, `list-row`, `copy-list`, `restore-list`,
+  `split-list`, `usual-*`. Helpers: `e2e/lists.ts`; a grocery API on a real database: `e2e/fake-groceries.ts`.
 
 ### The assistant ("Asistente", the finance agent; evidence `docs/evidence/phase-10/`)
 
@@ -396,9 +391,9 @@ From the owner: notes should not be a text box that just gets saved; each note s
   `{ kind: "trip", tripId }`, colours with their Spanish names, the 500-character check), `backend/noteRows.ts`,
   `queries/NoteQueries.ts` (`GetNoteBoard`, `GetNote`, `GetNoteHistory`), the `notes` block of `Backend.ts`.
   Supabase mode: boards, notes and note histories are kept for offline reading; **note writes are refused
-  offline** (BackendError `offline`), like every write on the Mes screen; grocery ticks stay the only queued write.
+  offline** (BackendError `offline`), like every write on the Mes screen; ticks on shopping lists stay the only queued write.
 - **One board for both places**: `components/NotesBoard.ts` (props `scope`, `title`) is used by `MonthPage`
-  ("Notas del mes", where the text box was) and `GroceriesPage` ("Notas de esta compra", also on an empty list).
+  ("Notas del mes", where the text box was) and `ShoppingListPage` ("Notas de esta lista"; there a done note is "hecha", because "lista" is the shopping list: `doneWords`).
   Header row: the title, "n pendientes · n listas" and, with at least one note, a small "+ Nueva nota" pill
   (`note-new`). With no notes the board is one short dashed line ("Nueva nota" / "Todavía no hay notas este mes.",
   `notes-empty`). Each note is an `<article>` whose link (`note-open`, stretched over the card) opens the editor and
@@ -408,7 +403,7 @@ From the owner: notes should not be a text box that just gets saved; each note s
   Locked (closed month, finished trip) or offline: no "Nueva nota", no "Lista" buttons, a notice (`notes-locked`);
   the fold still opens.
 - **Editor**: `pages/notas/NotePage.ts`, routes `MonthNoteNew` (`#/mes/:monthId/notas/nueva`), `MonthNote`
-  (`#/mes/:monthId/notas/:noteId`), `GroceryNoteNew` (`#/super/notas/nueva`), `GroceryNote`
+  (`#/mes/:monthId/notas/:noteId`), `GroceryNoteNew` (`#/super/:listId/notas/nueva`), `GroceryNote`
   (`#/super/notas/:noteId`). Saving / deleting leave with `Leave` (back gesture as on the other forms). Read only:
   the text as a paragraph (`note-read`), no swatches or buttons. "Cambios de esta nota" is folded behind
   "Ver cambios (n)" (`note-changes-toggle`, `aria-expanded`); open, each entry says what happened once

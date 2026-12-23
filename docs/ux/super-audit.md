@@ -86,3 +86,31 @@ A tap is any touch on the screen; typing is not counted. Starting from the Mes s
 
 Not possible to try here: two real phones at once (the test version does not pass grocery changes between people,
 the live one does), and a real store without signal (the lost connection was simulated).
+
+---
+
+## After the redesign (same day, same way of counting)
+
+| Job | Before | Now | Now, in detail |
+| --- | --- | --- | --- |
+| "I need to buy three things today" | 10 | **7** (4 with the keyboard's own key) | in a list of their own, with nothing else in it |
+| "The weekly shop": have the list ready | 1 | **3** the first time, **2** to come back | Súper › Nueva lista › Usar la lista de siempre |
+| "What did we buy last time" | 3 | **2** | "Última compra" is on the first screen, no scrolling |
+| "How much will this cost" | 1 | **1** | said on the first screen, with how many products have no price; always in view while shopping |
+| "Which payment covers this" | – | **1** | on the first screen, and on the month |
+| Finish and note it on "Comida" | 4 | **3** | "Comida" of the list's payment is already chosen |
+
+The weekly shop takes **two more taps** than before. That is the price of the main change: a list exists because
+someone made it. Before, it was one tap because there was always a list, wanted or not.
+
+What became of each finding: 1, 2 and 11 lists are made on purpose, have a name and can be many or copied · 3 a list can
+belong to a payment and the month shows it there · 4 the total stays on top while scrolling and says "+ 2 productos sin
+precio" · 5 a second purchase adds to what "Comida" already carries · 6 touching the name ticks; a pencil changes · 7 one
+writes products on the list itself, with suggestions · 8 the empty screen has one button, "Nueva lista" · 9 a closed
+month says so, and what was not bought is one line · 10 one notice, the true one; what cannot be done is not shown ·
+12 on a list, a done note is "hecha".
+
+### Still not ideal
+- A price changed on a list does not change "la lista de siempre"; it has to be changed in both.
+- There is no order by aisle: products come in the order they were written.
+- The payment's name ("Pago 30 · 30 noviembre") is for December's budget. It is right, but it takes a second to read.
