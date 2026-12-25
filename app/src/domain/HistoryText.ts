@@ -2,7 +2,7 @@
 // with the old value (shown crossed out) and the new one. Pure functions; the screens decide
 // the markup. Used by "Cambios de este gasto" (Editar gasto) and meant for the Historial screen.
 import type { HistoryEntry } from "./Budget.ts"
-import { costaRicaDate, crc, dayMonth, MONTH_NAMES, rate, usd, whenShort } from "./Format.ts"
+import { costaRicaDate, crc, dayMonth, MONTH_NAMES, monthLabel, rate, usd, whenShort } from "./Format.ts"
 import { noteColorName } from "./Notes.ts"
 
 /**
@@ -34,6 +34,7 @@ const fundedBy = (v: unknown) => (v === "extra" ? "Extra" : "Salario")
 const FIELD_LABELS: Readonly<Record<string, string>> = {
   name: "Concepto",
   label: "Nombre",
+  period_start: "Mes",
   note: "Nota",
   actual_amount_crc: "Monto real",
   funded_by: "Se paga con",
@@ -90,6 +91,10 @@ const valueText = (field: string, v: unknown, ctx: ChangeContext): string => {
     case "pay_date": {
       const d = asText(v)
       return d === null ? "—" : dayMonth(d)
+    }
+    case "period_start": {
+      const d = asText(v)
+      return d === null ? "—" : monthLabel(d)
     }
     case "note": {
       const t = asText(v)

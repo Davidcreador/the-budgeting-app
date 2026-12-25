@@ -39,6 +39,13 @@ export const monthLabel = (periodStart: string): string => {
   return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${y}`
 }
 
+/** "2026-12" for a name that is a month and a year ("Diciembre 2026", "diciembre de 2026"); null for any other. */
+export const monthOfLabel = (label: string): string | null => {
+  const found = /^\s*(\p{L}+)\s+(?:de\s+)?(\d{4})\s*$/iu.exec(label)
+  const m = found === null ? -1 : MONTH_NAMES.findIndex((name) => name === found[1]!.toLowerCase())
+  return m < 0 ? null : `${found![2]}-${String(m + 1).padStart(2, "0")}`
+}
+
 /** "30 noviembre" for "2026-11-30". */
 export const dayMonth = (isoDate: string): string => {
   const [, m, d] = isoDate.slice(0, 10).split("-").map(Number)

@@ -1,10 +1,10 @@
-// "Editar mes" (#/mes/:monthId/editar): the month's name, salary in USD, planned BAC rate and
+// "Editar mes" (#/mes/:monthId/editar): which month it is, its name, salary in USD, planned BAC rate and
 // its date, both pay dates, and the subscriptions note in USD (informational, never in totals).
 // Saved in ONE transaction by update_month_details (Backend.updateMonthDetails).
 import { Backend } from "#backend/Backend"
 import { BackendError, type MonthView as MonthViewT, MonthView } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
-import { crc, numberField, parseAmount } from "#domain/Format"
+import { crc, monthLabel, monthOfLabel, numberField, parseAmount } from "#domain/Format"
 import { GetMonthView, PreviewSalary } from "#queries/BudgetQueries"
 import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -17,7 +17,7 @@ import { Leave } from "../../../pwa/back.ts"
 export const EditMonthMessage = UiSchema.TaggedEnum({
   LoadedMonth: { view: MonthView },
   UpdatedField: {
-    field: Schema.Literals(["label", "salary", "rate", "rateDate", "payDate30", "payDate15", "subs"]),
+    field: Schema.Literals(["month", "label", "salary", "rate", "rateDate", "payDate30", "payDate15", "subs"]),
     value: Schema.String
   },
   SubmittedForm: {},
@@ -29,6 +29,7 @@ export class SaveMonth extends Command.Service<SaveMonth>()("budget/SaveMonth", 
   args: {
     monthId: Schema.String,
     label: Schema.String,
+    periodStart: Schema.String,
     salaryUsd: Schema.Number,
     exchangeRate: Schema.Number,
     rateDate: Schema.NullOr(Schema.String),
@@ -51,6 +52,7 @@ export class SaveMonth extends Command.Service<SaveMonth>()("budget/SaveMonth", 
 }
 
 const MonthForm = Schema.Struct({
+  month: Schema.String, // "YYYY-MM"
   label: Schema.String,
   salary: Schema.String,
   rate: Schema.String,
@@ -72,6 +74,7 @@ const EditMonthModel = Schema.Struct({
 })
 type EditMonthModel = typeof EditMonthModel.Type
 
+const isMonth = (s: string) => /^\d{4}-\d{2}$/.test(s)
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s)
 const positive = (s: string) => {
   const n = parseAmount(s)
@@ -81,6 +84,7 @@ const positive = (s: string) => {
 const validate = (form: MonthForm, submitted: boolean) => {
   const subs = form.subs.trim() === "" ? null : parseAmount(form.subs)
   return {
+    month: submitted && !isMonth(form.month) && "Elija el mes.",
     label: submitted && form.label.trim() === "" && "Escriba el nombre del mes.",
     salary: submitted && positive(form.salary) === undefined && "Escriba el salario en dólares.",
     rate: submitted && positive(form.rate) === undefined && "Escriba el tipo de cambio de compra del BAC.",
@@ -94,6 +98,7 @@ const formOf = (view: MonthViewT): MonthForm => {
   const s = view.summary
   const date = (slot: 30 | 15) => view.payPeriods.find((p) => p.slot === slot)?.payDate ?? ""
   return {
+    month: s.periodStart.slice(0, 7),
     label: s.label,
     salary: numberField(s.salaryUsd),
     rate: numberField(s.exchangeRate),
@@ -104,6 +109,15 @@ const formOf = (view: MonthViewT): MonthForm => {
   }
 }
 
+/**
+ * A field changed. Choosing another month also renames it when its name is a month's name
+ * ("Enero 2027"); a name of one's own stays.
+ */
+const withField = (form: MonthForm, field: Field, value: string): MonthForm => ({
+  ...form,
+  ...(field === "month" && isMonth(value) && monthOfLabel(form.label) !== null ? { label: monthLabel(`${value}-01`) } : {}),
+  [field]: value
+})
 
 const EditMonthDef = Html.component({
   name: "EditMonthPage",
@@ -134,12 +148,23 @@ const Form = EditMonthDef.fragment((h, model: EditMonthModel, form: MonthForm, v
   const errors = validate(form, model.submitted)
   const field = (f: Field) => (value: string) => EditMonthMessage.UpdatedField({ field: f, value })
   const preview = h.queries.preview
+  // Renaming a month does not move it: say so when the name is another month's.
+  const named = monthOfLabel(form.label)
+  const misnamed = isMonth(form.month) && named !== null && named !== form.month
   const anyError = Object.values(errors).some((e) => e !== false)
   return h.form.class("stack").attr("aria-label", "Editar mes").attr("novalidate", "")
     .on("submit", EditMonthMessage.SubmittedForm()).children(
       closed && ClosedNotice(h),
       h.fieldset.class("plain").disabled(closed || model.submitting).children(
-        TextField(h, { id: "nombre", label: "Nombre del mes", value: form.label, error: errors.label, onInput: field("label") }),
+        TextField(h, { id: "mes", label: "Mes", type: "month", value: form.month, error: errors.month, onInput: field("month") }),
+        TextField(h, {
+          id: "nombre", label: "Nombre del mes", value: form.label, error: errors.label,
+          hint: misnamed
+            ? `El nombre dice ${monthLabel(`${named}-01`)}, pero el mes es ${monthLabel(`${form.month}-01`)}. ` +
+              "Si lo que está mal es el mes, cámbielo en \"Mes\"."
+            : undefined,
+          onInput: field("label")
+        }),
         h.div.class("grid-2").children(
           TextField(h, {
             id: "salario", label: "Salario (USD)", value: form.salary, inputMode: "decimal", error: errors.salary,
@@ -183,7 +208,7 @@ export const EditMonthPageNoDeps = EditMonthDef.make({
   init: () => ({ form: null, touched: false, submitted: false, submitting: false, error: null }),
   update: {
     LoadedMonth: ($, { view }) => ($.model.touched ? $.model : $.evolve({ form: formOf(view) })),
-    UpdatedField: ($, { field, value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : { ...f, [field]: value }) }),
+    UpdatedField: ($, { field, value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : withField(f, field, value)) }),
     SubmittedForm: ($) => {
       const form = $.model.form
       if (form === null || $.model.submitting) return $.model
@@ -198,6 +223,7 @@ export const EditMonthPageNoDeps = EditMonthDef.make({
         SaveMonth.make({
           monthId: $.props.monthId,
           label: form.label.trim(),
+          periodStart: `${form.month}-01`,
           salaryUsd: salary,
           exchangeRate: rate,
           rateDate: form.rateDate === "" ? null : form.rateDate,
