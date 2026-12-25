@@ -460,55 +460,60 @@ const ExtraEntries = MonthDef.fragment((h, monthId: string) =>
     onInitial: () => Loading(h, "Cargando extras…"),
     onFailure: () => Alert(h, "No se pudieron cargar los extras."),
     onSuccess: ({ value }: { readonly value: ReadonlyArray<ExtraIncome> }) =>
-      value.length === 0
-        ? h.p.class("small muted").attr("data-testid", "extra-empty").children("Todavía no hay extras este mes.")
-        : h.div.class("extra-list").attr("data-testid", "extra-list").children(
-          ...value.map((x) =>
-            h.a.key(x.id).class("extra-item").attr("data-testid", "extra-item")
-              .attr("href", AppRoute.EditExtra.href({ params: { monthId, extraId: x.id } }))
-              .children(
-                h.span.class("card__grow").children(
-                  h.span.children(x.name),
-                  h.span.class("extra-item__sub").children(
-                    [x.receivedOn !== null ? `llegó el ${dayMonth(x.receivedOn)}` : undefined, x.note ?? undefined]
-                      .filter((t) => t !== undefined && t !== "").join(" · ")
-                  )
-                ),
-                h.span.class("row__amount").children(crc(x.amountCrc)),
-                h.span.class("visually-hidden").children("Editar"),
-                ChevronIcon(h)
-              )
-          )
+      h.div.class("extra-list").attr("data-testid", "extra-list").children(
+        ...value.map((x) =>
+          h.a.key(x.id).class("extra-item").attr("data-testid", "extra-item")
+            .attr("href", AppRoute.EditExtra.href({ params: { monthId, extraId: x.id } }))
+            .children(
+              h.span.class("card__grow").children(
+                h.span.children(x.name),
+                h.span.class("extra-item__sub").children(
+                  [x.receivedOn !== null ? `llegó el ${dayMonth(x.receivedOn)}` : undefined, x.note ?? undefined]
+                    .filter((t) => t !== undefined && t !== "").join(" · ")
+                )
+              ),
+              h.span.class("row__amount").children(crc(x.amountCrc)),
+              h.span.class("visually-hidden").children("Editar"),
+              ChevronIcon(h)
+            )
         )
+      )
   }))
 
+/**
+ * "Extra del mes", kept small: what is available, where it comes from in one line (only the parts
+ * that are not zero; a single one needs no amount, it is the one above) and the month's entries,
+ * if any. How it works is told where it is added (ExtraPage).
+ */
 const ExtraCard = MonthDef.fragment((h, model: MonthPageModel, view: MonthView) => {
   const x = view.extra
   const closed = view.summary.closedAt !== null || model.offline
+  const parts = [
+    { id: "extra-carried", label: "Del mes anterior", amount: x.carriedIn },
+    { id: "extra-received", label: "Recibido", amount: x.received },
+    { id: "extra-used", label: "Usado", amount: x.used }
+  ].filter((p) => p.amount !== 0)
+  const alone = parts.length === 1 && x.used === 0
   return Card(h).class("extra-card").attr("aria-labelledby", "extra-title").attr("data-testid", "extra-card").children(
-    h.div.class("split__head").children(
-      h.h2.class("section-title").attr("id", "extra-title").children("Extra del mes"),
-      h.span.class("badge badge--blue").children("Aparte del salario")
+    h.div.class("extra-card__head").children(
+      h.div.class("card__grow").children(
+        h.h2.class("card__title").attr("id", "extra-title").children("Extra del mes"),
+        h.span.class("big-number").attr("data-testid", "extra-available").children(crc(x.available))
+      ),
+      !closed &&
+        PillLink(h, AppRoute.AddExtra.href(monthParams(view.summary.monthId))).attr("aria-label", "Agregar extra")
+          .children("Agregar")
     ),
-    h.div.class("card__grow").children(
-      h.span.class("small muted").children("Disponible"),
-      h.span.class("big-number").attr("data-testid", "extra-available").children(crc(x.available)),
-      h.span.class("small muted").children(
-        "Del mes anterior ",
-        h.span.attr("data-testid", "extra-carried").children(crc(x.carriedIn)),
-        " · Recibido ",
-        h.span.attr("data-testid", "extra-received").children(crc(x.received)),
-        " · Usado ",
-        h.span.attr("data-testid", "extra-used").children(crc(x.used))
+    h.span.class("small muted").attr("data-testid", "extra-parts").children(
+      parts.length === 0 ? "Aparte del salario" : false,
+      ...parts.map((p, i) =>
+        h.span.key(p.id).children(
+          `${i > 0 ? " · " : ""}${p.label}${alone ? "" : " "}`,
+          !alone && h.span.attr("data-testid", p.id).children(crc(p.amount))
+        )
       )
     ),
-    ExtraEntries(h, view.summary.monthId),
-    h.p.class("small muted").children(
-      "No cuenta para \"Quedarían\". Lo que no use pasa al Extra del próximo mes. Para usarlo, marque un gasto como pagado con Extra."
-    ),
-    !closed &&
-      h.a.class("btn btn--accent-outline").attr("href", AppRoute.AddExtra.href(monthParams(view.summary.monthId)))
-        .children("Agregar extra")
+    x.received !== 0 && ExtraEntries(h, view.summary.monthId)
   )
 })
 

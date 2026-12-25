@@ -502,3 +502,14 @@ refused as a duplicate. The data was corrected by hand on 25 Dec 2026; this make
 
 The other e2e tests set the first date to the 30th of the month before (`e2e/fixtures.ts` › `createMonth`), as when they
 were written. Not proven here: "Editar mes" on the live project, and the month picker on a real phone.
+
+### Extra del mes, smaller (25 Dec 2026)
+
+The owner found that the card took too much room. It now has the amount, one line saying where it comes from (only the parts
+that are not zero) and "Agregar"; the month's entries show only when there are some. How to use it is told on "Agregar extra".
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| Carried from the month before: under 140 px tall (it was about 390) | `app/e2e/phase-4.spec.ts` › extra income left in December … | `phase-4/09-extra-carried-into-january.png` |
+| Carried, received and used together, each with its amount from `extra_balance` | same test | `phase-4/10-extra-with-every-part.png` |
+| Empty, one entry, edited, deleted | `app/e2e/phase-2.spec.ts` › Agregar extra: … | `phase-2/10-extra-card.png` |

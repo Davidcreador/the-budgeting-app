@@ -173,7 +173,12 @@ form.stack, fieldset.plain { gap: 16px; }
 .timeline__meta { font-size: 13px; font-weight: 500; }
 .undo__button { background: var(--mint); color: var(--forest); border: 0; padding-inline: 14px; }
 .compare__title { font-size: 15px; color: var(--forest); }
+.extra-card { gap: var(--space-2); }
+.extra-card__head { display: flex; align-items: center; gap: var(--space-4); }
+.extra-card .pill-link { flex-shrink: 0; }
 .extra-card .big-number { color: var(--forest); }
+.extra-card .extra-list { margin-top: var(--space-3); }
+.extra-card .extra-item:last-child { border-bottom: 0; }
 .past-trip-summary { background: var(--mint); border: 0; color: var(--forest); }
 .notes-board__empty { border-color: #8ab79e; background: #f1f7ef; border-radius: 16px; }
 .note, .note--editor { border-radius: 14px; box-shadow: 0 2px 3px #4432110d; }

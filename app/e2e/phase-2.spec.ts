@@ -337,7 +337,10 @@ test("Agregar extra: defaults to today, updates the Extra card from extra_balanc
   const errors = collectErrors(page)
   const monthId = await createDecember(page)
   const card = page.getByTestId("extra-card")
-  await expect(card.getByTestId("extra-empty")).toHaveText("Todavía no hay extras este mes.")
+  // Nothing yet: the amount and one line, no list.
+  await expect(card.getByTestId("extra-available")).toHaveText("₡0")
+  await expect(card.getByTestId("extra-parts")).toHaveText("Aparte del salario")
+  await expect(card.getByTestId("extra-item")).toHaveCount(0)
 
   await card.getByRole("link", { name: "Agregar extra" }).click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Agregar extra")
@@ -355,10 +358,8 @@ test("Agregar extra: defaults to today, updates the Extra card from extra_balanc
   await expect(page).toHaveURL(new RegExp(`#/mes/${monthId}$`))
   let extra = await extraOf(page, monthId)
   expect(extra).toMatchObject({ received: 100_000, carried: 0 })
-  await expect(card.getByTestId("extra-received")).toHaveText("₡100.000")
   await expect(card.getByTestId("extra-available")).toHaveText(colones(extra.available))
-  await expect(card.getByTestId("extra-carried")).toHaveText("₡0")
-  await expect(card.getByTestId("extra-used")).toHaveText(colones(extra.used))
+  await expect(card.getByTestId("extra-parts")).toHaveText("Recibido")   // the only part: its amount is the one above
   await expect(card.getByTestId("extra-item")).toHaveCount(1)
   await expect(card.getByTestId("extra-item")).toContainText("Bono")
   await expect(card.getByTestId("extra-item")).toContainText("₡100.000")
@@ -378,7 +379,7 @@ test("Agregar extra: defaults to today, updates the Extra card from extra_balanc
   await expect(page.getByLabel("Monto (₡)")).toHaveValue("100.000")
   await page.getByLabel("Monto (₡)").fill("120000")
   await page.getByRole("button", { name: "Guardar cambios" }).click()
-  await expect(card.getByTestId("extra-received")).toHaveText("₡120.000")
+  await expect(card.getByTestId("extra-available")).toHaveText("₡120.000")
   expect((await extraOf(page, monthId)).received).toBe(120_000)
 
   // Delete it (soft), with the in-page confirmation.
@@ -386,8 +387,8 @@ test("Agregar extra: defaults to today, updates the Extra card from extra_balanc
   await page.getByRole("button", { name: "Eliminar extra" }).click()
   await page.getByTestId("confirm-delete").getByRole("button", { name: "Sí, eliminar" }).click()
   await expect(page).toHaveURL(new RegExp(`#/mes/${monthId}$`))
-  await expect(card.getByTestId("extra-empty")).toBeVisible()
-  await expect(card.getByTestId("extra-received")).toHaveText("₡0")
+  await expect(card.getByTestId("extra-item")).toHaveCount(0)
+  await expect(card.getByTestId("extra-available")).toHaveText("₡0")
   extra = await extraOf(page, monthId)
   expect(extra.received).toBe(0)
   const [gone] = await localSql<{ deleted_at: string | null }>(page, "select deleted_at from public.extra_income where id = $1", [row!.id])
