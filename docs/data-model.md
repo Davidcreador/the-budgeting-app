@@ -93,6 +93,9 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
   lower-cased trimmed name + slot; rows with the same key are summed.
 - `salary_crc(usd, rate)`: `round(usd * rate)::bigint`, the rounding rule for salary in colones; the
   "Nuevo mes" preview calls it so it cannot disagree with `month_summary`.
+- `update_month_details(…, p_period_start default null)`: "Editar mes" in one transaction, including which month it is
+  (any day of it; null leaves it). Two budgets for one month are refused by the unique `period_start`. The label is only a
+  name: changing it does not move the month, and the screen says so when the two disagree.
 - `month_expenses` (view): a month's expenses with their split's `slot` and `pay_date`, and
   `previous_amount_crc` = planned amount before the latest change of `amount_crc` (shown crossed out
   next to the current amount), null if never changed.

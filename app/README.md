@@ -101,7 +101,7 @@ imports elsewhere, with `.ts` extensions.
   (`#/mes/:id/editar`). `MonthHistory`, `CloseMonth`, `Compare` were built in phase 3/4 (below).
 - Backend: `saveExpense(id, ExpenseEdit)` (fields + paid + real amount in ONE update; only changed fields are
   written; the column logic is shared in `rows.ts › expenseEditColumns`) and `updateMonthDetails(id, input)`
-  (RPC `update_month_details`, migration `20261202000100`). Use them instead of chaining several writes, so a
+  (RPC `update_month_details`, migrations `20261202000100` and `20261225000100`, which can also correct which month it is). Use them instead of chaining several writes, so a
   refused save never leaves a half-saved state.
 - Queries: `GetExpense` (includes deleted rows), `ListExtraIncome` (not deleted).
 - `MonthPage` now has `MonthPageMessage` with `TogglePaid` (mode `queue`, `group: ["expenseId"]`; the button is

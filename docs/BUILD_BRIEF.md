@@ -8,7 +8,7 @@ A two-person household budgeting web app (David and Pau, Costa Rica) that replac
 UI language: Spanish (Costa Rica). Code, comments, commits and docs: English.
 
 - One salary payment a month in USD, converted to colones (CRC) at the BAC San José compra rate typed in by the user.
-- A month's expenses are split in two groups: paid on the 30th ("Pago 30") and on the 15th ("Pago 15").
+- A month's expenses are split in two groups: paid on the 30th ("Pago 30") and on the 15th ("Pago 15"). Since 25 Dec 2026 a new month suggests the 1st and the 15th of that month as the two dates.
 - "Quedarían" = salary in colones minus the non-deleted expenses funded by salary. It uses the planned exchange rate until the real rate is entered, then the real rate.
 - Extra income is separate: never in "Quedarían", never in a month's base. It is a running balance that rolls into later months. An expense marked `funded_by = 'extra'` consumes it (planned amount counts as used even before it is paid).
 - Each expense: planned amount, optional real amount (only allowed once it is marked paid), paid check, note, "repetir cada mes" (creates a base expense).

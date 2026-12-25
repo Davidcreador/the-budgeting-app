@@ -25,13 +25,13 @@ sh e2e/run.sh --project local --grep 'PWA: manifest|payment groups collapse|comp
 
 The voice flow uses simulated browser speech in testing. Live microphone input depends on browser support and user permission. The remote authentication and assistant services were simulated in this design review.
 
-## Summary (final run on branch `super-lists`, 22 Dec 2026)
+## Summary (final run on branch `month-dates`, 25 Dec 2026)
 
 | Command (from the repo root) | Result |
 | --- | --- |
-| `npm test` (database tests, PGlite) | 83 passed, 0 failed |
-| `npm run test:app` (Vitest: backends, the assistant, sign-in state machine, shader mood, note colours and wording, grocery units) | 104 passed, 0 failed (12 files) |
-| `npm run test:e2e` (Playwright, 3 projects: `local`, `webgpu`, `supabase`) | 92 passed, 0 failed |
+| `npm test` (database tests, PGlite) | 84 passed, 0 failed |
+| `npm run test:app` (Vitest: backends, the assistant, sign-in state machine, shader mood, note colours and wording, grocery units) | 108 passed, 0 failed (13 files) |
+| `npm run test:e2e` (Playwright, 3 projects: `local`, `webgpu`, `supabase`) | 94 passed, 0 failed |
 | `npm run build` (type-check + production build) | succeeds |
 
 Two consecutive `npm run test:e2e` runs leave `git status` clean (see `app/README.md` › Deterministic e2e runs
@@ -485,3 +485,20 @@ the keyboard on a real iPhone or Android phone; a real store without signal. Che
   picture is from before it arrives; with it, the page is 20 px taller. Fix: wait for that text before the shot.
 - `phase-8/02-editor-new-note.png`: changed once in a full run and not again in later ones; cause not found (probably
   antialiasing on the note's edge).
+
+## Phase 12: the month itself
+
+The first real month was created as "Enero 2027" and renamed "Diciembre 2026"; renaming did not move it, so January was
+refused as a duplicate. The data was corrected by hand on 25 Dec 2026; this makes it possible, and less likely, in the app.
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| "Nuevo mes" suggests the 1st and the 15th of that month | `app/e2e/phase-12.spec.ts` › a month created as the wrong one …; `src/domain/Format.test.ts` › a new month's pay dates … | `phase-12/03-new-month-first-and-fifteenth.png` |
+| "Editar mes" corrects which month it is; amounts do not move; the right month can then be created | same e2e test; `src/backend/LocalBackend.test.ts` › updateMonthDetails moves a month … | – |
+| Changing only the name says that the month is still another one | same e2e test | `phase-12/01-name-of-another-month.png` |
+| The Historial names the months, with who | same e2e test; `Format.test.ts` › the Historial names the months … | `phase-12/02-history.png` |
+| Choosing another month renames it, a name of one's own stays; an existing month is refused and nothing is saved | `phase-12.spec.ts` › Editar mes: choosing another month … | `phase-12/04-month-already-exists.png` |
+| Database: recorded, whole or nothing, refused when taken (undo too) or closed; the previous app's call leaves the month as it is | `supabase/tests/month-details.test.mjs` › update_month_details corrects which month it is … | – |
+
+The other e2e tests set the first date to the 30th of the month before (`e2e/fixtures.ts` › `createMonth`), as when they
+were written. Not proven here: "Editar mes" on the live project, and the month picker on a real phone.
