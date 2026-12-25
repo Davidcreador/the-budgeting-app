@@ -83,7 +83,7 @@ export const TextField = <M>(h: Html.H<M>, options: {
   readonly error?: string | false | undefined
   readonly placeholder?: string | undefined
   readonly inputMode?: "text" | "numeric" | "decimal" | undefined
-  readonly type?: "text" | "date" | undefined
+  readonly type?: "text" | "date" | "month" | undefined
   readonly big?: boolean | undefined
   readonly hint?: string | undefined
   readonly disabled?: boolean | undefined

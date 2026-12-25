@@ -286,6 +286,7 @@ describe("LocalBackend Editar gasto / Editar mes (one write each)", () => {
     const { backend, monthId } = await signedInWithDecember()
     await run(backend.updateMonthDetails(monthId, {
       label: "Diciembre 2026",
+      periodStart: "2026-12-01",
       salaryUsd: 4000,
       exchangeRate: 440,
       rateDate: "2026-11-29",
@@ -301,11 +302,28 @@ describe("LocalBackend Editar gasto / Editar mes (one write each)", () => {
 
     await run(backend.closeMonth(monthId))
     const refused = await fail(backend.updateMonthDetails(monthId, {
-      label: "Diciembre 2026", salaryUsd: 1, exchangeRate: 1, rateDate: null, subsUsd: null,
+      label: "Diciembre 2026", periodStart: "2026-12-01", salaryUsd: 1, exchangeRate: 1, rateDate: null, subsUsd: null,
       payDate30: "2026-11-30", payDate15: "2026-12-15"
     }))
     expect(refused.reason).toBe("closed")
     expect((await run(backend.getMonthSummary(monthId))).salaryUsd).toBe(4000)
+  })
+
+  it("updateMonthDetails moves a month created as the wrong one, so the right one can be created", async () => {
+    const { backend } = await signedInWithDecember()
+    const wrong = await run(backend.createMonthFromBase({ ...DECEMBER, label: "Febrero 2027", periodStart: "2027-02-01" }))
+    const header = { salaryUsd: 3975, exchangeRate: 436, rateDate: null, subsUsd: null, payDate30: "2027-01-01", payDate15: "2027-01-15" }
+
+    // December is taken: refused, and nothing of it is saved.
+    const taken = await fail(backend.updateMonthDetails(wrong, { ...header, label: "Diciembre 2026", periodStart: "2026-12-01" }))
+    expect([taken.reason, errorText(taken)]).toEqual(["invalid", "Ese mes ya existe."])
+    expect((await run(backend.getMonthSummary(wrong))).label).toBe("Febrero 2027")
+
+    await run(backend.updateMonthDetails(wrong, { ...header, label: "Enero 2027", periodStart: "2027-01-01" }))
+    const s = await run(backend.getMonthSummary(wrong))
+    expect([s.label, s.periodStart]).toEqual(["Enero 2027", "2027-01-01"])
+    await run(backend.createMonthFromBase({ ...DECEMBER, label: "Febrero 2027", periodStart: "2027-02-01" }))
+    expect((await run(backend.listMonths)).map((m) => m.label)).toEqual(["Febrero 2027", "Enero 2027", "Diciembre 2026"])
   })
 })
 

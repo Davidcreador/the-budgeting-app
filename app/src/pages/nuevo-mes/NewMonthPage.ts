@@ -24,17 +24,11 @@ const nextMonth = (yearMonth: string): string => {
   return m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`
 }
 
-/** Default pay dates for a budget month: the 30th split is paid at the end of the previous month. */
-export const defaultPayDates = (yearMonth: string): { readonly payDate30: string; readonly payDate15: string } => {
-  const [y, m] = yearMonth.split("-").map(Number) as [number, number]
-  const prevY = m === 1 ? y - 1 : y
-  const prevM = m === 1 ? 12 : m - 1
-  const daysInPrev = new Date(Date.UTC(prevY, prevM, 0)).getUTCDate()
-  return {
-    payDate30: `${prevY}-${pad(prevM)}-${pad(Math.min(30, daysInPrev))}`,
-    payDate15: `${y}-${pad(m)}-15`
-  }
-}
+/** Default pay dates for a budget month: its first half starts on the 1st, its second on the 15th. */
+export const defaultPayDates = (yearMonth: string): { readonly payDate30: string; readonly payDate15: string } => ({
+  payDate30: `${yearMonth}-01`,
+  payDate15: `${yearMonth}-15`
+})
 
 /** The month to suggest: after the latest existing one, else the next calendar month in Costa Rica. */
 const suggestedMonth = (latest: string | null, today: string): string =>

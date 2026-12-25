@@ -464,7 +464,7 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         write("pay_periods", (tx) => updateById(tx, "pay_periods", payPeriodId, { pay_date: payDate })),
       updateMonthDetails: (monthId, input) =>
         write("months", async (tx) => {
-          await tx.query("select public.update_month_details($1, $2, $3, $4, $5, $6, $7, $8)", [
+          await tx.query("select public.update_month_details($1, $2, $3, $4, $5, $6, $7, $8, $9)", [
             monthId,
             input.label,
             input.salaryUsd,
@@ -472,7 +472,8 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
             input.rateDate,
             input.subsUsd,
             input.payDate30,
-            input.payDate15
+            input.payDate15,
+            input.periodStart
           ])
         }),
 

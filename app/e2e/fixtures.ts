@@ -125,10 +125,20 @@ export const signInAs = async (page: Page, name: "David" | "Pau") => {
   await expect(page.getByTestId("current-user")).toHaveText(name)
 }
 
+const thirtiethBefore = (yearMonth: string): string => {
+  const [y, m] = yearMonth.split("-").map(Number) as [number, number]
+  const last = new Date(Date.UTC(y, m - 1, 0))
+  last.setUTCDate(Math.min(30, last.getUTCDate()))
+  return last.toISOString().slice(0, 10)
+}
+
 export const createMonth = async (page: Page, options: { month: string; salary: string; rate: string }) => {
   await page.getByRole("link", { name: "Nuevo mes" }).first().click()
   await expect(page.getByRole("heading", { name: "Nuevo mes" })).toBeVisible()
   await page.getByLabel("Mes", { exact: true }).fill(options.month)
+  // The app suggests the 1st and the 15th (phase-12.spec.ts). These tests keep the first half paid
+  // on the 30th of the month before, which is just as valid and tells the two halves apart.
+  await page.getByLabel("Pago del 30").fill(thirtiethBefore(options.month))
   await page.getByLabel("Salario (USD)").fill(options.salary)
   await page.getByLabel("Tipo de cambio BAC").fill(options.rate)
   await expect(page.getByTestId("base-checklist").getByRole("checkbox")).toHaveCount(12)

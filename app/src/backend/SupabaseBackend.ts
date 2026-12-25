@@ -521,7 +521,8 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
               p_rate_date: input.rateDate,
               p_subs_usd: input.subsUsd,
               p_pay_date_30: input.payDate30,
-              p_pay_date_15: input.payDate15
+              p_pay_date_15: input.payDate15,
+              p_period_start: input.periodStart
             })
           ).pipe(Effect.asVoid)
         ),

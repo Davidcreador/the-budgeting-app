@@ -514,3 +514,16 @@ On the phones, with the new app:
       plan, and adds to it; the expense then shows both lists. "Deshacer" on that change brings the first amount back.
 - [ ] Editar lista › Eliminar lista, then Eliminadas › Restaurar lista: it comes back as it was.
 - [ ] The assistant: "¿qué listas del súper hay abiertas?" and "hágame una lista vacía para el cumpleaños".
+
+## 17. Correcting which month it is (an existing project)
+
+One migration, `supabase/migrations/20261225000100_month_period.sql`, applied **before** the new app is deployed: the new
+"Editar mes" sends the month, and without the migration it could not save. The previous app keeps working with it (it calls
+the same function without the new, optional parameter). It changes no data.
+
+Apply it with `supabase db push`, or paste it in the SQL editor and then
+`insert into supabase_migrations.schema_migrations (version, name) values ('20261225000100', 'month_period');`
+
+- [ ] `select count(*) from pg_proc where proname = 'update_month_details';` is 1.
+- [ ] "Nuevo mes" suggests the 1st and the 15th of the month.
+- [ ] "Editar mes" shows "Mes"; saving without changing anything adds nothing to the Historial.

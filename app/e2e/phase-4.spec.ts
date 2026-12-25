@@ -343,9 +343,20 @@ test("extra income left in December is carried into January's Extra card (extra_
   )
   expect(x).toEqual({ carried: 70_000, received: 0, used: 0, available: 70_000 })
   const card = page.getByTestId("extra-card")
-  await expect(card.getByTestId("extra-carried")).toHaveText("₡70.000")
   await expect(card.getByTestId("extra-available")).toHaveText("₡70.000")
+  await expect(card.getByTestId("extra-parts")).toHaveText("Del mes anterior")
   await card.scrollIntoViewIfNeeded()
   await shot(page, "09-extra-carried-into-january", false)
+  // It stays small: it used to take about 390 px.
+  expect((await card.boundingBox())!.height).toBeLessThan(140)
+
+  // With more than one part, each says its amount, as the database has them.
+  await localCall(page, "addExtraIncome", { monthId: janId, name: "Venta", amountCrc: 50_000, receivedOn: "2027-01-10", note: null })
+  const janPp = (await localSql<{ id: string }>(page, "select id from public.pay_periods where month_id = $1 and slot = 15", [janId]))[0]!.id
+  await localCall(page, "addExpense", { payPeriodId: janPp, name: "Zapatos", amountCrc: 20_000, fundedBy: "extra", note: null, repeatMonthly: false })
+  await expect(card.getByTestId("extra-parts")).toHaveText("Del mes anterior ₡70.000 · Recibido ₡50.000 · Usado ₡20.000")
+  await expect(card.getByTestId("extra-available")).toHaveText("₡100.000")
+  await expect(card.getByTestId("extra-item")).toHaveCount(1)
+  await shot(page, "10-extra-with-every-part", false)
   expect(errors).toEqual([])
 })

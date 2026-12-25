@@ -156,7 +156,8 @@ const Form = ExtraDef.fragment((h, model: ExtraModel, form: ExtraForm, view: Mon
     h.form.class("stack").attr("aria-label", title(h.props.extraId)).attr("novalidate", "")
       .on("submit", ExtraMessage.SubmittedForm()).children(
         h.p.class("muted").children(
-          "Dinero que llega aparte del salario mensual. Queda separado: no cambia \"Quedarían\" ni la base del próximo mes."
+          "Dinero aparte del salario: no cambia \"Quedarían\". Para usarlo, marque un gasto como pagado con Extra. " +
+            "Lo que no use pasa al mes siguiente."
         ),
         closed && ClosedNotice(h),
         h.fieldset.class("plain").disabled(closed || busy).children(

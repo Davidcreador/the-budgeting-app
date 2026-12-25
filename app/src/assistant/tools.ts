@@ -741,6 +741,7 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
           }
           yield* backend.updateMonthDetails(monthId, {
             label: has(input, "label") ? text(input, "label") : summary.label,
+            periodStart: summary.periodStart,
             salaryUsd: has(input, "salary_usd") ? amount(input, "salary_usd") : summary.salaryUsd,
             exchangeRate: has(input, "exchange_rate") ? amount(input, "exchange_rate") : summary.exchangeRate,
             rateDate: input.rate_date !== undefined ? isoDateOrNull(input, "rate_date") : summary.rateDate,
