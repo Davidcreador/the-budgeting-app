@@ -12,9 +12,10 @@ import {
   type MonthView
 } from "#domain/Budget"
 import { errorText, undoErrorText } from "#domain/Errors"
-import { colonesField, dayMonth, parseColones, typedColones } from "#domain/Format"
+import { colonesField, crc, dayMonth, parseColones, typedColones } from "#domain/Format"
 import { changeByline, describeChange, historyKind, undoLabel } from "#domain/HistoryText"
 import { GetExpense, GetMonthHistory, GetMonthView } from "#queries/BudgetQueries"
+import { GetExpenseLists } from "#queries/GroceryQueries"
 import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
@@ -34,6 +35,7 @@ import {
 import { ChangeList } from "#components/ChangeList"
 import { AppRoute } from "../../../routes.ts"
 import { Leave } from "../../../pwa/back.ts"
+import { finishedDetail, ListRow } from "../../super/pieces.ts"
 
 const SlotKey = Schema.Literals(["30", "15"])
 type SlotKey = typeof SlotKey.Type
@@ -210,12 +212,36 @@ const EditExpenseDef = Html.component({
       onChange: (result: AsyncResult.AsyncResult<Expense, BackendError>) =>
         AsyncResult.isSuccess(result) ? EditExpenseMessage.LoadedExpense({ expense: result.value }) : undefined
     },
-    history: { query: GetMonthHistory, args: ({ props }) => ({ monthId: props.monthId }) }
+    history: { query: GetMonthHistory, args: ({ props }) => ({ monthId: props.monthId }) },
+    lists: { query: GetExpenseLists, args: ({ props }) => ({ expenseId: props.expenseId }) }
   }
 })
 
 const updateForm = (model: EditExpenseModel, f: (form: ExpenseForm) => ExpenseForm): EditExpenseModel =>
   model.form === null ? model : { ...model, form: f(model.form), touched: true }
+
+/**
+ * The shopping lists noted on this expense: together with what was put by hand they add up to its
+ * real amount (expense_grocery_notes works out the parts). Nothing when there are none.
+ */
+const Lists = EditExpenseDef.fragment((h) => {
+  const result = h.queries.lists
+  if (!AsyncResult.isSuccess(result) || result.value.lists.length === 0) return h.section.attr("hidden", "")
+  const { handCrc, lists, realCrc } = result.value
+  const sum = (testId: string, label: string, amount: number, strong = false) =>
+    h.div.class("row row--sum").attr("data-testid", testId).children(
+      strong ? h.strong.children(label) : h.span.children(label),
+      h.span.class("row__amount").children(crc(amount))
+    )
+  return h.section.class("split expense-lists").attr("aria-labelledby", "expense-lists-title").attr("data-testid", "expense-lists").children(
+    h.h2.class("section-title").attr("id", "expense-lists-title").children(lists.length === 1 ? "La lista de este gasto" : "Las listas de este gasto"),
+    h.div.class("rows").children(
+      ...lists.map((l) => ListRow(h, l, { testId: "expense-list", detail: finishedDetail(l) })),
+      handCrc !== null && handCrc !== 0 && sum("expense-by-hand", handCrc > 0 ? "Puesto a mano" : "Ajuste a mano", handCrc),
+      realCrc !== null ? sum("expense-real", "Monto real", realCrc, true) : h.p.class("row muted small").children("El gasto está sin pagar.")
+    )
+  )
+})
 
 const History = EditExpenseDef.fragment((h, model: EditExpenseModel, view: MonthView) => {
   const closed = view.summary.closedAt !== null
@@ -396,6 +422,7 @@ const Form = EditExpenseDef.fragment((h, model: EditExpenseModel, form: ExpenseF
           .children(model.submitting ? "Guardando…" : "Guardar cambios")
       ),
     RepeatBlock(h, model, expense, closed),
+    Lists(h),
     History(h, model, view),
     !closed && DeleteBlock(h, model, form.name)
   )
@@ -519,6 +546,7 @@ export const EditExpensePage = EditExpensePageNoDeps.pipe(
     GetMonthView.layer,
     GetExpense.layer,
     GetMonthHistory.layer,
+    GetExpenseLists.layer,
     SaveExpense.layer,
     DeleteExpense.layer,
     UndoExpenseChange.layer,

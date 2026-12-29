@@ -93,6 +93,9 @@ All tables also have `created_at`/`updated_at` and, where it makes sense, `creat
   lower-cased trimmed name + slot; rows with the same key are summed.
 - `salary_crc(usd, rate)`: `round(usd * rate)::bigint`, the rounding rule for salary in colones; the
   "Nuevo mes" preview calls it so it cannot disagree with `month_summary`.
+- `update_month_details(…, p_period_start default null)`: "Editar mes" in one transaction, including which month it is
+  (any day of it; null leaves it). Two budgets for one month are refused by the unique `period_start`. The label is only a
+  name: changing it does not move the month, and the screen says so when the two disagree.
 - `month_expenses` (view): a month's expenses with their split's `slot` and `pay_date`, and
   `previous_amount_crc` = planned amount before the latest change of `amount_crc` (shown crossed out
   next to the current amount), null if never changed.
@@ -178,13 +181,12 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
 
 - `grocery_items`: the usual list. `unit_price_crc` is the estimated price of one unit; `price_crc` is the
   whole line, derived (see "Unit price" below); `active = false` removes.
-- `grocery_trips`: a shopping trip; a partial unique index allows one open trip. `paid_crc` and `expense_id`
-  are set when it is finished and noted. A finished trip and its lines cannot change.
-- `grocery_trip_items`: the checklist, copied from the active usual list by `grocery_current_trip()` when the
-  trip starts (or when an open trip is still empty). `checked_by` is stamped by trigger from `auth.uid()`.
+- `grocery_trips`: a shopping list (called a trip until `20261222000100`; see "Shopping lists" below). `paid_crc` and
+  `expense_id` are set when it is finished and noted. A finished one and its lines cannot change.
+- `grocery_trip_items`: the lines of a list. `checked_by` is stamped by trigger from `auth.uid()`.
   `item_id` null = added for this trip only. `removed_at` takes a line off the trip.
-- Totals: `grocery_trip_summary` (count, in cart, estimated total, left) and `grocery_list_summary`.
-- `grocery_finish_trip(trip, paid, expense)`: with an expense, sets `paid_at` (if not paid) and
+- Totals: `grocery_trip_summary` and `grocery_list_summary` (previous app; now `grocery_lists`, `grocery_lists_summary`).
+- `grocery_finish_trip(trip, paid, expense)` (previous app; now `grocery_finish_list`): with an expense, sets `paid_at` (if not paid) and
   `actual_amount_crc = paid` on it, an ordinary audited write refused in a closed month; then closes the trip.
 - Notes (migration `20261205000100_grocery_notes.sql`): `note` on a product (copied into the trip with the
   quantity and price, then changeable for that trip only) and on a trip (each trip its own; frozen with it).
@@ -200,18 +202,57 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
 - History (migration `20261214000200_grocery_history.sql`): `grocery_trip_history`, one row per finished trip
   (totals, who finished it, what was paid, the expense it was noted on). The lines of a past trip are read
   from `grocery_trip_list`.
-- Supermarkets (migration `20261229000100_grocery_stores.sql`): `grocery_stores` (name, `color` = a key of the
-  app's palette, `active`, `sort_order`; seeded with PriceSmart, Maxi Palí and Más x Menos; never deleted).
-  `grocery_items.store_id` is where a product is bought until it is changed (null = none);
-  `grocery_trip_items.store_id` is copied when the trip starts and belongs to the trip, so a finished trip
-  remembers where things were bought. Changing a product's supermarket on the usual list also changes its
-  line on the open trip, unless that line was given another supermarket for this trip
-  (`tg_grocery_item_store_follow`). Reads: `grocery_list_items` (the usual list with `store_name`,
-  `store_color`), `grocery_trip_list` (same three columns at the end), and the estimate per supermarket in
-  `grocery_list_by_store` and `grocery_trip_by_store` (one row per supermarket with lines, plus `store_id` null
-  for the lines without one; their sums equal the summaries). `grocery_add_to_trip` takes `p_store_id`.
-  What was paid at the till is still one amount per trip (`grocery_trips.paid_crc`), not per supermarket.
 - Access: household members only (RLS), no deletes. Not written to `changes`, on purpose.
+
+### Shopping lists (migration `20261222000100_grocery_lists.sql`)
+
+A list **is** the existing `grocery_trips` row; the audit gave no reason to replace the table, and keeping it keeps
+every line, note, amount and link to an expense in place (and the previous app working). The code and the database still
+say "trip" where they did; the screens never do.
+
+- New columns: `name` (trimmed, 1 to 60 characters; without one a trigger names it "Compra del 22 dic", the day in
+  Costa Rica, with " (2)" when taken), `pay_period_id` (nullable), `started_from` (`empty`, `usual`, `copy`, or `visit` =
+  made by the previous app when opened), `deleted_at` / `deleted_by`. The one-open-trip index is gone.
+- **Rules** (triggers): finished = frozen, as before. Deleted = only restoring is accepted; its lines and notes are frozen
+  too; a finished list cannot be deleted; no physical delete. Attaching (or changing) is refused unless the split's month
+  is open.
+- **Decisions about the month**: only existing splits of **open** months can be chosen (`grocery_pay_period_choices`); a
+  month that does not exist yet cannot, and the list waits as "Sin asignar". When the month of a list is closed the list
+  stays attached, readable and usable, can be moved out, and can be finished **without noting**; noting there is refused.
+- **Money**: a list's estimate is in no total of the month. It enters the budget only when it is finished and noted on
+  an expense, an ordinary audited write.
+- Reads: `grocery_lists` (one row per list: state, split, month, progress, totals, `unpriced_count` = lines without a
+  price, which the totals leave out, noted expense, `list_position`), `grocery_lists_summary` (counts, and the usual list
+  at a glance), `month_grocery_lists(month)`, `grocery_known_products` / `grocery_suggestions(list, text)` (usual products
+  and those of earlier lists, accents and capitals ignored, without what is already on the list),
+  `grocery_finish_targets(list, paid)` (below), `expense_grocery_lists(expense)`, `expense_grocery_notes`.
+- `grocery_create_list(name, split, from, copy_of)`; `grocery_add_to_list(list, name, ...)`: only a name brings the
+  quantity, price and note it is known by; a product already on the list is refused.
+- `grocery_finish_list(list, paid, expense | new name + split)`, one transaction. Unpaid expense: paid, real amount = paid.
+  Expense already paid, by other lists or by hand: the amount is **added** to its real amount (to the plan, when it was
+  paid without typing one). Nothing is ever replaced. New expense: created paid, plan = real = paid, so "Quedarían" goes down by it.
+- **Several lists on one expense.** `grocery_finish_targets` offers every expense of the list's own split, paid or not
+  (elsewhere, the ones not paid yet or that carry lists), with `noted_crc` (what it carries), `result_crc` (with this list)
+  and `over_crc` (over the plan: a warning, never a refusal).
+  - *The link*: a finished list keeps `expense_id`, its contribution `paid_crc`, and `expense_change_id`, the history row of
+    the change that noted it (stamped by the trigger, also when the previous app finishes; filled in for trips noted before).
+  - *Undo*: noting is an ordinary change of the expense, so "Deshacer" works under the usual rules (the newest first).
+    `change_is_undone(id)` then says the note no longer stands: the list is no longer behind that expense and says so
+    (`note_undone`); undoing the undo brings it back. The same when the expense is deleted / restored.
+  - *Hand edits*: always `real = sum of its lists + the rest` (`expense_grocery_notes`: `lists_crc`, `hand_crc`). A real amount
+    typed by hand is respected as it is and the lists are not touched: the difference shows as "Puesto a mano", or "Ajuste
+    a mano" when it is negative. The next list adds on top of the amount typed. An unpaid expense has no real amount,
+    so there is nothing to split; paid again without an amount, it counts as the plan and the rest absorbs the difference.
+- **Existing data**: every trip gets a name from the day it finished (or started, while open) and nothing else changes:
+  not `updated_at`, not a line, not a row in `changes`. The file can be run twice.
+- **What the previous app sees after the migration** (rollout: migration first): the same trip on its screen, and the
+  same ticking, adding, finishing, history and notes. `grocery_current_trip()` returns the open list that has been open the
+  **longest** (so lists made in the new app do not take its place) and, with none open, still starts one from the usual
+  list. It fills only a list it started itself: one started empty stays empty. It does not see the other lists, names or
+  splits. A phone that has not taken the new version yet can still open a list by itself; it appears in the new app as
+  an ordinary open list.
+
+Tests: `supabase/tests/grocery-lists.test.mjs` (11); `groceries.test.mjs`, unchanged, is the previous app's calls.
 
 ## Notes (migration `20261208000100_notes.sql`)
 

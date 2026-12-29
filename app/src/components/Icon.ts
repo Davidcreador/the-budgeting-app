@@ -22,10 +22,12 @@ import energy from "@tabler/icons/outline/bolt.svg"
 import car from "@tabler/icons/outline/car.svg"
 import savings from "@tabler/icons/outline/pig-money.svg"
 import fish from "@tabler/icons/outline/fish.svg"
+import copy from "@tabler/icons/outline/copy.svg"
+import edit from "@tabler/icons/outline/pencil.svg"
 import plus from "@tabler/icons/outline/plus.svg"
 
 const icons = { month: home, super: cart, assistant: chat, more, calendar, receipt, history, settings,
-  account, compare, trash, down, check, meat, plant, bag, mobile, water, wifi, energy, car, savings, fish, plus }
+  account, compare, trash, down, check, meat, plant, bag, mobile, water, wifi, energy, car, savings, fish, plus, copy, edit }
 export type SymbolName = keyof typeof icons
 
 export const SymbolIcon = <M>(h: Html.H<M>, name: SymbolName) =>

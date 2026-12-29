@@ -262,6 +262,8 @@ export type ExpenseEdit = typeof ExpenseEdit.Type
 /** "Editar mes": the month header and both pay dates, saved together (update_month_details). */
 export const MonthDetailsInput = Schema.Struct({
   label: Schema.String,
+  /** First day of the budget month. Refused when another month already has it. */
+  periodStart: IsoDate,
   salaryUsd: Schema.Number,
   exchangeRate: Schema.Number,
   rateDate: Schema.NullOr(IsoDate),

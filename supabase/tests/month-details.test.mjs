@@ -64,3 +64,38 @@ test('update_month_details is atomic and respects closed months, RLS and privile
   );
   await rejects(asAnon(db, (tx) => tx.query(CALL, [id, 'x', 1, 1, null, null, '2026-11-30', '2026-12-15'])), /permission denied/);
 });
+
+const MOVE = `select public.update_month_details($1, $2, 3975, 436, '2026-11-30', null, '2026-12-01', '2026-12-15', $3)`;
+
+test('update_month_details corrects which month it is: recorded, undoable, and never two budgets for one month', async () => {
+  const db = await freshDb();
+  const create = (label, start) => as(db, PAU, async (tx) => (await one(tx,
+    `select public.create_month_from_base($1, $2, 3975, 436, '2026-11-30', '2026-12-01', '2026-12-15') id`, [label, start])).id);
+  const month = (id) => one(db, 'select label, period_start::text p from public.months where id = $1', [id]);
+
+  // What happened: created as January, renamed December. January could then not be created.
+  const id = await create('Enero 2027', '2027-01-01');
+  await as(db, PAU, (tx) => tx.query(CALL, [id, 'Diciembre 2026', 3975, 436, '2026-11-30', null, '2026-12-01', '2026-12-15']));
+  assert.deepEqual(await month(id), { label: 'Diciembre 2026', p: '2027-01-01' }, 'without a month (the previous app) it stays');
+  await rejects(create('Enero 2027', '2027-01-01'), /duplicate key/);
+
+  const totals = () => one(db, 'select count(*)::int n, sum(amount_crc)::float8 s from public.expenses where month_id = $1', [id]);
+  const before = await totals();
+  await as(db, DAVID, (tx) => tx.query(MOVE, [id, 'Diciembre 2026', '2026-12-20']));   // any day of the month
+  assert.deepEqual(await month(id), { label: 'Diciembre 2026', p: '2026-12-01' });
+  assert.deepEqual(await totals(), before);
+  const change = await one(db, `select id::int, changed_by_name who, fields from public.change_history where table_name = 'months' order by id desc limit 1`);
+  assert.equal(change.who, 'David');
+  assert.deepEqual(change.fields, [{ field: 'period_start', before: '2027-01-01', after: '2026-12-01' }]);
+
+  // January can be created now; moving December onto it is refused whole, and so is undoing.
+  const january = await create('Enero 2027', '2027-01-01');
+  await rejects(as(db, DAVID, (tx) => tx.query(MOVE, [id, 'Otro nombre', '2027-01-01'])), /duplicate key/);
+  await rejects(as(db, DAVID, (tx) => tx.query('select public.undo_change($1)', [change.id])), /duplicate key/);
+  assert.deepEqual(await month(id), { label: 'Diciembre 2026', p: '2026-12-01' });
+  assert.equal((await month(january)).p, '2027-01-01');
+
+  // A closed month does not move.
+  await as(db, DAVID, (tx) => tx.query('update public.months set closed_at = now() where id = $1', [id]));
+  await rejects(as(db, DAVID, (tx) => tx.query(MOVE, [id, 'Diciembre 2026', '2026-10-01'])), /is closed/);
+});

@@ -93,6 +93,7 @@ export const makeFakeSupabase = (options: FakeSupabaseOptions) => {
         return self
       },
       eq: (c: string, v: unknown) => (state.filters.push([c, "eq", v]), self),
+      in: (c: string, v: ReadonlyArray<unknown>) => (state.filters.push([c, "in", v]), self),
       is: (c: string, v: unknown) => (state.filters.push([c, "is", v]), self),
       not: (c: string, op: string, v: unknown) => (state.filters.push([c, `not.${op}`, v]), self),
       order: () => self,

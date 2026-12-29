@@ -1,4 +1,4 @@
-// One note, in the editor: a new one (#/mes/:monthId/notas/nueva, #/super/notas/nueva) or an
+// One note, in the editor: a new one (#/mes/:monthId/notas/nueva, #/super/:listId/notas/nueva) or an
 // existing one (#/mes/:monthId/notas/:noteId, #/super/notas/:noteId). The same screen for the
 // month's notes and the trip's notes.
 //
@@ -15,6 +15,8 @@ import { errorText, undoErrorText } from "#domain/Errors"
 import { whenShort } from "#domain/Format"
 import { changeByline, noteChangeText, undoLabel } from "#domain/HistoryText"
 import {
+  doneStamp,
+  doneWords,
   NOTE_COLORS,
   NOTE_MAX_LENGTH,
   Note,
@@ -24,7 +26,6 @@ import {
   noteBodyError,
   noteColorName
 } from "#domain/Notes"
-import { GetGroceryTrip } from "#queries/GroceryQueries"
 import { GetNote, GetNoteBoard, GetNoteHistory } from "#queries/NoteQueries"
 import { Command, Component, Head, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -38,7 +39,6 @@ import { Leave } from "../../pwa/back.ts"
 export const NoteMessage = UiSchema.TaggedEnum({
   LoadedNote: { note: Note },
   LoadedDefaultColor: { color: NoteColor },
-  LoadedTrip: { tripId: Schema.String },
   UpdatedBody: { value: Schema.String },
   PickedColor: { color: NoteColor },
   SubmittedForm: {},
@@ -157,8 +157,6 @@ const NoteModel = Schema.Struct({
   /** The person typed or picked a colour: later loads no longer replace the form. */
   touched: Schema.Boolean,
   colorChosen: Schema.Boolean,
-  /** The open trip (new trip notes). */
-  tripId: Schema.NullOr(Schema.String),
   submitted: Schema.Boolean,
   saving: Schema.Boolean,
   error: Schema.NullOr(BackendError),
@@ -184,6 +182,8 @@ const NoteDef = Html.component({
     place: Schema.Literals(["month", "trip"]),
     /** The month (month notes only). */
     monthId: Schema.NullOr(Schema.String),
+    /** The shopping list (new notes on one). An existing note says its own. */
+    tripId: Schema.NullOr(Schema.String),
     /** null = a new note. */
     noteId: Schema.NullOr(Schema.String)
   }),
@@ -200,23 +200,16 @@ const NoteDef = Html.component({
       query: GetNoteHistory,
       args: ({ props }) => (props.noteId === null ? undefined : { noteId: props.noteId })
     },
-    // New trip notes: which trip is open.
-    trip: {
-      query: GetGroceryTrip,
-      args: ({ props }) => (props.noteId === null && props.place === "trip" ? {} : undefined),
-      onChange: (result: AsyncResult.AsyncResult<{ readonly id: string }, BackendError>) =>
-        AsyncResult.isSuccess(result) ? NoteMessage.LoadedTrip({ tripId: result.value.id }) : undefined
-    },
     // New notes: the board's lock and the signed-in person's colour.
     board: {
       query: GetNoteBoard,
-      args: ({ model, props }) =>
+      args: ({ props }) =>
         props.noteId !== null
           ? undefined
           : props.place === "month" && props.monthId !== null
           ? { scope: { kind: "month" as const, monthId: props.monthId } }
-          : model.tripId !== null
-          ? { scope: { kind: "trip" as const, tripId: model.tripId } }
+          : props.tripId !== null
+          ? { scope: { kind: "trip" as const, tripId: props.tripId } }
           : undefined,
       onChange: (result: AsyncResult.AsyncResult<{ readonly defaultColor: NoteColor }, BackendError>) =>
         AsyncResult.isSuccess(result) ? NoteMessage.LoadedDefaultColor({ color: result.value.defaultColor }) : undefined
@@ -224,10 +217,15 @@ const NoteDef = Html.component({
   }
 })
 
-const boardHref = (place: "month" | "trip", monthId: string | null) =>
-  place === "month" && monthId !== null ? AppRoute.Month.href({ params: { monthId } }) : AppRoute.Groceries.href()
+/** The month, or the shopping list (known from the address of a new note, or from the note). */
+const boardHref = (place: "month" | "trip", monthId: string | null, tripId: string | null) =>
+  place === "month" && monthId !== null
+    ? AppRoute.Month.href({ params: { monthId } })
+    : tripId !== null
+    ? AppRoute.ShoppingList.href({ params: { listId: tripId } })
+    : AppRoute.Groceries.href()
 
-const boardTitle = (place: "month" | "trip") => (place === "month" ? "Notas del mes" : "Notas de esta compra")
+const boardTitle = (place: "month" | "trip") => (place === "month" ? "Notas del mes" : "Notas de esta lista")
 
 const lockedText = (place: "month" | "trip") =>
   place === "month"
@@ -254,7 +252,7 @@ const Editor = NoteDef.fragment((h, model: NoteModel, note: Note | null, readOnl
             done && note !== null &&
               h.span.class("note__stamp").attr("data-testid", "note-stamp").children(
                 CheckIcon(h),
-                note.doneByName !== null ? `Lista · ${note.doneByName}` : "Lista"
+                doneStamp(note)
               ),
             // Read only (closed month, finished trip, offline): the note as it is, nothing to edit.
             readOnly
@@ -314,7 +312,7 @@ const Actions = NoteDef.fragment((h, model: NoteModel, note: Note) => {
     h.button.class("btn btn--outline btn--block").attr("type", "button").attr("data-testid", "note-toggle-done")
       .attr("aria-pressed", done ? "true" : "false").disabled(busy)
       .on("click", NoteMessage.ClickedDone({ done: !done }))
-      .children(model.toggling ? "Guardando…" : done ? "Reabrir" : "Marcar como lista"),
+      .children(model.toggling ? "Guardando…" : done ? "Reabrir" : `Marcar como ${doneWords(h.props.place)[0]}`),
     model.doneError !== null && Alert(h, errorText(model.doneError)),
     model.confirmingDelete
       ? h.div.class("confirm").attr("role", "group").attr("aria-labelledby", "confirm-title").attr("data-testid", "confirm-delete")
@@ -430,15 +428,17 @@ const Existing = NoteDef.fragment((h, model: NoteModel, note: Note) => {
   )
 })
 
-const leaveToBoard = (place: "month" | "trip", monthId: string | null) =>
-  Leave.make({ to: boardHref(place, monthId) }).pipe(Command.asNoop)
+const leaveToBoard = (
+  props: { readonly place: "month" | "trip"; readonly monthId: string | null; readonly tripId: string | null },
+  note: AsyncResult.AsyncResult<Note, BackendError>
+) =>
+  Leave.make({ to: boardHref(props.place, props.monthId, props.tripId ?? (AsyncResult.isSuccess(note) ? note.value.tripId : null)) }).pipe(Command.asNoop)
 
 export const NotePageNoDeps = NoteDef.make({
   init: () => ({
     form: { body: "", color: "yellow" as const },
     touched: false,
     colorChosen: false,
-    tripId: null,
     submitted: false,
     saving: false,
     error: null,
@@ -458,7 +458,6 @@ export const NotePageNoDeps = NoteDef.make({
     LoadedNote: ($, { note }) =>
       $.model.touched || $.model.saving ? $.model : $.evolve({ form: { body: note.body, color: note.color } }),
     LoadedDefaultColor: ($, { color }) => ($.model.colorChosen ? $.model : $.evolve({ form: (f) => ({ ...f, color }) })),
-    LoadedTrip: ($, { tripId }) => $.evolve({ tripId }),
     UpdatedBody: ($, { value }) => $.evolve({ touched: true, error: null, form: (f) => ({ ...f, body: value }) }),
     PickedColor: ($, { color }) => $.evolve({ touched: true, colorChosen: true, error: null, form: (f) => ({ ...f, color }) }),
     SubmittedForm: ($) => {
@@ -466,14 +465,14 @@ export const NotePageNoDeps = NoteDef.make({
       if (noteBodyError($.model.form.body) !== false) return $.evolve({ submitted: true })
       const scope: NoteScope | null = $.props.place === "month" && $.props.monthId !== null
         ? { kind: "month", monthId: $.props.monthId }
-        : $.model.tripId !== null
-        ? { kind: "trip", tripId: $.model.tripId }
+        : $.props.tripId !== null
+        ? { kind: "trip", tripId: $.props.tripId }
         : null
       return $.evolve({ submitted: true, saving: true, error: null }).run(
         SaveNote.make({ noteId: $.props.noteId, scope, body: noteBody($.model.form.body), color: $.model.form.color })
       )
     },
-    SucceededSave: ($) => $.evolve({ saving: false }).run(leaveToBoard($.props.place, $.props.monthId)),
+    SucceededSave: ($) => $.evolve({ saving: false }).run(leaveToBoard($.props, $.queries.note)),
     // The typed text stays on the note, with the reason.
     FailedSave: ($, { error }) => $.evolve({ saving: false, error }),
     ClickedDone: ($, { done }) =>
@@ -488,7 +487,7 @@ export const NotePageNoDeps = NoteDef.make({
       $.model.deleting || $.props.noteId === null
         ? $.model
         : $.evolve({ deleting: true, deleteError: null }).run(DeleteNote.make({ noteId: $.props.noteId })),
-    SucceededDelete: ($) => $.evolve({ deleting: false }).run(leaveToBoard($.props.place, $.props.monthId)),
+    SucceededDelete: ($) => $.evolve({ deleting: false }).run(leaveToBoard($.props, $.queries.note)),
     FailedDelete: ($, { error }) => $.evolve({ deleting: false, deleteError: error }),
     ClickedRestore: ($) =>
       $.model.restoring || $.props.noteId === null
@@ -514,7 +513,11 @@ export const NotePageNoDeps = NoteDef.make({
   ],
   head: ({ props }) => [Head.title(props.noteId === null ? "Nueva nota" : "Nota")],
   view: (h, model) => {
-    const back = boardHref(h.props.place, h.props.monthId)
+    const back = boardHref(
+      h.props.place,
+      h.props.monthId,
+      h.props.tripId ?? (AsyncResult.isSuccess(h.queries.note) ? h.queries.note.value.tripId : null)
+    )
     const title = h.props.noteId === null ? "Nueva nota" : "Nota"
     const failure = (result: AsyncResult.AsyncResult<unknown, BackendError>) =>
       AsyncResult.isFailure(result) ? result.cause.reasons.find((r) => r._tag === "Fail")?.error : undefined
@@ -532,10 +535,7 @@ export const NotePageNoDeps = NoteDef.make({
           onSuccess: ({ value }) => Existing(h, model, value)
         })
         : AsyncResult.match(h.queries.board, {
-          onInitial: () => {
-            const error = failure(h.queries.trip)
-            return error !== undefined ? Alert(h, errorText(error)) : Loading(h)
-          },
+          onInitial: () => Loading(h),
           onFailure: () => {
             const error = failure(h.queries.board)
             return Alert(h, error !== undefined ? errorText(error) : "No se pudo cargar el tablero.")
@@ -560,7 +560,6 @@ export const NotePage = NotePageNoDeps.pipe(
     GetNote.layer,
     GetNoteHistory.layer,
     GetNoteBoard.layer,
-    GetGroceryTrip.layer,
     SaveNote.layer,
     SetNoteDone.layer,
     DeleteNote.layer,

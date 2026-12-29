@@ -12,6 +12,8 @@ import { Backend } from "#backend/Backend"
 import { BackendError, type Expense, type ExtraIncome, type MonthSummary, type MonthView, type PayPeriod } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { crc, dayMonth, rate, usd, whenShort } from "#domain/Format"
+import type { ShoppingList } from "#domain/Groceries"
+import { ListMonthShoppingLists } from "#queries/GroceryQueries"
 import { GetMonthComparison, GetMonthView, ListExtraIncome, ListMonths } from "#queries/BudgetQueries"
 import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -37,6 +39,7 @@ import {
 } from "#components/Ui"
 import { NotesBoard } from "#components/NotesBoard"
 import { monthScope } from "#domain/Notes"
+import { ListRow } from "../super/pieces.ts"
 import { AppRoute } from "../../routes.ts"
 
 const monthParams = (monthId: string) => ({ params: { monthId } })
@@ -100,7 +103,8 @@ const MonthDef = Html.component({
     view: { query: GetMonthView, args: ({ props }) => ({ monthId: props.monthId }) },
     extras: { query: ListExtraIncome, args: ({ props }) => ({ monthId: props.monthId }) },
     months: { query: ListMonths, args: () => ({}) },
-    comparison: { query: GetMonthComparison, args: ({ props }) => ({ monthId: props.monthId }) }
+    comparison: { query: GetMonthComparison, args: ({ props }) => ({ monthId: props.monthId }) },
+    lists: { query: ListMonthShoppingLists, args: ({ props }) => ({ monthId: props.monthId }) }
   }
 })
 
@@ -327,7 +331,8 @@ const ExpenseRow = MonthDef.fragment((h, monthId: string, e: Expense, closed: bo
         .attr("aria-label", `${label}. Editar`).children(
           SymbolIcon(h, expenseIcon(e.name)),
           h.span.class("row__name").children(
-            e.name,
+            // The space keeps the name apart from "plan ₡…" when the row is read as text.
+            `${e.name} `,
             hasNote && h.span.class("row__note").attr("title", e.note ?? "").attr("data-testid", "row-note").children(NoteIcon(h)),
             e.fundedBy === "extra" &&
               h.span.class("row__tags").children(h.span.class("badge badge--blue").attr("data-testid", "row-extra").children("Extra"))
@@ -357,6 +362,30 @@ const SplitTotals = MonthDef.fragment((h, period: PayPeriod) =>
         h.dd.attr("data-testid", "split-totals-left").children(crc(period.leftToPay))
       )
     ))
+
+/**
+ * The shopping lists attached to this split (Súper), apart from its totals: their money is in the
+ * budget only once a list is noted on an expense, which is then a row above like any other.
+ */
+const SplitLists = MonthDef.fragment((h, period: PayPeriod) => {
+  const lists = AsyncResult.isSuccess(h.queries.lists) ? h.queries.lists.value.filter((l) => l.payPeriodId === period.id) : []
+  const detail = (l: ShoppingList) =>
+    l.state === "open"
+      ? `Abierta · ${l.checkedCount} de ${l.itemCount} en el carrito`
+      : l.expenseName !== null
+      ? `Terminada · anotada en ${l.expenseName}`
+      : "Terminada · sin anotar"
+  return lists.length === 0
+    ? h.span.attr("hidden", "")
+    : h.section.class("split-lists").attr("aria-label", `Listas del súper del ${dayMonth(period.payDate)}`).attr("data-testid", "split-lists").children(
+      h.p.class("split-lists__title").children(
+        lists.length === 1 ? "Lista del súper" : "Listas del súper",
+        // Once noted on an expense, that expense is in the totals like any other.
+        lists.some((l) => l.expenseId === null) && h.span.class("small muted").children(" · aparte de los totales")
+      ),
+      ...lists.map((l) => ListRow(h, l, { testId: "split-list", detail: detail(l) }))
+    )
+})
 
 // Start with unfinished dates open. An explicit choice survives data refreshes.
 const isOpen = (model: MonthPageModel, p: PayPeriod) =>
@@ -418,6 +447,7 @@ const Split = MonthDef.fragment((h, model: MonthPageModel, s: MonthSummary, peri
           ...expenses.map((e) => ExpenseRow(h, s.monthId, e, closed))
         ),
         SplitTotals(h, period),
+        SplitLists(h, period),
         !closed && h.a.class("add-link")
           .attr("href", AppRoute.AddExpense.href({ params: { monthId: s.monthId }, search: { slot: period.slot === 30 ? "30" : "15" } }))
           .children(PlusIcon(h), `Agregar gasto al pago del ${day}`)
@@ -430,55 +460,60 @@ const ExtraEntries = MonthDef.fragment((h, monthId: string) =>
     onInitial: () => Loading(h, "Cargando extras…"),
     onFailure: () => Alert(h, "No se pudieron cargar los extras."),
     onSuccess: ({ value }: { readonly value: ReadonlyArray<ExtraIncome> }) =>
-      value.length === 0
-        ? h.p.class("small muted").attr("data-testid", "extra-empty").children("Todavía no hay extras este mes.")
-        : h.div.class("extra-list").attr("data-testid", "extra-list").children(
-          ...value.map((x) =>
-            h.a.key(x.id).class("extra-item").attr("data-testid", "extra-item")
-              .attr("href", AppRoute.EditExtra.href({ params: { monthId, extraId: x.id } }))
-              .children(
-                h.span.class("card__grow").children(
-                  h.span.children(x.name),
-                  h.span.class("extra-item__sub").children(
-                    [x.receivedOn !== null ? `llegó el ${dayMonth(x.receivedOn)}` : undefined, x.note ?? undefined]
-                      .filter((t) => t !== undefined && t !== "").join(" · ")
-                  )
-                ),
-                h.span.class("row__amount").children(crc(x.amountCrc)),
-                h.span.class("visually-hidden").children("Editar"),
-                ChevronIcon(h)
-              )
-          )
+      h.div.class("extra-list").attr("data-testid", "extra-list").children(
+        ...value.map((x) =>
+          h.a.key(x.id).class("extra-item").attr("data-testid", "extra-item")
+            .attr("href", AppRoute.EditExtra.href({ params: { monthId, extraId: x.id } }))
+            .children(
+              h.span.class("card__grow").children(
+                h.span.children(x.name),
+                h.span.class("extra-item__sub").children(
+                  [x.receivedOn !== null ? `llegó el ${dayMonth(x.receivedOn)}` : undefined, x.note ?? undefined]
+                    .filter((t) => t !== undefined && t !== "").join(" · ")
+                )
+              ),
+              h.span.class("row__amount").children(crc(x.amountCrc)),
+              h.span.class("visually-hidden").children("Editar"),
+              ChevronIcon(h)
+            )
         )
+      )
   }))
 
+/**
+ * "Extra del mes", kept small: what is available, where it comes from in one line (only the parts
+ * that are not zero; a single one needs no amount, it is the one above) and the month's entries,
+ * if any. How it works is told where it is added (ExtraPage).
+ */
 const ExtraCard = MonthDef.fragment((h, model: MonthPageModel, view: MonthView) => {
   const x = view.extra
   const closed = view.summary.closedAt !== null || model.offline
+  const parts = [
+    { id: "extra-carried", label: "Del mes anterior", amount: x.carriedIn },
+    { id: "extra-received", label: "Recibido", amount: x.received },
+    { id: "extra-used", label: "Usado", amount: x.used }
+  ].filter((p) => p.amount !== 0)
+  const alone = parts.length === 1 && x.used === 0
   return Card(h).class("extra-card").attr("aria-labelledby", "extra-title").attr("data-testid", "extra-card").children(
-    h.div.class("split__head").children(
-      h.h2.class("section-title").attr("id", "extra-title").children("Extra del mes"),
-      h.span.class("badge badge--blue").children("Aparte del salario")
+    h.div.class("extra-card__head").children(
+      h.div.class("card__grow").children(
+        h.h2.class("card__title").attr("id", "extra-title").children("Extra del mes"),
+        h.span.class("big-number").attr("data-testid", "extra-available").children(crc(x.available))
+      ),
+      !closed &&
+        PillLink(h, AppRoute.AddExtra.href(monthParams(view.summary.monthId))).attr("aria-label", "Agregar extra")
+          .children("Agregar")
     ),
-    h.div.class("card__grow").children(
-      h.span.class("small muted").children("Disponible"),
-      h.span.class("big-number").attr("data-testid", "extra-available").children(crc(x.available)),
-      h.span.class("small muted").children(
-        "Del mes anterior ",
-        h.span.attr("data-testid", "extra-carried").children(crc(x.carriedIn)),
-        " · Recibido ",
-        h.span.attr("data-testid", "extra-received").children(crc(x.received)),
-        " · Usado ",
-        h.span.attr("data-testid", "extra-used").children(crc(x.used))
+    h.span.class("small muted").attr("data-testid", "extra-parts").children(
+      parts.length === 0 ? "Aparte del salario" : false,
+      ...parts.map((p, i) =>
+        h.span.key(p.id).children(
+          `${i > 0 ? " · " : ""}${p.label}${alone ? "" : " "}`,
+          !alone && h.span.attr("data-testid", p.id).children(crc(p.amount))
+        )
       )
     ),
-    ExtraEntries(h, view.summary.monthId),
-    h.p.class("small muted").children(
-      "No cuenta para \"Quedarían\". Lo que no use pasa al Extra del próximo mes. Para usarlo, marque un gasto como pagado con Extra."
-    ),
-    !closed &&
-      h.a.class("btn btn--accent-outline").attr("href", AppRoute.AddExtra.href(monthParams(view.summary.monthId)))
-        .children("Agregar extra")
+    x.received !== 0 && ExtraEntries(h, view.summary.monthId)
   )
 })
 
@@ -583,6 +618,7 @@ export const MonthPage = MonthPageNoDeps.pipe(
     ListExtraIncome.layer,
     ListMonths.layer,
     GetMonthComparison.layer,
+    ListMonthShoppingLists.layer,
     TogglePaid.layer
   ])
 )

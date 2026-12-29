@@ -19,6 +19,9 @@ export const EVIDENCE_DIR = path.join(repo, "docs", "evidence", "phase-1")
 /**
  * Two runs can differ by antialiasing noise only (a value of 1 or 2 in a few corner pixels
  * of rounded borders): then the committed file is kept, so a second run leaves git clean.
+ * The edges of the tilted paper notes and of small rounded marks can differ by 3 to 8 instead,
+ * in a dozen pixels: up to 40 such pixels in the whole picture are noise too (nothing one
+ * could see is that small).
  * Any real change (a larger difference, or more than 0.2 % of the pixels) is written.
  */
 const sameWithinNoise = async (file: string, next: Buffer): Promise<boolean> => {
@@ -32,13 +35,14 @@ const sameWithinNoise = async (file: string, next: Buffer): Promise<boolean> => 
   const b = PNG.sync.read(next)
   if (a.width !== b.width || a.height !== b.height) return false
   let differing = 0
+  let edges = 0
   for (let i = 0; i < a.data.length; i += 4) {
     const d = Math.max(
       Math.abs(a.data[i]! - b.data[i]!),
       Math.abs(a.data[i + 1]! - b.data[i + 1]!),
       Math.abs(a.data[i + 2]! - b.data[i + 2]!)
     )
-    if (d > 2) return false
+    if (d > 8 || (d > 2 && ++edges > 40)) return false
     if (d > 0) differing++
   }
   return differing <= (a.width * a.height) / 500
@@ -52,7 +56,8 @@ export const shotIn = (phase: string) => async (page: Page, name: string, fullPa
   await page.mouse.move(0, 0)
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
   const file = path.join(repo, "docs", "evidence", phase, `${name}.png`)
-  const png = await page.screenshot({ fullPage })
+  // Frozen: a picture taken in the middle of a CSS animation (the voice panel) would change on every run.
+  const png = await page.screenshot({ fullPage, animations: "disabled" })
   if (!(await sameWithinNoise(file, png))) await writeFile(file, png)
 }
 
@@ -120,10 +125,20 @@ export const signInAs = async (page: Page, name: "David" | "Pau") => {
   await expect(page.getByTestId("current-user")).toHaveText(name)
 }
 
+const thirtiethBefore = (yearMonth: string): string => {
+  const [y, m] = yearMonth.split("-").map(Number) as [number, number]
+  const last = new Date(Date.UTC(y, m - 1, 0))
+  last.setUTCDate(Math.min(30, last.getUTCDate()))
+  return last.toISOString().slice(0, 10)
+}
+
 export const createMonth = async (page: Page, options: { month: string; salary: string; rate: string }) => {
   await page.getByRole("link", { name: "Nuevo mes" }).first().click()
   await expect(page.getByRole("heading", { name: "Nuevo mes" })).toBeVisible()
   await page.getByLabel("Mes", { exact: true }).fill(options.month)
+  // The app suggests the 1st and the 15th (phase-12.spec.ts). These tests keep the first half paid
+  // on the 30th of the month before, which is just as valid and tells the two halves apart.
+  await page.getByLabel("Pago del 30").fill(thirtiethBefore(options.month))
   await page.getByLabel("Salario (USD)").fill(options.salary)
   await page.getByLabel("Tipo de cambio BAC").fill(options.rate)
   await expect(page.getByTestId("base-checklist").getByRole("checkbox")).toHaveCount(12)

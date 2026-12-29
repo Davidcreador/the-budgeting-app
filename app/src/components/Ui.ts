@@ -83,7 +83,7 @@ export const TextField = <M>(h: Html.H<M>, options: {
   readonly error?: string | false | undefined
   readonly placeholder?: string | undefined
   readonly inputMode?: "text" | "numeric" | "decimal" | undefined
-  readonly type?: "text" | "date" | undefined
+  readonly type?: "text" | "date" | "month" | undefined
   readonly big?: boolean | undefined
   readonly hint?: string | undefined
   readonly disabled?: boolean | undefined
@@ -107,29 +107,6 @@ export const TextField = <M>(h: Html.H<M>, options: {
       .on("input", ({ value }) => options.onInput(value)),
     options.hint !== undefined && h.span.class("small muted").attr("id", hintId).children(options.hint),
     FieldError(h, errorId, error)
-  )
-}
-
-/** A labelled drop-down ("Supermercado"). The first option can be the empty choice (value ""). */
-export const SelectField = <M>(h: Html.H<M>, options: {
-  readonly id: string
-  readonly label: string
-  readonly value: string
-  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>
-  readonly onChange: (value: string) => M
-  readonly hint?: string | undefined
-  readonly disabled?: boolean | undefined
-}) => {
-  const hintId = `${options.id}-hint`
-  return h.div.class("field").children(
-    h.label.class("field__label").attr("for", options.id).children(options.label),
-    h.select.class("input select").id(options.id).attr("name", options.id)
-      .attr("aria-describedby", options.hint !== undefined ? hintId : undefined)
-      .disabled(options.disabled === true)
-      .value(options.value)
-      .on("input", ({ value }) => options.onChange(value))
-      .children(...options.options.map((o) => h.option.key(o.value).attr("value", o.value).selected(o.value === options.value).children(o.label))),
-    options.hint !== undefined && h.span.class("small muted").attr("id", hintId).children(options.hint)
   )
 }
 
