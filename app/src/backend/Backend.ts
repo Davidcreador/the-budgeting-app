@@ -43,6 +43,7 @@ import type {
   FinishInput,
   FinishTarget,
   GroceryStore,
+  StoreSpending,
   ListState,
   NewShoppingList,
   PayPeriodChoice,
@@ -258,6 +259,8 @@ export interface BackendShape {
   readonly getUsualList: Effect.Effect<UsualList, BackendError>
   /** The supermarkets a product can be bought at (active ones, in their order). */
   readonly listGroceryStores: Effect.Effect<ReadonlyArray<GroceryStore>, BackendError>
+  /** What was paid per supermarket and calendar month on finished lists, newest month first. */
+  readonly listStoreSpending: Effect.Effect<ReadonlyArray<StoreSpending>, BackendError>
   /** Adds a product to the usual list (existing lists are not touched). */
   readonly addUsualProduct: (input: ProductInput) => Effect.Effect<string, BackendError>
   readonly updateUsualProduct: (itemId: string, input: ProductInput) => Effect.Effect<void, BackendError>

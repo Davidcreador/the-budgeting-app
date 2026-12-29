@@ -173,6 +173,7 @@ const storeTotalsOut = (
     readonly checkedCount: number
     readonly totalEstimated: number
     readonly inCart: number
+    readonly paidCrc: number | null
   }>
 ) =>
   stores.map((st) => ({
@@ -180,7 +181,8 @@ const storeTotalsOut = (
     lines: st.itemCount,
     in_cart: st.checkedCount,
     estimated_total_crc: st.totalEstimated,
-    estimated_in_cart_crc: st.inCart
+    estimated_in_cart_crc: st.inCart,
+    paid_crc: st.paidCrc
   }))
 
 const listNameOf = (backend: BackendShape, listId: string) => Effect.map(backend.getShoppingList(listId), (d) => d.list.name)
@@ -422,7 +424,8 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
     description:
       "One shopping list, open or finished, line by line (in the cart / bought or not). A line's price is quantity x unit " +
       "price when the quantity is a plain number. Each line has the supermarket it is bought at (store, null = none); " +
-      "by_store splits the list's estimate per supermarket (for a finished list, estimated_in_cart_crc is what was bought there).",
+      "by_store splits the list's estimate per supermarket (for a finished list, estimated_in_cart_crc is what was bought " +
+      "there and paid_crc what was really paid there, null when it was not written per supermarket).",
     properties: { list_id: S.id("the shopping list") },
     required: ["list_id"],
     run: (backend, input) =>
@@ -442,6 +445,27 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
     properties: {},
     required: [],
     run: (backend) => Effect.map(backend.listShoppingLists("finished"), (lists) => lists.map(listOut))
+  }),
+  tool({
+    name: "get_supermarket_spending",
+    kind: "read",
+    label: "lo pagado por supermercado",
+    description:
+      "What was really paid at each supermarket, per calendar month, on finished shopping lists: number of lists, amount " +
+      "paid and the estimate of what was bought there. Only lists whose amounts were written per supermarket count; a " +
+      "list finished with one total and products of several supermarkets is not in here (get_shopping_history has it). " +
+      "store null = products without a supermarket. Use it for \"how much do we spend at PriceSmart\".",
+    properties: {},
+    required: [],
+    run: (backend) =>
+      Effect.map(backend.listStoreSpending, (rows) =>
+        rows.map((r) => ({
+          month: r.month,
+          store: r.storeName,
+          lists: r.listCount,
+          paid_crc: r.paidCrc,
+          estimated_crc: r.estimatedCrc
+        })))
   }),
   tool({
     name: "get_notes",

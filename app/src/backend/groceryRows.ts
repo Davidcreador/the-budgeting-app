@@ -12,6 +12,7 @@ import type {
   ShoppingList,
   ShoppingListDetail,
   ShoppingOverview,
+  StoreSpending,
   StoreTotal,
   UsualList,
   UsualProduct
@@ -44,7 +45,16 @@ export const toStoreTotal = (r: Row): StoreTotal => ({
   checkedCount: num(r.checked_count),
   totalEstimated: num(r.total_estimated),
   inCart: num(r.in_cart),
-  leftToBuy: r.left_to_buy === undefined ? num(r.total_estimated) : num(r.left_to_buy)
+  leftToBuy: r.left_to_buy === undefined ? num(r.total_estimated) : num(r.left_to_buy),
+  paidCrc: r.paid_crc === undefined || r.paid_crc === null ? null : num(r.paid_crc)
+})
+
+export const toStoreSpending = (r: Row): StoreSpending => ({
+  month: str(r.month),
+  storeName: strOrNull(r.store_name),
+  listCount: num(r.list_count),
+  paidCrc: num(r.paid_crc),
+  estimatedCrc: num(r.estimated_crc)
 })
 
 /** The supermarkets in their own order, the lines without one last. */
@@ -215,5 +225,8 @@ export const finishListParams = (listId: string, input: FinishInput) => ({
   p_paid_crc: input.paidCrc,
   p_expense_id: input.expenseId,
   p_new_expense_name: input.newExpense?.name ?? null,
-  p_new_pay_period_id: input.newExpense?.payPeriodId ?? null
+  p_new_pay_period_id: input.newExpense?.payPeriodId ?? null,
+  p_paid_by_store: input.paidByStore === undefined || input.paidByStore.length === 0
+    ? null
+    : input.paidByStore.map((p) => ({ store_id: p.storeId, paid_crc: p.paidCrc }))
 })

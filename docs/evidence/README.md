@@ -515,6 +515,8 @@ colour on the list, keep it on the usual list so every new list brings it, and s
 | A new list from the usual one brings the supermarkets; per supermarket: in the cart, left to buy; a tick moves them | same tests; `src/backend/SupabaseBackend.test.ts` › applyPendingTicks … (ticks kept without signal) | `phase-13/03-open-list.png` |
 | A line moved to another supermarket on one list: that list only; a change on the usual list reaches open lists, except lines moved by hand, never finished or deleted lists | same e2e test; `grocery-stores.test.mjs` › adding by name brings the known one … | – |
 | A finished list: what was bought in each supermarket (estimate) | same e2e test | `phase-13/04-finished-list.png` |
+| **Paid per supermarket**: with two or more supermarkets in the cart "Terminar compra" asks one amount per receipt, the total is their sum (and what the expense gets); with one supermarket the amount is its own; the finished list shows "Pagado" per supermarket, "Sin anotar" where none was written | `phase-13.spec.ts` › finishing with two supermarkets in the cart … | `phase-13/05-finish-per-supermarket.png`, `phase-13/06-finished-paid-per-supermarket.png` |
+| Database: amounts must add up, belong to a supermarket of the list, are written once; spending per month and supermarket | `grocery-stores.test.mjs` › paid per supermarket … | – |
 | Database: household only, no delete, colours from the palette; a copy brings the copied list's supermarkets; the previous app's calls still work | `grocery-stores.test.mjs` (3 tests) | – |
 | Colour contrast and names on the Súper screens with supermarkets | `app/e2e/phase-5-a11y.spec.ts` | – |
 

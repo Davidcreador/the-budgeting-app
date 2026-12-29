@@ -319,7 +319,9 @@ visiting a screen**; keep it that way. Rules and reads: `docs/data-model.md` ›
   left out = keep, null = none). `components/GroceryStores.ts` draws the row colour (`store--<color>` classes in
   `components.css`, keyed by `grocery_stores.color`), the tag with the name and the "Por supermercado" card; the
   drop-down is `SelectField` on `ProductPage`. `UsualList.stores` and `ShoppingListDetail.stores` come from the
-  database's per-supermarket views; `applyPendingTicks` redoes them for ticks kept without signal.
+  database's per-supermarket views; `applyPendingTicks` redoes them for ticks kept without signal. Finishing
+  (`FinishListPage`: `receipts`, `paidByStore`) sends `FinishInput.paidByStore`; `Backend.listStoreSpending` reads
+  what was paid per month and supermarket (today only the assistant's `get_supermarket_spending` uses it).
 - **Screens** (`pages/super/`): `GroceriesPage` (`#/super`: open lists, last finished, the rest), `NewListPage`
   (`/nueva`; the button that says how to start creates the list), `ShoppingListPage` (`/:listId`, in its three states),
   `EditListPage` (`/:listId/editar`: name, split, delete), `FinishListPage` (`/:listId/terminar`), `ProductPage` (a line,

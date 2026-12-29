@@ -113,3 +113,57 @@ test('supermarkets: household only, never deleted, colours from the palette; the
   await rejects(as(db, DAVID, (tx) => tx.query('delete from public.grocery_stores')), /permission denied/);
   await rejects(as(db, DAVID, (tx) => tx.query(`insert into public.grocery_stores (name, color) values ('Otro', 'orange')`)), /check constraint/);
 });
+
+test('paid per supermarket: finishing records each amount, the list is paid their sum, and spending reads per month and supermarket', async () => {
+  const db = await freshDb();
+  const [price, maxi, mas] = (await stores(db)).map((s) => s.id);
+  await as(db, DAVID, (tx) => usual(tx, price, maxi));
+  const id = await as(db, DAVID, (tx) => create(tx));
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_trip_items set checked_at = now() where trip_id = $1 and name <> 'Pollo'`, [id]));
+  const finish = (tx, list, paid, split) =>
+    tx.query('select public.grocery_finish_list(p_list_id => $1, p_paid_crc => $2, p_paid_by_store => $3::jsonb)', [list, paid, split === null ? null : JSON.stringify(split)]);
+  const split = [{ store_id: price, paid_crc: 12500 }, { store_id: maxi, paid_crc: 4300 }, { store_id: null, paid_crc: 450 }];
+
+  // Refused, and nothing written: a total that is not the sum, a supermarket with nothing on the list, a negative amount.
+  await rejects(as(db, DAVID, (tx) => finish(tx, id, 20000, split)), /add up/);
+  await rejects(as(db, DAVID, (tx) => finish(tx, id, null, [{ store_id: mas, paid_crc: 100 }])), /no products/);
+  await rejects(as(db, DAVID, (tx) => finish(tx, id, null, [{ store_id: price, paid_crc: -1 }])), /check constraint/);
+  await rejects(as(db, DAVID, (tx) => finish(tx, id, null, [{ store_id: price, paid_crc: 1 }, { store_id: price, paid_crc: 2 }])), /duplicate key/);
+  assert.equal((await as(db, DAVID, (tx) => rows(tx, 'select 1 from public.grocery_trip_store_payments'))).length, 0);
+  assert.equal((await as(db, DAVID, (tx) => one(tx, 'select state from public.grocery_lists where list_id = $1', [id]))).state, 'open');
+
+  await as(db, DAVID, (tx) => finish(tx, id, null, split));
+  assert.deepEqual(
+    await as(db, PAU, (tx) => one(tx, 'select state, paid_crc::int paid from public.grocery_lists where list_id = $1', [id])),
+    { state: 'finished', paid: 17250 });
+  assert.deepEqual(
+    await as(db, PAU, (tx) => rows(tx, 'select store_name as store, in_cart::int cart, paid_crc::int paid from public.grocery_trip_by_store where trip_id = $1 order by sort_order', [id])),
+    [{ store: 'PriceSmart', cart: 12000, paid: 12500 }, { store: 'Maxi Palí', cart: 4500, paid: 4300 }, { store: null, cart: 400, paid: 450 }]);
+  // A finished list takes no more amounts, by any road.
+  await rejects(as(db, PAU, (tx) => tx.query('insert into public.grocery_trip_store_payments (trip_id, store_id, paid_crc) values ($1, $2, 1)', [id, mas])), /finished/);
+  await rejects(as(db, PAU, (tx) => tx.query('update public.grocery_trip_store_payments set paid_crc = 1')), /permission denied/);
+  await rejects(as(db, PAU, (tx) => tx.query('delete from public.grocery_trip_store_payments')), /permission denied/);
+
+  // A second list, one supermarket only, with the total given too; one without amounts per
+  // supermarket (as the previous app finishes): it counts for no supermarket.
+  const second = await as(db, PAU, (tx) => create(tx));
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_trip_items set checked_at = now() where trip_id = $1 and name = 'Papel'`, [second]));
+  await as(db, PAU, (tx) => finish(tx, second, 11800, [{ store_id: price, paid_crc: 11800 }]));
+  const third = await as(db, PAU, (tx) => create(tx));
+  await as(db, PAU, (tx) => tx.query('select public.grocery_finish_list($1, 9000, null, null, null)', [third]));
+  assert.equal((await as(db, PAU, (tx) => rows(tx, 'select 1 from public.grocery_trip_by_store where trip_id = $1 and paid_crc is not null', [third]))).length, 0);
+
+  const spending = await as(db, DAVID, (tx) => rows(tx,
+    'select month, store_name as store, list_count::int lists, paid_crc::int paid, estimated_crc::int estimated from public.grocery_store_spending order by sort_order'));
+  const month = (await db.query(`select to_char(now() at time zone 'America/Costa_Rica', 'YYYY-MM') m`)).rows[0].m;
+  assert.deepEqual(spending, [
+    { month, store: 'PriceSmart', lists: 2, paid: 24300, estimated: 24000 },
+    { month, store: 'Maxi Palí', lists: 1, paid: 4300, estimated: 4500 },
+    { month, store: null, lists: 1, paid: 450, estimated: 400 },
+  ]);
+
+  await db.query(`insert into auth.users (id, email) values ($1, 'stranger@example.com')`, [STRANGER]);
+  assert.equal((await as(db, STRANGER, (tx) => rows(tx, 'select 1 from public.grocery_trip_store_payments'))).length, 0);
+  assert.equal((await as(db, STRANGER, (tx) => rows(tx, 'select 1 from public.grocery_store_spending'))).length, 0);
+  await rejects(asAnon(db, (tx) => tx.query('select 1 from public.grocery_store_spending')), /permission denied/);
+});

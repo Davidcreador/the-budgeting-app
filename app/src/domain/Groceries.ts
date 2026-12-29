@@ -29,11 +29,23 @@ export const StoreTotal = Schema.Struct({
   checkedCount: Schema.Number,
   totalEstimated: Schema.Number,
   inCart: Schema.Number,
-  leftToBuy: Schema.Number
+  leftToBuy: Schema.Number,
+  /** What was paid there when the list was finished; null = not recorded (always null on the usual list). */
+  paidCrc: Schema.NullOr(Schema.Number)
 })
 export type StoreTotal = typeof StoreTotal.Type
 
 /** Whether the per-supermarket split says anything: at least one line has a supermarket. */
+/** What was paid at one supermarket in one calendar month (grocery_store_spending). `storeName` null = products without one. */
+export const StoreSpending = Schema.Struct({
+  month: Schema.String,
+  storeName: Text,
+  listCount: Schema.Number,
+  paidCrc: Schema.Number,
+  estimatedCrc: Schema.Number
+})
+export type StoreSpending = typeof StoreSpending.Type
+
 export const hasStores = (stores: ReadonlyArray<StoreTotal>): boolean => stores.some((s) => s.storeId !== null)
 
 /**
@@ -219,7 +231,9 @@ export type NewShoppingList = typeof NewShoppingList.Type
 export const FinishInput = Schema.Struct({
   paidCrc: Amount,
   expenseId: Text,
-  newExpense: Schema.NullOr(Schema.Struct({ name: Schema.String, payPeriodId: Schema.String }))
+  newExpense: Schema.NullOr(Schema.Struct({ name: Schema.String, payPeriodId: Schema.String })),
+  /** What was paid at each supermarket (`storeId` null = the products without one); `paidCrc` is then their sum. */
+  paidByStore: Schema.optional(Schema.Array(Schema.Struct({ storeId: Schema.NullOr(Schema.String), paidCrc: Schema.Number })))
 })
 export type FinishInput = typeof FinishInput.Type
 

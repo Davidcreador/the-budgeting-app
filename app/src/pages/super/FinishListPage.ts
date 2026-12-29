@@ -5,13 +5,25 @@
 //     offered too: the amount is ADDED to what it carries, and the screen says what it carries,
 //     what it would carry, and when that goes over its plan (all from grocery_finish_targets)
 //   - not attached (or its month is closed): "No anotar" is chosen; the open expenses are offered
+// With products of two or more supermarkets in the cart there is one receipt per supermarket: the
+// amount of each can be written instead, and the total is their sum. With one supermarket the
+// amount is that supermarket's. Either way it is kept per supermarket (grocery_store_spending).
 // The button says exactly what will happen. The noting itself is grocery_finish_list: an ordinary
 // change of an expense, with its history, refused in a closed month.
 import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
-import { crc, parseColones, typedColones } from "#domain/Format"
-import { FinishInput, type FinishTarget, listPayLabel, payLabel, type ShoppingList, type ShoppingListDetail, unpricedText } from "#domain/Groceries"
+import { colonesField, crc, parseColones, typedColones } from "#domain/Format"
+import {
+  FinishInput,
+  type FinishTarget,
+  listPayLabel,
+  payLabel,
+  type ShoppingList,
+  type ShoppingListDetail,
+  type StoreTotal,
+  unpricedText
+} from "#domain/Groceries"
 import { GetShoppingList, ListFinishTargets } from "#queries/GroceryQueries"
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -26,6 +38,8 @@ const NEW = "new"
 
 export const FinishListMessage = UiSchema.TaggedEnum({
   UpdatedPaid: { value: Schema.String },
+  /** `store`: the supermarket's id, "none" for the products without one. */
+  UpdatedStorePaid: { store: Schema.String, value: Schema.String },
   /** "none", "new" or an expense id. */
   ChoseTarget: { choice: Schema.String },
   UpdatedNewName: { value: Schema.String },
@@ -58,6 +72,8 @@ const FinishDef = Html.component({
   props: Schema.Struct({ listId: Schema.String }),
   model: Schema.Struct({
     paid: Schema.String,
+    /** Amounts written per supermarket; while any is written, `paid` is their sum. */
+    storePaid: Schema.Array(Schema.Struct({ store: Schema.String, value: Schema.String })),
     /** null = nothing chosen by hand: the suggested one. */
     choice: Schema.NullOr(Schema.String),
     /** null = the list's name. */
@@ -83,6 +99,33 @@ export const paidHint = (paid: number | undefined, estimated: number): string =>
     : paid > estimated
     ? `${crc(paid - estimated)} más que el estimado.`
     : `${crc(estimated - paid)} menos que el estimado.`
+
+const NO_STORE = "none"
+const storeKey = (s: StoreTotal) => s.storeId ?? NO_STORE
+
+/** The supermarkets with something in the cart: the receipts there are to pay. */
+export const receipts = (detail: ShoppingListDetail): ReadonlyArray<StoreTotal> =>
+  detail.stores.some((s) => s.storeId !== null) ? detail.stores.filter((s) => s.checkedCount > 0) : []
+
+/** The amounts written per supermarket, for the receipts there are. */
+const writtenByStore = (model: Model, detail: ShoppingListDetail) =>
+  receipts(detail).flatMap((s) => {
+    const paid = parseColones(model.storePaid.find((p) => p.store === storeKey(s))?.value ?? "")
+    return paid === undefined ? [] : [{ storeId: s.storeId, paidCrc: paid }]
+  })
+
+/**
+ * What is sent per supermarket: the amounts written; with one supermarket in the cart, the whole
+ * amount is its own; otherwise nothing.
+ */
+export const paidByStore = (model: Model, detail: ShoppingListDetail): ReadonlyArray<{ readonly storeId: string | null; readonly paidCrc: number }> => {
+  const groups = receipts(detail)
+  const written = writtenByStore(model, detail)
+  const paid = parseColones(model.paid)
+  if (groups.length >= 2) return written
+  const only = groups[0]
+  return only !== undefined && only.storeId !== null && paid !== undefined ? [{ storeId: only.storeId, paidCrc: paid }] : []
+}
 
 /** What is chosen: by hand, or the suggested one (the food expense of the list's split). */
 const choiceOf = (model: Model, targets: ReadonlyArray<FinishTarget>): string =>
@@ -166,6 +209,9 @@ const Content = FinishDef.fragment((h, model: Model, detail: ShoppingListDetail)
   const paid = parseColones(model.paid)
   const chosen = choiceOf(model, targets)
   const target = targets.find((t) => t.expenseId === chosen)
+  const groups = receipts(detail)
+  const summed = groups.length >= 2 && model.storePaid.some((p) => p.value !== "")
+  const only = groups.length === 1 && groups[0]?.storeId !== null ? groups[0] : undefined
   const names = missing.slice(0, NAMES_SHOWN).map((i) => i.name).join(", ") +
     (missing.length > NAMES_SHOWN ? ` y ${missing.length - NAMES_SHOWN} más` : "")
   return h.form.class("stack").attr("aria-label", "Terminar compra").attr("novalidate", "").on("submit", FinishListMessage.SubmittedForm()).children(
@@ -176,6 +222,27 @@ const Content = FinishDef.fragment((h, model: Model, detail: ShoppingListDetail)
       ),
       list.unpricedCount > 0 && h.span.class("small muted").children(`El estimado no incluye ${unpricedText(list.unpricedCount)}.`)
     ),
+    groups.length >= 2 &&
+      h.div.class("field store-paid").attr("role", "group").attr("aria-label", "Pagado en cada supermercado (opcional)")
+        .attr("data-testid", "store-paid").children(
+          h.span.class("field__label").attr("aria-hidden", "true").children("Pagado en cada supermercado (opcional)"),
+          h.span.class("small muted").children("Un monto por recibo. El total se suma solo."),
+          ...groups.map((s) =>
+            h.div.key(storeKey(s)).class("store-paid__row", `store--${s.storeColor ?? "none"}`).children(
+              h.span.class("store-totals__swatch").attr("aria-hidden", "true"),
+              TextField(h, {
+                id: `pagado-${storeKey(s)}`,
+                label: `${s.storeName ?? "Sin supermercado"} (₡)`,
+                value: model.storePaid.find((p) => p.store === storeKey(s))?.value ?? "",
+                placeholder: "0",
+                inputMode: "numeric",
+                disabled: model.busy,
+                hint: `Estimado: ${crc(s.inCart)}`,
+                onInput: (value) => FinishListMessage.UpdatedStorePaid({ store: storeKey(s), value: typedColones(value) })
+              })
+            )
+          )
+        ),
     TextField(h, {
       id: "pagado",
       label: "¿Cuánto pagó en caja? (opcional)",
@@ -183,8 +250,12 @@ const Content = FinishDef.fragment((h, model: Model, detail: ShoppingListDetail)
       placeholder: "0",
       inputMode: "numeric",
       big: true,
-      disabled: model.busy,
-      hint: paidHint(paid, list.inCart),
+      disabled: model.busy || summed,
+      hint: summed
+        ? `Suma de los supermercados. ${paidHint(paid, list.inCart)}`
+        : only !== undefined && paid !== undefined
+        ? `${paidHint(paid, list.inCart)} Queda anotado en ${only.storeName}.`
+        : paidHint(paid, list.inCart),
       onInput: (value) => FinishListMessage.UpdatedPaid({ value: typedColones(value) })
     }),
     paid !== undefined && AsyncResult.isSuccess(h.queries.targets) && Targets(h, model, list, targets),
@@ -205,9 +276,16 @@ const Content = FinishDef.fragment((h, model: Model, detail: ShoppingListDetail)
 })
 
 export const FinishListPageNoDeps = FinishDef.make({
-  init: () => ({ paid: "", choice: null, newName: null, showAll: false, busy: false, error: null }),
+  init: () => ({ paid: "", storePaid: [], choice: null, newName: null, showAll: false, busy: false, error: null }),
   update: {
-    UpdatedPaid: ($, { value }) => $.evolve({ paid: value, error: null }),
+    UpdatedPaid: ($, { value }) =>
+      $.model.storePaid.some((p) => p.value !== "") ? $.model : $.evolve({ paid: value, error: null }),
+    UpdatedStorePaid: ($, { store, value }) => {
+      const storePaid = [...$.model.storePaid.filter((p) => p.store !== store), { store, value }]
+      const amounts = storePaid.flatMap((p) => parseColones(p.value) ?? [])
+      // With nothing written per supermarket any more, the total is free to type again.
+      return $.evolve({ storePaid, paid: amounts.length === 0 ? "" : colonesField(amounts.reduce((a, b) => a + b, 0)), error: null })
+    },
     ChoseTarget: ($, { choice }) => $.evolve({ choice, error: null }),
     UpdatedNewName: ($, { value }) => $.evolve({ newName: value, error: null }),
     ClickedShowAll: ($) => $.evolve({ showAll: true }),
@@ -219,13 +297,16 @@ export const FinishListPageNoDeps = FinishDef.make({
       const choice = choiceOf($.model, AsyncResult.isSuccess(targets) ? targets.value : [])
       const name = ($.model.newName ?? list.name).trim()
       if (choice === NEW && (name === "" || list.payPeriodId === null)) return $.model
+      const byStore = paidByStore($.model, detail.value)
+      const split = receipts(detail.value).length >= 2 && byStore.length > 0
       return $.evolve({ busy: true, error: null }).run(
         FinishShoppingList.make({
           listId: $.props.listId,
           input: {
-            paidCrc: parseColones($.model.paid) ?? null,
+            paidCrc: split ? byStore.reduce((sum, p) => sum + p.paidCrc, 0) : parseColones($.model.paid) ?? null,
             expenseId: choice === NONE || choice === NEW ? null : choice,
-            newExpense: choice === NEW && list.payPeriodId !== null ? { name, payPeriodId: list.payPeriodId } : null
+            newExpense: choice === NEW && list.payPeriodId !== null ? { name, payPeriodId: list.payPeriodId } : null,
+            ...(byStore.length > 0 ? { paidByStore: byStore } : {})
           }
         })
       )

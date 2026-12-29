@@ -446,7 +446,7 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     ])
     await run(backend.finishShoppingList("t1", { paidCrc: 100, expenseId: null, newExpense: { name: "Súper", payPeriodId: "p15" } }))
     expect(sent("grocery_finish_list")).toEqual([
-      { p_list_id: "t1", p_paid_crc: 100, p_expense_id: null, p_new_expense_name: "Súper", p_new_pay_period_id: "p15" }
+      { p_list_id: "t1", p_paid_crc: 100, p_expense_id: null, p_new_expense_name: "Súper", p_new_pay_period_id: "p15", p_paid_by_store: null }
     ])
     await run(backend.suggestProducts("t1", "ca"))
     await run(backend.listMonthShoppingLists(MONTH))

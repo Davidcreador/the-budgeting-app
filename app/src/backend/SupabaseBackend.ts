@@ -42,6 +42,7 @@ import {
   toPayPeriodChoice,
   toProductSuggestion,
   toGroceryStore,
+  toStoreSpending,
   toShoppingList,
   toShoppingListDetail,
   toShoppingOverview,
@@ -332,8 +333,8 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
     const sendWaiting = Effect.suspend(() => (cache.browserOffline() ? Effect.void : Effect.ignore(flushTicks)))
     const myName = Effect.orElseSucceed(Effect.flatMap(currentSession, userOf), () => Option.none<User>())
       .pipe(Effect.map(Option.match({ onNone: () => null, onSome: (u: User) => u.name })))
-    // "v2": copies kept before supermarkets have no per-supermarket split.
-    const listCopy = (listId: string) => `shopping-list:v2:${listId}`
+    // "v3": copies kept before have no per-supermarket split, or no amount paid in it.
+    const listCopy = (listId: string) => `shopping-list:v3:${listId}`
     const readShoppingList = (listId: string) =>
       Effect.all({
         list: run<Row>(() => client.from("grocery_lists").select("*").eq("list_id", listId).single()),
@@ -787,6 +788,9 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
           stores: run<ReadonlyArray<Row>>(() => client.from("grocery_list_by_store").select("*"))
         }, { concurrency: "unbounded" }).pipe(Effect.map(({ items, stores, summary }) => toUsualList(items, summary[0], stores)))
       ),
+      listStoreSpending: run<ReadonlyArray<Row>>(() =>
+        client.from("grocery_store_spending").select("*").order("month", { ascending: false }).order("sort_order"))
+        .pipe(Effect.map((rows) => rows.map(toStoreSpending))),
       listGroceryStores: cache.cached(
         "grocery-stores",
         run<ReadonlyArray<Row>>(() => client.from("grocery_stores").select("*").eq("active", true).order("sort_order").order("name"))

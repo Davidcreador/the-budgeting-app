@@ -50,6 +50,7 @@ import {
   toPayPeriodChoice,
   toProductSuggestion,
   toGroceryStore,
+  toStoreSpending,
   toShoppingList,
   toShoppingListDetail,
   toShoppingOverview,
@@ -699,6 +700,11 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
           await json(tx, "select to_jsonb(g) as j from public.grocery_list_items g where g.active order by g.sort_order, g.created_at"),
           (await json(tx, "select to_jsonb(s) as j from public.grocery_lists_summary s"))[0],
           await json(tx, "select to_jsonb(s) as j from public.grocery_list_by_store s")
+        )
+      ),
+      listStoreSpending: asUser((tx) =>
+        json(tx, "select to_jsonb(s) as j from public.grocery_store_spending s order by s.month desc, s.sort_order").then((rows) =>
+          rows.map(toStoreSpending)
         )
       ),
       listGroceryStores: asUser((tx) =>

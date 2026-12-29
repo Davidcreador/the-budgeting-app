@@ -272,9 +272,15 @@ Where each product is bought, so a list can be read (and added up) one supermark
   columns added at the end), `grocery_list_by_store` and `grocery_trip_by_store` (per supermarket: lines, in the cart,
   estimate, estimate of the cart, left to buy; `store_id` null = lines without a supermarket). Their sums equal
   `grocery_lists_summary.usual_total` and the totals of `grocery_lists`.
-- Not stored: what was paid per supermarket. A finished list has one paid amount; per supermarket there is only the
-  estimate of what was bought.
-- The previous app keeps working: `grocery_add_to_list` with its six arguments resolves to the new function, and the
+- **Paid per supermarket** (migration `20261229000200_grocery_store_payments.sql`): `grocery_trip_store_payments`
+  (list, supermarket or null, `paid_crc`), written only by `grocery_finish_list(…, p_paid_by_store)`, a JSON array of
+  `{"store_id", "paid_crc"}`. The list's `paid_crc` is their sum (a total given as well must agree); a supermarket must
+  have products on the list; rows are never changed or deleted, and a finished list takes no more.
+  `grocery_trip_by_store.paid_crc` (null = not written) and `grocery_store_spending` (calendar month in Costa Rica,
+  supermarket: lists, paid, estimate of what was bought) read it. A list finished with one total and several
+  supermarkets is in neither.
+- The previous app keeps working: `grocery_add_to_list` with its six arguments and `grocery_finish_list` with its five
+  resolve to the new functions, and the
   columns it reads are unchanged.
 
 ## Notes (migration `20261208000100_notes.sql`)

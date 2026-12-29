@@ -3,7 +3,7 @@
 // the estimate is split per supermarket: on the usual list, on an open list and on a finished one.
 // Production build, LocalBackend; screen AND database checked. Screenshots: docs/evidence/phase-13/.
 import type { Page } from "@playwright/test"
-import { collectErrors, expect, localCall, localSql, shotIn, signInAs, test } from "./fixtures.ts"
+import { collectErrors, createDecember, expect, localCall, localSql, shotIn, signInAs, test } from "./fixtures.ts"
 import { h1, newList, seedUsual } from "./lists.ts"
 
 const shot = shotIn("phase-13")
@@ -136,5 +136,80 @@ test("a product's supermarket: chosen once on the usual list, it colours the lin
   await page.getByRole("button", { name: "Agregar", exact: true }).click()
   await expect(usual(page, "Detergente").getByTestId("grocery-store")).toHaveText("PriceSmart")
   await expect(amount(page, "PriceSmart")).toHaveText("₡27.900")
+  expect(errors).toEqual([])
+})
+
+test("finishing with two supermarkets in the cart: one amount per receipt, the total is their sum, and it is kept per supermarket", async ({ page }) => {
+  const errors = collectErrors(page)
+  await createDecember(page)
+  const stores = await localCall(page, "listGroceryStores") as ReadonlyArray<{ id: string; name: string }>
+  const id = (name: string) => stores.find((s) => s.name === name)!.id
+  for (const [name, quantity, unitPriceCrc, storeId] of [
+    ["Papel higiénico", "2", 6000, id("PriceSmart")], ["Pollo", "1", 9000, id("PriceSmart")], ["Arroz", "3", 1500, id("Maxi Palí")], ["Sal", null, 400, null]
+  ] as const) await localCall(page, "addUsualProduct", { name, quantity, unitPriceCrc, note: null, storeId })
+  const [pay] = await localSql<{ id: string }>(page, "select id from public.pay_periods where slot = 15")
+  const start = async (name: string, payPeriodId: string | null, inCart: ReadonlyArray<string>) => {
+    const list = await localCall(page, "createShoppingList", { name, payPeriodId, from: "usual", copyOf: null }) as string
+    for (const l of await localSql<{ id: string }>(page, "select id from public.grocery_trip_items where trip_id = $1 and name = any ($2)", [list, inCart])) {
+      await localCall(page, "setLineChecked", l.id, true)
+    }
+    return list
+  }
+  const paid = page.getByRole("textbox", { name: "¿Cuánto pagó en caja? (opcional)" })
+  const receipt = (name: string) => page.getByRole("textbox", { name: `${name} (₡)` })
+
+  // Three receipts: PriceSmart, Maxi Palí and what has no supermarket.
+  const list = await start("Quincena", pay!.id, ["Papel higiénico", "Arroz", "Sal"])
+  await page.goto(`./?local=1#/super/${list}/terminar`)
+  await expect(page.getByTestId("store-paid").getByRole("textbox")).toHaveCount(3)
+  await expect(page.getByTestId("store-paid")).toContainText("Estimado: ₡12.000")
+  await receipt("PriceSmart").fill("12500")
+  await expect(paid).toHaveValue("12.500")
+  await expect(paid).toBeDisabled()
+  await receipt("Maxi Palí").fill("4300")
+  await expect(paid).toHaveValue("16.800")
+  await expect(page.getByText("Suma de los supermercados. ₡100 menos que el estimado.")).toBeVisible()
+  // Emptied, the total can be typed again; written again, it is the sum again.
+  await receipt("PriceSmart").fill("")
+  await receipt("Maxi Palí").fill("")
+  await expect(paid).toBeEnabled()
+  await expect(paid).toHaveValue("")
+  await receipt("PriceSmart").fill("12500")
+  await receipt("Maxi Palí").fill("4300")
+  await expect(page.getByTestId("finish-submit")).toHaveText("Terminar y anotar en Comida")
+  await shot(page, "05-finish-per-supermarket")
+  await page.getByTestId("finish-submit").click()
+
+  // The finished list says what was paid in each; the one left empty says so.
+  await expect(page.getByTestId("finished-paid")).toHaveText("₡16.800")
+  await expect(page.getByTestId("store-totals-kind")).toHaveText("Pagado")
+  await expect(amount(page, "PriceSmart")).toHaveText("₡12.500")
+  await expect(total(page, "PriceSmart")).toContainText("1 de 2 comprados · estimado ₡12.000")
+  await expect(amount(page, "Maxi Palí")).toHaveText("₡4.300")
+  await expect(amount(page, "Sin supermercado")).toHaveText("Sin anotar")
+  await shot(page, "06-finished-paid-per-supermarket")
+  expect(await localSql(page, `select s.name store, p.paid_crc::int paid from public.grocery_trip_store_payments p
+                               left join public.grocery_stores s on s.id = p.store_id where p.trip_id = $1 order by s.sort_order`, [list]))
+    .toEqual([{ store: "PriceSmart", paid: 12500 }, { store: "Maxi Palí", paid: 4300 }])
+  expect(await localSql(page, "select actual_amount_crc::int paid from public.expenses where name = 'Comida' and pay_period_id = $1", [pay!.id]))
+    .toEqual([{ paid: 16800 }])
+
+  // One supermarket in the cart: one amount, and it is that supermarket's.
+  const second = await start("Solo PriceSmart", null, ["Papel higiénico"])
+  await page.goto(`./?local=1#/super/${second}/terminar`)
+  await expect(page.getByTestId("store-paid")).toHaveCount(0)
+  await paid.fill("11800")
+  await expect(page.getByText("₡200 menos que el estimado. Queda anotado en PriceSmart.")).toBeVisible()
+  await page.getByTestId("finish-submit").click()
+  await expect(amount(page, "PriceSmart")).toHaveText("₡11.800")
+
+  // Per month and supermarket, for later.
+  expect(await localSql(page, "select store_name store, list_count::int lists, paid_crc::int paid, estimated_crc::int estimated from public.grocery_store_spending order by sort_order"))
+    .toEqual([
+      { store: "PriceSmart", lists: 2, paid: 24300, estimated: 24000 },
+      { store: "Maxi Palí", lists: 1, paid: 4300, estimated: 4500 }
+    ])
+  expect((await localCall(page, "listStoreSpending") as ReadonlyArray<{ storeName: string | null; paidCrc: number }>).map((s) => [s.storeName, s.paidCrc]))
+    .toEqual([["PriceSmart", 24300], ["Maxi Palí", 4300]])
   expect(errors).toEqual([])
 })
