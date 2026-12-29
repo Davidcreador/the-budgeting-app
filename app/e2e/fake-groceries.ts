@@ -14,7 +14,10 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const FIXED = "2026-11-30T21:41:00+00:00"
 type Row = Record<string, unknown>
 
-const TABLES = new Set(["grocery_lists", "grocery_lists_summary", "grocery_trip_list", "grocery_items", "grocery_pay_period_choices"])
+const TABLES = new Set([
+  "grocery_lists", "grocery_lists_summary", "grocery_trip_list", "grocery_items", "grocery_pay_period_choices",
+  "grocery_stores", "grocery_list_items", "grocery_list_by_store", "grocery_trip_by_store"
+])
 const RPCS = new Set(["month_grocery_lists", "grocery_suggestions", "grocery_finish_targets", "trip_notes"])
 
 export const groceryDb = async () => {

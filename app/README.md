@@ -315,6 +315,11 @@ visiting a screen**; keep it that way. Rules and reads: `docs/data-model.md` ›
 - **Names in code**: `ShoppingList` (summary), `ShoppingLine`, `ShoppingListDetail` in `domain/Groceries.ts`; the usual list
   is `UsualList` / `UsualProduct`. The database keeps `grocery_trips` / `grocery_trip_items`; notes keep the scope
   `{ kind: "trip", tripId }`. On screen: "lista", "compra", "la lista de siempre", "Pago 30"; never "viaje".
+- **Supermarkets** (evidence `docs/evidence/phase-13/`): each product has a supermarket or none (`ProductInput.storeId`:
+  left out = keep, null = none). `components/GroceryStores.ts` draws the row colour (`store--<color>` classes in
+  `components.css`, keyed by `grocery_stores.color`), the tag with the name and the "Por supermercado" card; the
+  drop-down is `SelectField` on `ProductPage`. `UsualList.stores` and `ShoppingListDetail.stores` come from the
+  database's per-supermarket views; `applyPendingTicks` redoes them for ticks kept without signal.
 - **Screens** (`pages/super/`): `GroceriesPage` (`#/super`: open lists, last finished, the rest), `NewListPage`
   (`/nueva`; the button that says how to start creates the list), `ShoppingListPage` (`/:listId`, in its three states),
   `EditListPage` (`/:listId/editar`: name, split, delete), `FinishListPage` (`/:listId/terminar`), `ProductPage` (a line,

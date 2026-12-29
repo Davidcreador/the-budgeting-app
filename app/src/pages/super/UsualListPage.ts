@@ -10,6 +10,7 @@ import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Alert, ChevronIcon, Loading, Page, PageHeader, PlusIcon, TextLink } from "#components/Ui"
+import { storeRowClass, StoreTag, StoreTotals } from "#components/GroceryStores"
 import { AppRoute } from "../../routes.ts"
 
 export const UsualListPageNoDeps = Html.component({
@@ -45,15 +46,16 @@ export const UsualListPageNoDeps = Html.component({
               value.unpricedCount > 0 &&
                 h.span.class("small muted").attr("data-testid", "usual-unpriced").children(`+ ${unpricedText(value.unpricedCount)}`)
             ),
+            StoreTotals(h, "list", value.stores),
             h.div.class("rows").attr("data-testid", "usual-list").children(
               value.items.length === 0 &&
                 h.p.class("muted small row").attr("data-testid", "usual-empty").children("Todavía no hay productos en la lista."),
               ...value.items.map((item) =>
-                h.a.key(item.id).class("row row__link").attr("data-testid", "usual-product")
+                h.a.key(item.id).class("row row__link", storeRowClass(item)).attr("data-testid", "usual-product")
                   .attr("href", AppRoute.UsualProduct.href({ params: { itemId: item.id } }))
                   .children(
                     h.span.class("grocery-name").children(
-                      h.span.class("row__name").children(item.name),
+                      h.span.class("row__name").children(item.name, h.span.class("row__tags").children(StoreTag(h, item))),
                       item.quantity !== null && h.span.class("small muted").attr("data-testid", "line-detail").children(quantityText(item)),
                       item.note !== null && h.span.class("grocery-note").attr("data-testid", "line-note").children(item.note)
                     ),
@@ -67,7 +69,7 @@ export const UsualListPageNoDeps = Html.component({
               h.a.class("add-link").attr("href", AppRoute.NewUsualProduct.href()).children(PlusIcon(h), "Agregar producto")
             ),
             h.span.class("small muted center").children(
-              "Toque un producto para cambiar la cantidad o el precio, o para quitarlo de la lista."
+              "Toque un producto para cambiar la cantidad, el precio o el supermercado, o para quitarlo de la lista."
             )
           )
       })

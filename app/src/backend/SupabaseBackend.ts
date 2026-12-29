@@ -41,6 +41,7 @@ import {
   toFinishTarget,
   toPayPeriodChoice,
   toProductSuggestion,
+  toGroceryStore,
   toShoppingList,
   toShoppingListDetail,
   toShoppingOverview,
@@ -331,13 +332,15 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
     const sendWaiting = Effect.suspend(() => (cache.browserOffline() ? Effect.void : Effect.ignore(flushTicks)))
     const myName = Effect.orElseSucceed(Effect.flatMap(currentSession, userOf), () => Option.none<User>())
       .pipe(Effect.map(Option.match({ onNone: () => null, onSome: (u: User) => u.name })))
-    const listCopy = (listId: string) => `shopping-list:${listId}`
+    // "v2": copies kept before supermarkets have no per-supermarket split.
+    const listCopy = (listId: string) => `shopping-list:v2:${listId}`
     const readShoppingList = (listId: string) =>
       Effect.all({
         list: run<Row>(() => client.from("grocery_lists").select("*").eq("list_id", listId).single()),
         lines: run<ReadonlyArray<Row>>(() =>
-          client.from("grocery_trip_list").select("*").eq("trip_id", listId).order("sort_order").order("created_at"))
-      }, { concurrency: "unbounded" }).pipe(Effect.map(({ lines, list }) => toShoppingListDetail(list, lines)))
+          client.from("grocery_trip_list").select("*").eq("trip_id", listId).order("sort_order").order("created_at")),
+        stores: run<ReadonlyArray<Row>>(() => client.from("grocery_trip_by_store").select("*").eq("trip_id", listId))
+      }, { concurrency: "unbounded" }).pipe(Effect.map(({ lines, list, stores }) => toShoppingListDetail(list, lines, stores)))
     const readShoppingOverview = Effect.gen(function*() {
       const { last, open, summary } = yield* Effect.all({
         open: run<ReadonlyArray<Row>>(() => client.from("grocery_lists").select("*").eq("state", "open").order("list_position")),
@@ -349,10 +352,15 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       // in a store without signal, even one that was not opened before.
       if (open.length > 0) {
         yield* Effect.ignore(Effect.gen(function*() {
-          const lines = yield* run<ReadonlyArray<Row>>(() =>
-            client.from("grocery_trip_list").select("*").in("trip_id", open.map((l) => l.list_id)).order("sort_order").order("created_at"))
+          const ids = open.map((l) => l.list_id)
+          const { lines, stores } = yield* Effect.all({
+            lines: run<ReadonlyArray<Row>>(() =>
+              client.from("grocery_trip_list").select("*").in("trip_id", ids).order("sort_order").order("created_at")),
+            stores: run<ReadonlyArray<Row>>(() => client.from("grocery_trip_by_store").select("*").in("trip_id", ids))
+          }, { concurrency: "unbounded" })
+          const of = (all: ReadonlyArray<Row>, l: Row) => all.filter((r) => r.trip_id === l.list_id)
           for (const l of open) {
-            yield* cache.keep(listCopy(String(l.list_id)), toShoppingListDetail(l, lines.filter((i) => i.trip_id === l.list_id)))
+            yield* cache.keep(listCopy(String(l.list_id)), toShoppingListDetail(l, of(lines, l), of(stores, l)))
           }
         }))
       }
@@ -771,12 +779,18 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
           Effect.andThen(flushTicks, run<unknown>(() => client.rpc("grocery_finish_list", finishListParams(listId, input))).pipe(Effect.asVoid))
         ),
       getUsualList: cache.cached(
-        "usual-list",
+        "usual-list:v2",
         Effect.all({
           items: run<ReadonlyArray<Row>>(() =>
-            client.from("grocery_items").select("*").eq("active", true).order("sort_order").order("created_at")),
-          summary: run<ReadonlyArray<Row>>(() => client.from("grocery_lists_summary").select("*"))
-        }, { concurrency: "unbounded" }).pipe(Effect.map(({ items, summary }) => toUsualList(items, summary[0])))
+            client.from("grocery_list_items").select("*").eq("active", true).order("sort_order").order("created_at")),
+          summary: run<ReadonlyArray<Row>>(() => client.from("grocery_lists_summary").select("*")),
+          stores: run<ReadonlyArray<Row>>(() => client.from("grocery_list_by_store").select("*"))
+        }, { concurrency: "unbounded" }).pipe(Effect.map(({ items, stores, summary }) => toUsualList(items, summary[0], stores)))
+      ),
+      listGroceryStores: cache.cached(
+        "grocery-stores",
+        run<ReadonlyArray<Row>>(() => client.from("grocery_stores").select("*").eq("active", true).order("sort_order").order("name"))
+          .pipe(Effect.map((rows) => rows.map(toGroceryStore)))
       ),
       addUsualProduct: (input) =>
         write(

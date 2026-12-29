@@ -49,6 +49,7 @@ import {
   toFinishTarget,
   toPayPeriodChoice,
   toProductSuggestion,
+  toGroceryStore,
   toShoppingList,
   toShoppingListDetail,
   toShoppingOverview,
@@ -247,6 +248,8 @@ const scalar = async <A>(tx: Tx, sql: string, params: ReadonlyArray<unknown> = [
 }
 
 /** select public.<fn>(name => value, ...): the same parameters by name PostgREST gets. */
+const STORES_OF_LIST = "select to_jsonb(s) as j from public.grocery_trip_by_store s where s.trip_id = $1"
+
 const callByName = <A = unknown>(tx: Tx, fn: string, params: Record<string, unknown>): Promise<A> =>
   scalar<A>(tx, `select public.${fn}(${Object.keys(params).map((k, i) => `${k} => $${i + 1}`).join(", ")}) as v`, Object.values(params))
 
@@ -645,7 +648,8 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
               tx,
               "select to_jsonb(i) as j from public.grocery_trip_list i where i.trip_id = $1 order by i.sort_order, i.created_at",
               [listId]
-            )
+            ),
+            await json(tx, STORES_OF_LIST, [listId])
           )
         ),
       listPayPeriodChoices: asUser((tx) =>
@@ -692,8 +696,14 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         write("grocery_trips", (tx) => callByName(tx, "grocery_finish_list", finishListParams(listId, input))).pipe(Effect.asVoid),
       getUsualList: asUser(async (tx) =>
         toUsualList(
-          await json(tx, "select to_jsonb(g) as j from public.grocery_items g where g.active order by g.sort_order, g.created_at"),
-          (await json(tx, "select to_jsonb(s) as j from public.grocery_lists_summary s"))[0]
+          await json(tx, "select to_jsonb(g) as j from public.grocery_list_items g where g.active order by g.sort_order, g.created_at"),
+          (await json(tx, "select to_jsonb(s) as j from public.grocery_lists_summary s"))[0],
+          await json(tx, "select to_jsonb(s) as j from public.grocery_list_by_store s")
+        )
+      ),
+      listGroceryStores: asUser((tx) =>
+        json(tx, "select to_jsonb(s) as j from public.grocery_stores s where s.active order by s.sort_order, s.name").then((rows) =>
+          rows.map(toGroceryStore)
         )
       ),
       addUsualProduct: (input) => {
@@ -701,9 +711,9 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         return write("grocery_items", (tx) =>
           scalar<string>(
             tx,
-            `insert into public.grocery_items (name, quantity, unit_price_crc, note, sort_order)
-             values ($1, $2, $3, $4, coalesce((select max(sort_order) + 1 from public.grocery_items), 1)) returning id as v`,
-            [c.name, c.quantity, c.unit_price_crc, c.note]
+            `insert into public.grocery_items (name, quantity, unit_price_crc, note, store_id, sort_order)
+             values ($1, $2, $3, $4, $5, coalesce((select max(sort_order) + 1 from public.grocery_items), 1)) returning id as v`,
+            [c.name, c.quantity, c.unit_price_crc, c.note, c.store_id ?? null]
           ))
       },
       updateUsualProduct: (itemId, input) =>

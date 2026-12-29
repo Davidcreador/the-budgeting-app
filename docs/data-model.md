@@ -254,6 +254,29 @@ say "trip" where they did; the screens never do.
 
 Tests: `supabase/tests/grocery-lists.test.mjs` (11); `groceries.test.mjs`, unchanged, is the previous app's calls.
 
+### Supermarkets (migration `20261229000100_grocery_stores.sql`)
+
+Where each product is bought, so a list can be read (and added up) one supermarket at a time.
+
+- `grocery_stores`: `name` (unique, case and spaces ignored), `color` (a key of the app's palette: blue, amber, rose,
+  green, violet), `active`, `sort_order`. Seeded with PriceSmart (blue), Maxi Palí (amber) and Más x Menos (rose). The
+  household can read, add and change them; nobody deletes one (`active = false` hides it from the drop-down).
+- `grocery_items.store_id` (the usual list: where it is bought "from now on") and `grocery_trip_items.store_id` (a line
+  of a list). Both optional; no supermarket is a valid answer.
+- A list takes the supermarkets when it is made: `grocery_create_list` copies them from the usual list or from the list
+  it copies. `grocery_add_to_list(…, p_store_id)` takes one; by name only, the supermarket the product is known by
+  (`grocery_known_products.store_id`) comes with its quantity and price.
+- Changing a usual product's supermarket reaches the lines of **open** lists that still had the old one (trigger
+  `grocery_items_store_follow`). A line moved by hand on one list stays; finished and deleted lists never change.
+- Read: `grocery_list_items` (usual products with `store_name`, `store_color`), `grocery_trip_list` (the same three
+  columns added at the end), `grocery_list_by_store` and `grocery_trip_by_store` (per supermarket: lines, in the cart,
+  estimate, estimate of the cart, left to buy; `store_id` null = lines without a supermarket). Their sums equal
+  `grocery_lists_summary.usual_total` and the totals of `grocery_lists`.
+- Not stored: what was paid per supermarket. A finished list has one paid amount; per supermarket there is only the
+  estimate of what was bought.
+- The previous app keeps working: `grocery_add_to_list` with its six arguments resolves to the new function, and the
+  columns it reads are unchanged.
+
 ## Notes (migration `20261208000100_notes.sql`)
 
 Each note is its own row, shown as a paper note on the Mes board or the Súper board.

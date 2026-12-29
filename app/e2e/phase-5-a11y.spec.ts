@@ -110,9 +110,11 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
   }
   // Súper (phase 11): the usual list; an open list attached to a split, half done, with an unpriced
   // product and a long name; a finished one noted on Comida; a deleted one.
-  await localCall(page, "addUsualProduct", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa" })
-  await localCall(page, "addUsualProduct", { name: "Papel higiénico de doble hoja", quantity: "12", unitPriceCrc: 1650, note: null })
-  await localCall(page, "addUsualProduct", { name: "Sal", quantity: null, unitPriceCrc: null, note: null })
+  // Supermarkets (phase 13): one line in each of the three colours, so tints and tags are checked.
+  const stores = await localCall(page, "listGroceryStores") as ReadonlyArray<{ id: string }>
+  await localCall(page, "addUsualProduct", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa", storeId: stores[0]!.id })
+  await localCall(page, "addUsualProduct", { name: "Papel higiénico de doble hoja", quantity: "12", unitPriceCrc: 1650, note: null, storeId: stores[1]!.id })
+  await localCall(page, "addUsualProduct", { name: "Sal", quantity: null, unitPriceCrc: null, note: null, storeId: stores[2]!.id })
   const [pay] = await localSql<{ id: string }>(page, "select id from public.pay_periods where slot = 15")
   const start = (name: string, payPeriodId: string | null) =>
     localCall(page, "createShoppingList", { name, payPeriodId, from: "usual", copyOf: null }) as Promise<string>

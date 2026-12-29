@@ -442,7 +442,7 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     expect(sent("grocery_create_list")).toEqual([{ p_name: "Fiesta", p_pay_period_id: "p15", p_from: "copy", p_copy_of: "t1" }])
     await run(backend.addToShoppingList("t1", { name: " Leche ", quantity: " ", unitPriceCrc: 5400, note: " sin lactosa " }, true))
     expect(sent("grocery_add_to_list")).toEqual([
-      { p_list_id: "t1", p_name: "Leche", p_quantity: null, p_unit_price_crc: 5400, p_note: "sin lactosa", p_always: true }
+      { p_list_id: "t1", p_name: "Leche", p_quantity: null, p_unit_price_crc: 5400, p_note: "sin lactosa", p_always: true, p_store_id: null }
     ])
     await run(backend.finishShoppingList("t1", { paidCrc: 100, expenseId: null, newExpense: { name: "Súper", payPeriodId: "p15" } }))
     expect(sent("grocery_finish_list")).toEqual([
@@ -481,14 +481,19 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
   })
 
   it("applyPendingTicks redoes the counts and sums from the lines, only for the ticks of that list", () => {
-    const line = (id: string, sortOrder: number, priceCrc: number | null, checkedByName: string | null) =>
-      ({ id, listId: "t", itemId: null, name: id, quantity: null, note: null, unitPriceCrc: priceCrc, priceCrc, checkedAt: checkedByName === null ? null : "2026-11-30T21:05:00Z", checkedByName, sortOrder })
-    const detail = toShoppingListDetail({ list_id: "t", name: "T", state: "open", item_count: 3, checked_count: 1, unpriced_count: 1, total_estimated: 600, in_cart: 100, left_to_buy: 500 }, [])
-    const list = { ...detail, items: [line("x", 1, 100, "Pau"), line("y", 2, 500, null), line("z", 3, null, null)] }
+    const line = (id: string, sortOrder: number, priceCrc: number | null, checkedByName: string | null, storeId: string | null = null) =>
+      ({ id, listId: "t", itemId: null, name: id, quantity: null, note: null, storeId, storeName: storeId === null ? null : "PriceSmart", storeColor: storeId === null ? null : "blue", unitPriceCrc: priceCrc, priceCrc, checkedAt: checkedByName === null ? null : "2026-11-30T21:05:00Z", checkedByName, sortOrder })
+    const detail = toShoppingListDetail({ list_id: "t", name: "T", state: "open", item_count: 3, checked_count: 1, unpriced_count: 1, total_estimated: 600, in_cart: 100, left_to_buy: 500 }, [], [
+      { store_id: null, store_name: null, store_color: null, sort_order: 2147483647, item_count: 2, checked_count: 1, total_estimated: 100, in_cart: 100, left_to_buy: 0 },
+      { store_id: "s1", store_name: "PriceSmart", store_color: "blue", sort_order: 1, item_count: 1, checked_count: 0, total_estimated: 500, in_cart: 0, left_to_buy: 500 }
+    ])
+    expect(detail.stores.map((st) => st.storeName)).toEqual(["PriceSmart", null])
+    const list = { ...detail, items: [line("x", 1, 100, "Pau"), line("y", 2, 500, null, "s1"), line("z", 3, null, null)] }
     expect(applyPendingTicks(list, {}, "David", "now")).toBe(list)
     expect(applyPendingTicks(list, { other: true }, "David", "now")).toBe(list)
     const next = applyPendingTicks(list, { x: false, y: true, z: true, other: true }, "David", "2026-11-30T22:00:00Z")
     expect(next).toMatchObject({ list: { checkedCount: 2, inCart: 500, leftToBuy: 100, totalEstimated: 600, unpricedCount: 1 }, pendingSync: 3 })
+    expect(next.stores.map((st) => [st.storeName, st.checkedCount, st.inCart, st.leftToBuy])).toEqual([["PriceSmart", 1, 500, 0], [null, 1, 0, 100]])
     expect(next.items.map((i) => [i.checkedAt, i.checkedByName])).toEqual([[null, null], ["2026-11-30T22:00:00Z", "David"], ["2026-11-30T22:00:00Z", "David"]])
   })
 })

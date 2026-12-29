@@ -35,6 +35,7 @@ import { SymbolIcon } from "#components/Icon"
 import { NotesBoard } from "#components/NotesBoard"
 import { Alert, CheckIcon, Loading, Page, PageHeader, PlusIcon, TextField, TextLink } from "#components/Ui"
 import { AppRoute } from "../../routes.ts"
+import { storeRowClass, StoreTag, StoreTotals } from "#components/GroceryStores"
 import { failureOf, Progress, StaticLine } from "./pieces.ts"
 
 export const ShoppingListMessage = UiSchema.TaggedEnum({
@@ -238,14 +239,18 @@ const AddForm = ListDef.fragment((h, model: Model, empty: boolean) => {
 const Line = ListDef.fragment((h, item: ShoppingLine, offline: boolean) => {
   const inCart = item.checkedAt !== null
   const detail = [quantityText(item), inCart ? item.checkedByName : null].filter((x) => x !== null).join(" · ")
-  return h.div.key(item.id).class("shop-line", inCart && "row--paid").attr("data-testid", "shop-line").attr("data-line-id", item.id).children(
+  return h.div.key(item.id).class("shop-line", inCart && "row--paid", storeRowClass(item)).attr("data-testid", "shop-line").attr("data-line-id", item.id).children(
     // The whole line ticks: in the store the name is the easy thing to touch.
     h.button.class("shop-line__tick").attr("type", "button").attr("aria-pressed", inCart ? "true" : "false")
       .attr("data-testid", "line-toggle").disabled(h.isRunning(ToggleLine, { lineId: item.id }))
       .on("click", ShoppingListMessage.ClickedToggle({ lineId: item.id, checked: !inCart })).children(
         h.span.class("row__circle").children(inCart && CheckIcon(h)),
         h.span.class("grocery-name").children(
-          h.span.class("row__name").children(h.span.class("visually-hidden").children("En el carrito: "), item.name),
+          h.span.class("row__name").children(
+            h.span.class("visually-hidden").children("En el carrito: "),
+            item.name,
+            h.span.class("row__tags").children(StoreTag(h, item))
+          ),
           item.note !== null && h.span.class("grocery-note").attr("data-testid", "line-note").children(item.note),
           detail !== "" && h.span.class("small muted").attr("data-testid", "line-detail").children(detail)
         ),
@@ -275,6 +280,7 @@ const Open = ListDef.fragment((h, model: Model, detail: ShoppingListDetail) => {
       ),
     model.error !== null && Alert(h, errorText(model.error)),
     !model.offline && AddForm(h, model, empty),
+    StoreTotals(h, "trip", detail.stores),
     h.section.class("split").attr("aria-labelledby", "to-buy-title").attr("data-testid", "to-buy").children(
       h.h2.class("section-title").attr("id", "to-buy-title").children("Por comprar"),
       h.div.class("rows").children(
@@ -340,6 +346,7 @@ const Finished = ListDef.fragment((h, model: Model, detail: ShoppingListDetail) 
     model.error !== null && Alert(h, errorText(model.error)),
     h.button.class("btn btn--outline btn--block").attr("type", "button").attr("data-testid", "copy-list").disabled(model.busy || model.offline)
       .on("click", ShoppingListMessage.ClickedCopy()).children(SymbolIcon(h, "copy"), model.busy ? "Copiando…" : "Copiar en una lista nueva"),
+    StoreTotals(h, "past", detail.stores),
     Lines(h, "Se compró", "bought", detail.items.filter((i) => i.checkedAt !== null)),
     Lines(h, "No se compró", "not-bought", detail.items.filter((i) => i.checkedAt === null)),
     NotesBoard(h, { key: `notes-${list.id}`, props: { scope: tripScope(list.id), title: "Notas de esta lista" } })

@@ -503,6 +503,24 @@ refused as a duplicate. The data was corrected by hand on 25 Dec 2026; this make
 The other e2e tests set the first date to the 30th of the month before (`e2e/fixtures.ts` › `createMonth`), as when they
 were written. Not proven here: "Editar mes" on the live project, and the month picker on a real phone.
 
+## Phase 13: the supermarket of each product
+
+Asked by the owner on 29 Dec 2026: choose where each product is bought (PriceSmart, Maxi Palí, Más x Menos), see it by
+colour on the list, keep it on the usual list so every new list brings it, and see the estimate per supermarket.
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| A drop-down "Supermercado" on the product (none, then the three); saved on the usual list | `app/e2e/phase-13.spec.ts` › a product's supermarket … | `phase-13/01-product-supermarket.png` |
+| The usual list: each line in its supermarket's colour with the name written; "Por supermercado" adds up to the list's estimate; nothing shown until one product has a supermarket | same e2e test; `supabase/tests/grocery-stores.test.mjs` › on the usual list, brought by a new list … | `phase-13/02-usual-list.png` |
+| A new list from the usual one brings the supermarkets; per supermarket: in the cart, left to buy; a tick moves them | same tests; `src/backend/SupabaseBackend.test.ts` › applyPendingTicks … (ticks kept without signal) | `phase-13/03-open-list.png` |
+| A line moved to another supermarket on one list: that list only; a change on the usual list reaches open lists, except lines moved by hand, never finished or deleted lists | same e2e test; `grocery-stores.test.mjs` › adding by name brings the known one … | – |
+| A finished list: what was bought in each supermarket (estimate) | same e2e test | `phase-13/04-finished-list.png` |
+| Database: household only, no delete, colours from the palette; a copy brings the copied list's supermarkets; the previous app's calls still work | `grocery-stores.test.mjs` (3 tests) | – |
+| Colour contrast and names on the Súper screens with supermarkets | `app/e2e/phase-5-a11y.spec.ts` | – |
+
+Not proven here: the live project after the migration with the previous app still open on a phone, and the assistant
+naming supermarkets against the real model (its tools are typed and unit-run, not exercised end to end).
+
 ### Extra del mes, smaller (25 Dec 2026)
 
 The owner found that the card took too much room. It now has the amount, one line saying where it comes from (only the parts

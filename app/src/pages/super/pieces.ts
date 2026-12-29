@@ -13,6 +13,7 @@ import type { Html } from "@effect/ui/html"
 import type { AsyncResult } from "effect/reactivity"
 import { CheckIcon, ChevronIcon } from "#components/Ui"
 import { SymbolIcon } from "#components/Icon"
+import { storeRowClass, StoreTag } from "#components/GroceryStores"
 import { AppRoute } from "../../routes.ts"
 
 export const listHref = (listId: string) => AppRoute.ShoppingList.href({ params: { listId } })
@@ -120,12 +121,12 @@ export const PayChoices = <M>(h: Html.H<M>, options: {
 export const StaticLine = <M>(h: Html.H<M>, item: ShoppingLine) => {
   const bought = item.checkedAt !== null
   const detail = joined([quantityText(item), bought && item.checkedByName])
-  return h.div.key(item.id).class("row", bought && "row--paid").attr("data-testid", "past-line").children(
+  return h.div.key(item.id).class("row", bought && "row--paid", storeRowClass(item)).attr("data-testid", "past-line").children(
     bought && h.span.class("row__check row__check--static").attr("aria-hidden", "true").children(
       h.span.class("row__circle").children(CheckIcon(h))
     ),
     h.span.class("grocery-name").children(
-      h.span.class("row__name").children(item.name),
+      h.span.class("row__name").children(item.name, h.span.class("row__tags").children(StoreTag(h, item))),
       item.note !== null && h.span.class("grocery-note").children(item.note),
       detail !== "" && h.span.class("small muted").children(detail)
     ),

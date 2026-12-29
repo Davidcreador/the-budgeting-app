@@ -3,6 +3,7 @@ import type {
   ExpenseLists,
   FinishInput,
   FinishTarget,
+  GroceryStore,
   NewShoppingList,
   PayPeriodChoice,
   ProductInput,
@@ -11,6 +12,7 @@ import type {
   ShoppingList,
   ShoppingListDetail,
   ShoppingOverview,
+  StoreTotal,
   UsualList,
   UsualProduct
 } from "#domain/Groceries"
@@ -22,6 +24,33 @@ const num = (v: unknown): number => Number(v ?? 0)
 const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v))
 const slot = (v: unknown): 30 | 15 => (Number(v) === 15 ? 15 : 30)
 
+const storeOf = (r: Row) => ({
+  storeId: strOrNull(r.store_id),
+  storeName: strOrNull(r.store_name),
+  storeColor: strOrNull(r.store_color)
+})
+
+export const toGroceryStore = (r: Row): GroceryStore => ({
+  id: str(r.id),
+  name: str(r.name),
+  color: str(r.color),
+  active: r.active === true
+})
+
+/** A row of grocery_list_by_store or grocery_trip_by_store (the usual list has no cart columns). */
+export const toStoreTotal = (r: Row): StoreTotal => ({
+  ...storeOf(r),
+  itemCount: num(r.item_count),
+  checkedCount: num(r.checked_count),
+  totalEstimated: num(r.total_estimated),
+  inCart: num(r.in_cart),
+  leftToBuy: r.left_to_buy === undefined ? num(r.total_estimated) : num(r.left_to_buy)
+})
+
+/** The supermarkets in their own order, the lines without one last. */
+const storeTotals = (stores: ReadonlyArray<Row>): Array<StoreTotal> =>
+  [...stores].sort((a, b) => num(a.sort_order) - num(b.sort_order)).map(toStoreTotal)
+
 export const toUsualProduct = (r: Row): UsualProduct => ({
   id: str(r.id),
   name: str(r.name),
@@ -29,16 +58,18 @@ export const toUsualProduct = (r: Row): UsualProduct => ({
   unitPriceCrc: numOrNull(r.unit_price_crc),
   priceCrc: numOrNull(r.price_crc),
   note: strOrNull(r.note),
+  ...storeOf(r),
   active: r.active === true,
   sortOrder: num(r.sort_order)
 })
 
-/** The usual products with the usual_* columns of grocery_lists_summary. */
-export const toUsualList = (items: ReadonlyArray<Row>, summary: Row | undefined): UsualList => ({
+/** The usual products (grocery_list_items) with the usual_* columns of grocery_lists_summary and grocery_list_by_store. */
+export const toUsualList = (items: ReadonlyArray<Row>, summary: Row | undefined, stores: ReadonlyArray<Row>): UsualList => ({
   items: items.map(toUsualProduct),
   itemCount: num(summary?.usual_count),
   unpricedCount: num(summary?.usual_unpriced_count),
-  totalEstimated: num(summary?.usual_total)
+  totalEstimated: num(summary?.usual_total),
+  stores: storeTotals(stores)
 })
 
 export const toShoppingList = (r: Row): ShoppingList => ({
@@ -80,14 +111,16 @@ export const toShoppingLine = (r: Row): ShoppingLine => ({
   unitPriceCrc: numOrNull(r.unit_price_crc),
   priceCrc: numOrNull(r.price_crc),
   note: strOrNull(r.note),
+  ...storeOf(r),
   checkedAt: strOrNull(r.checked_at),
   checkedByName: strOrNull(r.checked_by_name),
   sortOrder: num(r.sort_order)
 })
 
-export const toShoppingListDetail = (list: Row, lines: ReadonlyArray<Row>): ShoppingListDetail => ({
+export const toShoppingListDetail = (list: Row, lines: ReadonlyArray<Row>, stores: ReadonlyArray<Row>): ShoppingListDetail => ({
   list: toShoppingList(list),
   items: lines.map(toShoppingLine),
+  stores: storeTotals(stores),
   pendingSync: 0
 })
 
@@ -153,7 +186,8 @@ export const groceryColumns = (input: ProductInput) => {
     name: input.name.trim(),
     quantity: quantity === "" ? null : quantity,
     unit_price_crc: input.unitPriceCrc,
-    note: note === "" ? null : note
+    note: note === "" ? null : note,
+    ...(input.storeId === undefined ? {} : { store_id: input.storeId })
   }
 }
 
@@ -166,7 +200,15 @@ export const createListParams = (input: NewShoppingList) => ({
 })
 export const addToListParams = (listId: string, input: ProductInput, always: boolean) => {
   const c = groceryColumns(input)
-  return { p_list_id: listId, p_name: c.name, p_quantity: c.quantity, p_unit_price_crc: c.unit_price_crc, p_note: c.note, p_always: always }
+  return {
+    p_list_id: listId,
+    p_name: c.name,
+    p_quantity: c.quantity,
+    p_unit_price_crc: c.unit_price_crc,
+    p_note: c.note,
+    p_always: always,
+    p_store_id: c.store_id ?? null
+  }
 }
 export const finishListParams = (listId: string, input: FinishInput) => ({
   p_list_id: listId,

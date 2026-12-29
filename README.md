@@ -12,7 +12,8 @@ A two-person (David and Pau) installable web app that replaces the paper noteboo
 - **Mes** shows the salary balance over an illustrated landscape. The two pay dates expand into
   expense checklists. Completed dates fold up with the amount paid. The month also includes
   extra income, notes and controls to close or reopen it.
-- **Súper** tracks a shared shopping list, the running cart total and previous trips.
+- **Súper** tracks shared shopping lists, the running cart total and previous lists; each product has its supermarket,
+  shown by colour, with the estimate per supermarket.
 - **Asistente** supports text and voice conversations when connected to the assistant service.
 - **Más** opens history, base expenses, months, assistant settings and account controls.
 - Agregar / Editar gasto (paid, real amount, "Repetir cada mes"), Agregar extra, real exchange rate,

@@ -5,6 +5,7 @@ import { BackendError, BudgetKeys } from "#domain/Budget"
 import {
   ExpenseLists,
   FinishTarget,
+  GroceryStore,
   ListState,
   PayPeriodChoice,
   ProductSuggestion,
@@ -112,4 +113,14 @@ export class GetUsualList extends Query.Service<GetUsualList>()("groceries/GetUs
   reactivityKeys: () => BudgetKeys
 }) {
   static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.getUsualList))
+}
+
+/** The supermarkets a product can be bought at. */
+export class ListGroceryStores extends Query.Service<ListGroceryStores>()("groceries/ListGroceryStores", {
+  success: Schema.Array(GroceryStore),
+  error: BackendError,
+  staleTime: "5 minutes",
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.listGroceryStores))
 }
