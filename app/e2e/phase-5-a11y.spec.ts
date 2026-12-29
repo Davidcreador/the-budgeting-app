@@ -109,7 +109,13 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
     await localCall(page, "setNoteDone", await localCall(page, "addNote", { kind: "month", monthId }, { body, color: "green" }), true)
   }
   await localCall(page, "addGroceryItem", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa" })
-  const trip = await localCall(page, "getGroceryTrip") as { id: string }
+  // One product per supermarket colour, one of them in the cart (muted text on the tint).
+  const stores = await localCall(page, "listGroceryStores") as ReadonlyArray<{ id: string; name: string }>
+  for (const [i, store] of stores.entries()) {
+    await localCall(page, "addGroceryItem", { name: `Producto de ${store.name}`, quantity: "2", unitPriceCrc: 1500 + i, note: "marca de siempre", storeId: store.id })
+  }
+  const trip = await localCall(page, "getGroceryTrip") as { id: string; items: ReadonlyArray<{ id: string; storeId: string | null }> }
+  await localCall(page, "setGroceryChecked", trip.items.find((l) => l.storeId !== null)!.id, true)
   const tripNote = await localCall(page, "addNote", { kind: "trip", tripId: trip.id }, { body: "Pasar por la farmacia", color: "green" }) as string
 
   // The assistant (phase 10): a conversation with an answer, a change made and one waiting for "Aprobar"; one memory.
@@ -147,6 +153,8 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
     { name: "Editar gasto base", hash: `#/gastos-base/${base!.id}?mes=${monthId}`, ready: heading(/gasto base/i) },
     { name: "Nuevo gasto base", hash: `#/gastos-base/nuevo?mes=${monthId}`, ready: heading(/gasto base/i) },
     { name: "Súper (con notas)", hash: "#/super", ready: heading("Súper") },
+    { name: "Lista de siempre (por supermercado)", hash: "#/super/lista", ready: heading("Lista de siempre") },
+    { name: "Agregar producto (supermercado)", hash: "#/super/lista/nuevo", ready: heading("Agregar producto") },
     { name: "Nueva nota (mes)", hash: `#/mes/${monthId}/notas/nueva`, ready: heading("Nueva nota") },
     { name: "Nota (mes, lista)", hash: `#/mes/${monthId}/notas/${noteId}`, ready: heading("Nota") },
     { name: "Nueva nota (compra)", hash: "#/super/notas/nueva", ready: heading("Nueva nota") },

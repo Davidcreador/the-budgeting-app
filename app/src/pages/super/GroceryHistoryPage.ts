@@ -13,6 +13,7 @@ import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { NotesBoard } from "#components/NotesBoard"
 import { Alert, CheckIcon, ChevronIcon, Loading, Page, PageHeader, TextLink } from "#components/Ui"
+import { storeRowClass, StoreTag, StoreTotals } from "#components/GroceryStores"
 import { AppRoute } from "../../routes.ts"
 
 /** "12 de 14 productos". */
@@ -87,12 +88,12 @@ const PastLine = PastTripDef.fragment((h, item: GroceryTripItem) => {
   const bought = item.checkedAt !== null
   const detail = [quantityText(item) ?? undefined, bought && item.checkedByName !== null ? item.checkedByName : undefined]
     .filter((x) => x !== undefined).join(" · ")
-  return h.div.key(item.id).class("row", bought && "row--paid").attr("data-testid", "past-line").children(
+  return h.div.key(item.id).class("row", bought && "row--paid", storeRowClass(item)).attr("data-testid", "past-line").children(
     bought && h.span.class("row__check row__check--static").attr("aria-hidden", "true").children(
       h.span.class("row__circle").children(CheckIcon(h))
     ),
     h.span.class("grocery-name").children(
-      h.span.class("row__name").children(item.name),
+      h.span.class("row__name").children(item.name, h.span.class("row__tags").children(StoreTag(h, item))),
       item.note !== null && h.span.class("grocery-note").children(item.note),
       detail !== "" && h.span.class("small muted").children(detail)
     ),
@@ -121,7 +122,7 @@ export const GroceryPastTripPageNoDeps = PastTripDef.make({
             )
             : Alert(h, error !== undefined ? errorText(error) : "No se pudo cargar la compra.")
         },
-        onSuccess: ({ value: { items, trip } }) => {
+        onSuccess: ({ value: { items, stores, trip } }) => {
           const bought = items.filter((i) => i.checkedAt !== null)
           const missing = items.filter((i) => i.checkedAt === null)
           return h.div.class("stack").children(
@@ -154,6 +155,7 @@ export const GroceryPastTripPageNoDeps = PastTripDef.make({
                 ].filter((x) => x !== undefined).join(" · ")
               )
             ),
+            StoreTotals(h, "past", stores),
             h.section.class("split").attr("data-testid", "past-trip-bought").children(
               h.h2.class("section-title").children(`Se compró (${bought.length})`),
               h.div.class("rows").children(

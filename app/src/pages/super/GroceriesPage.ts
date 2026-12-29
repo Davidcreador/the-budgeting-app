@@ -14,6 +14,7 @@ import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Alert, CheckIcon, ChevronIcon, Loading, Page, PageHeader, PillLink, PlusIcon } from "#components/Ui"
 import { NotesBoard } from "#components/NotesBoard"
+import { storeRowClass, StoreTag, StoreTotals } from "#components/GroceryStores"
 import { tripScope } from "#domain/Notes"
 import { AppRoute } from "../../routes.ts"
 
@@ -57,7 +58,7 @@ const GroceriesDef = Html.component({
 const Line = GroceriesDef.fragment((h, item: GroceryTripItem) => {
   const inCart = item.checkedAt !== null
   const busy = h.isRunning(ToggleGrocery, { lineId: item.id })
-  return h.div.key(item.id).class("row grocery-line", inCart && "row--paid").attr("data-testid", "grocery-line").attr("data-line-id", item.id)
+  return h.div.key(item.id).class("row grocery-line", inCart && "row--paid", storeRowClass(item)).attr("data-testid", "grocery-line").attr("data-line-id", item.id)
     .children(
       h.button.class("row__check").attr("type", "button")
         .attr("aria-pressed", inCart ? "true" : "false")
@@ -71,8 +72,11 @@ const Line = GroceriesDef.fragment((h, item: GroceryTripItem) => {
           h.span.class("grocery-name").children(
             h.span.class("row__name").children(
               item.name,
-              item.itemId === null &&
-                h.span.class("row__tags").children(h.span.class("badge badge--blue").attr("data-testid", "grocery-once").children("Solo esta vez"))
+              (item.storeId !== null || item.itemId === null) &&
+                h.span.class("row__tags").children(
+                  StoreTag(h, item),
+                  item.itemId === null && h.span.class("badge badge--blue").attr("data-testid", "grocery-once").children("Solo esta vez")
+                )
             ),
             item.note !== null && h.span.class("grocery-note").attr("data-testid", "grocery-note").children(item.note),
             (item.quantity !== null || (inCart && item.checkedByName !== null)) &&
@@ -143,6 +147,7 @@ const Content = GroceriesDef.fragment((h, model: GroceriesModel, trip: GroceryTr
   }
   return h.div.class("stack").children(
     Summary(h, trip),
+    StoreTotals(h, "trip", trip.stores),
     model.error !== null && Alert(h, errorText(model.error)),
     h.section.class("split").attr("aria-labelledby", "grocery-pending-title").attr("data-testid", "grocery-to-buy").children(
       h.div.class("split__head").children(

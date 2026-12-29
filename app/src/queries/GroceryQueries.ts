@@ -2,7 +2,7 @@
 // backends invalidate them after every write and when the other phone changes something.
 import { Backend } from "#backend/Backend"
 import { BackendError, BudgetKeys } from "#domain/Budget"
-import { GroceryList, GroceryPastTrip, GroceryPastTripDetail, GroceryTarget, GroceryTrip } from "#domain/Groceries"
+import { GroceryList, GroceryPastTrip, GroceryStore, GroceryPastTripDetail, GroceryTarget, GroceryTrip } from "#domain/Groceries"
 import { Query } from "@effect/ui"
 import { Schema } from "effect"
 
@@ -26,6 +26,16 @@ export class GetGroceryList extends Query.Service<GetGroceryList>()("groceries/G
   reactivityKeys: () => BudgetKeys
 }) {
   static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.getGroceryList))
+}
+
+/** The supermarkets a product can be bought at. */
+export class ListGroceryStores extends Query.Service<ListGroceryStores>()("groceries/ListGroceryStores", {
+  success: Schema.Array(GroceryStore),
+  error: BackendError,
+  staleTime: "5 minutes",
+  reactivityKeys: () => BudgetKeys
+}) {
+  static readonly layer = this.toLayer(Backend.useSync((backend) => () => backend.listGroceryStores))
 }
 
 /** The finished trips, the latest first. */

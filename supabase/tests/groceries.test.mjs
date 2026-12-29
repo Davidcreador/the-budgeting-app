@@ -259,3 +259,73 @@ test('history: finished trips with their totals, who finished them and the expen
   assert.deepEqual(await as(db, STRANGER, history), []);
   await rejects(asAnon(db, history), /permission denied/);
 });
+
+test('supermarkets: set on the usual list, copied into each new trip, and the estimate splits per supermarket', async () => {
+  const db = await freshDb();
+  const stores = await as(db, DAVID, (tx) => rows(tx, 'select id, name, color from public.grocery_stores where active order by sort_order'));
+  assert.deepEqual(stores.map((s) => [s.name, s.color]), [['PriceSmart', 'blue'], ['Maxi Palí', 'amber'], ['Más x Menos', 'rose']]);
+  const [price, maxi, mas] = stores.map((s) => s.id);
+  const byStore = (tx, id) =>
+    rows(tx, `select store_name as store, item_count::int n, checked_count::int c, total_estimated::int total, in_cart::int cart, left_to_buy::int "left"
+              from public.grocery_trip_by_store where trip_id = $1 order by sort_order`, [id]);
+  const listByStore = (tx) =>
+    rows(tx, 'select store_name as store, item_count::int n, total_estimated::int total from public.grocery_list_by_store order by sort_order');
+
+  await as(db, DAVID, (tx) => tx.query(
+    `insert into public.grocery_items (name, quantity, unit_price_crc, store_id, sort_order) values
+       ('Papel', '2', 6000, $1, 1), ('Pollo', '1', 9000, $1, 2), ('Arroz', '3', 1500, $2, 3), ('Sal', null, 400, null, 4)`, [price, maxi]));
+  assert.deepEqual(await as(db, PAU, listByStore), [
+    { store: 'PriceSmart', n: 2, total: 21000 }, { store: 'Maxi Palí', n: 1, total: 4500 }, { store: null, n: 1, total: 400 },
+  ]);
+  assert.deepEqual(
+    (await as(db, PAU, (tx) => rows(tx, 'select name, store_name, store_color from public.grocery_list_items order by sort_order'))).map((r) => [r.name, r.store_name, r.store_color]),
+    [['Papel', 'PriceSmart', 'blue'], ['Pollo', 'PriceSmart', 'blue'], ['Arroz', 'Maxi Palí', 'amber'], ['Sal', null, null]]);
+
+  // The trip takes each line's supermarket; the split adds up to the trip's totals.
+  const id = await as(db, DAVID, trip);
+  assert.deepEqual(
+    (await as(db, PAU, (tx) => rows(tx, 'select name, store_name from public.grocery_trip_list where trip_id = $1 order by sort_order', [id]))).map((r) => [r.name, r.store_name]),
+    [['Papel', 'PriceSmart'], ['Pollo', 'PriceSmart'], ['Arroz', 'Maxi Palí'], ['Sal', null]]);
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_trip_items set checked_at = now() where trip_id = $1 and name = 'Papel'`, [id]));
+  assert.deepEqual(await as(db, DAVID, (tx) => byStore(tx, id)), [
+    { store: 'PriceSmart', n: 2, c: 1, total: 21000, cart: 12000, left: 9000 },
+    { store: 'Maxi Palí', n: 1, c: 0, total: 4500, cart: 0, left: 4500 },
+    { store: null, n: 1, c: 0, total: 400, cart: 0, left: 400 },
+  ]);
+  const whole = await as(db, DAVID, (tx) => summary(tx, id));
+  const parts = await as(db, DAVID, (tx) => byStore(tx, id));
+  assert.equal(parts.reduce((n, p) => n + p.total, 0), whole.total);
+  assert.equal(parts.reduce((n, p) => n + p.cart, 0), whole.cart);
+
+  // Adding with a supermarket: this trip only, or also the usual list.
+  await as(db, DAVID, (tx) => tx.query(`select public.grocery_add_to_trip('Vino', '1', null, false, null, 5000, $1)`, [mas]));
+  await as(db, DAVID, (tx) => tx.query(`select public.grocery_add_to_trip('Café', '1', null, true, null, 3000, $1)`, [mas]));
+  assert.deepEqual((await as(db, DAVID, (tx) => byStore(tx, id))).find((p) => p.store === 'Más x Menos'),
+    { store: 'Más x Menos', n: 2, c: 0, total: 8000, cart: 0, left: 8000 });
+  assert.equal((await as(db, DAVID, (tx) => one(tx, `select store_id from public.grocery_items where name = 'Café'`))).store_id, mas);
+
+  // A line can go to another supermarket for this trip only. Then the usual list changes:
+  // the trip in progress follows, except the line that was changed for this trip.
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_trip_items set store_id = $2 where trip_id = $1 and name = 'Pollo'`, [id, mas]));
+  await as(db, PAU, (tx) => tx.query(`update public.grocery_items set store_id = $1 where name in ('Papel', 'Pollo', 'Sal')`, [maxi]));
+  const where = async () => Object.fromEntries((await as(db, DAVID, (tx) =>
+    rows(tx, 'select name, store_name from public.grocery_trip_list where trip_id = $1', [id]))).map((r) => [r.name, r.store_name]));
+  assert.deepEqual(await where(), { Papel: 'Maxi Palí', Pollo: 'Más x Menos', Arroz: 'Maxi Palí', Sal: 'Maxi Palí', Vino: 'Más x Menos', 'Café': 'Más x Menos' });
+
+  // A finished trip keeps where things were bought; the next one takes the list as it is now.
+  await as(db, DAVID, (tx) => tx.query('select public.grocery_finish_trip($1, 30000, null)', [id]));
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_items set store_id = null where name = 'Arroz'`));
+  assert.equal((await where()).Arroz, 'Maxi Palí');
+  const next = await as(db, PAU, trip);
+  assert.notEqual(next, id);
+  assert.deepEqual((await as(db, PAU, (tx) => byStore(tx, next))).map((p) => [p.store, p.n]),
+    [['Maxi Palí', 3], ['Más x Menos', 1], [null, 1]]);
+
+  // Household only; nobody deletes a supermarket, and its colour is one of the palette's.
+  await db.query(`insert into auth.users (id, email) values ($1, 'stranger@example.com')`, [STRANGER]);
+  assert.equal((await as(db, STRANGER, (tx) => rows(tx, 'select 1 from public.grocery_stores'))).length, 0);
+  assert.equal((await as(db, STRANGER, (tx) => rows(tx, 'select 1 from public.grocery_trip_by_store'))).length, 0);
+  await rejects(asAnon(db, (tx) => tx.query('select 1 from public.grocery_stores')), /permission denied/);
+  await rejects(as(db, DAVID, (tx) => tx.query('delete from public.grocery_stores')), /permission denied/);
+  await rejects(as(db, DAVID, (tx) => tx.query(`insert into public.grocery_stores (name, color) values ('Otro', 'orange')`)), /check constraint/);
+});

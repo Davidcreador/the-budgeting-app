@@ -40,7 +40,15 @@ import {
   toMonthSummary,
   toPayPeriod
 } from "./rows.ts"
-import { groceryColumns, toGroceryList, toGroceryPastTrip, toGroceryTarget, toGroceryTrip, toGroceryTripItem } from "./groceryRows.ts"
+import {
+  groceryColumns,
+  toGroceryList,
+  toGroceryPastTrip,
+  toGroceryPastTripDetail,
+  toGroceryStore,
+  toGroceryTarget,
+  toGroceryTrip
+} from "./groceryRows.ts"
 import { noteColumns, noteEditColumns, toNote, toNoteBoard } from "./noteRows.ts"
 import { exposeInspector } from "./inspector.ts"
 import type { SqlSources } from "./sql.ts"
@@ -196,6 +204,8 @@ export const openLocalDatabase = async (options: Pick<LocalBackendOptions, "sql"
 }
 
 type Tx = Transaction
+
+const STORES_OF_TRIP = "select to_jsonb(s) as j from public.grocery_trip_by_store s where s.trip_id = $1"
 
 const json = async (tx: Tx, sql: string, params: ReadonlyArray<unknown> = []): Promise<ReadonlyArray<Row>> =>
   (await tx.query<{ j: Row }>(sql, params as Array<unknown>)).rows.map((r) => r.j)
@@ -589,12 +599,18 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
           "select to_jsonb(i) as j from public.grocery_trip_list i where i.trip_id = $1 order by i.sort_order, i.created_at",
           [id]
         )
-        return toGroceryTrip(summary, items)
+        return toGroceryTrip(summary, items, await json(tx, STORES_OF_TRIP, [id]))
       }),
       getGroceryList: asUser(async (tx) =>
         toGroceryList(
-          await json(tx, "select to_jsonb(g) as j from public.grocery_items g where g.active order by g.sort_order, g.created_at"),
-          (await json(tx, "select to_jsonb(s) as j from public.grocery_list_summary s"))[0]
+          await json(tx, "select to_jsonb(g) as j from public.grocery_list_items g where g.active order by g.sort_order, g.created_at"),
+          (await json(tx, "select to_jsonb(s) as j from public.grocery_list_summary s"))[0],
+          await json(tx, "select to_jsonb(s) as j from public.grocery_list_by_store s")
+        )
+      ),
+      listGroceryStores: asUser((tx) =>
+        json(tx, "select to_jsonb(s) as j from public.grocery_stores s where s.active order by s.sort_order, s.name").then((rows) =>
+          rows.map(toGroceryStore)
         )
       ),
       setGroceryChecked: (tripItemId, checked) =>
@@ -603,7 +619,14 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
       addGroceryToTrip: (input, always) => {
         const c = groceryColumns(input)
         return write("grocery_trip_items", (tx) =>
-          scalar<string>(tx, "select public.grocery_add_to_trip($1, $2, null, $3, $4, $5) as v", [c.name, c.quantity, always, c.note, c.unit_price_crc]))
+          scalar<string>(tx, "select public.grocery_add_to_trip($1, $2, null, $3, $4, $5, $6) as v", [
+            c.name,
+            c.quantity,
+            always,
+            c.note,
+            c.unit_price_crc,
+            c.store_id ?? null
+          ]))
       },
       updateGroceryTripItem: (tripItemId, input) =>
         write("grocery_trip_items", (tx) => updateById(tx, "grocery_trip_items", tripItemId, groceryColumns(input))),
@@ -615,9 +638,9 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         return write("grocery_items", (tx) =>
           scalar<string>(
             tx,
-            `insert into public.grocery_items (name, quantity, unit_price_crc, note, sort_order)
-             values ($1, $2, $3, $4, coalesce((select max(sort_order) + 1 from public.grocery_items), 1)) returning id as v`,
-            [c.name, c.quantity, c.unit_price_crc, c.note]
+            `insert into public.grocery_items (name, quantity, unit_price_crc, note, store_id, sort_order)
+             values ($1, $2, $3, $4, $5, coalesce((select max(sort_order) + 1 from public.grocery_items), 1)) returning id as v`,
+            [c.name, c.quantity, c.unit_price_crc, c.note, c.store_id ?? null]
           ))
       },
       updateGroceryItem: (itemId, input) =>
@@ -637,7 +660,7 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
             "select to_jsonb(i) as j from public.grocery_trip_list i where i.trip_id = $1 order by i.sort_order, i.created_at",
             [tripId]
           )
-          return { trip: toGroceryPastTrip(trip), items: items.map(toGroceryTripItem) }
+          return toGroceryPastTripDetail(trip, items, await json(tx, STORES_OF_TRIP, [tripId]))
         }),
       listGroceryTargets: asUser((tx) =>
         json(

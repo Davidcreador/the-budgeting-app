@@ -1,0 +1,54 @@
+// The supermarket of a grocery line: the row's colour, the tag next to the name, and the
+// estimate split per supermarket. Colours are classes (`store--blue`, see components.css),
+// keyed by grocery_stores.color; the name is always written too, never colour alone.
+import { crc } from "#domain/Format"
+import { type GroceryStoreTotal, hasStores } from "#domain/Groceries"
+import type { Html } from "@effect/ui/html"
+
+type Stored = { readonly storeId: string | null; readonly storeName: string | null; readonly storeColor: string | null }
+
+/** Classes for a row bought at a supermarket: a soft tint and a stripe of its colour. */
+export const storeRowClass = (line: Stored): string | false =>
+  line.storeId !== null && `store-row store--${line.storeColor ?? "none"}`
+
+/** The supermarket's name next to the product. */
+export const StoreTag = <M>(h: Html.H<M>, line: Stored) =>
+  line.storeId !== null &&
+  h.span.class(`store-tag store--${line.storeColor ?? "none"}`).attr("data-testid", "grocery-store").children(line.storeName ?? "")
+
+const products = (n: number) => `${n} ${n === 1 ? "producto" : "productos"}`
+
+/**
+ * "Por supermercado": one row per supermarket with its estimate. `list` = the usual list,
+ * `trip` = the trip in progress (also what is left to buy there), `past` = a finished trip
+ * (what was bought there). Nothing is shown until some line has a supermarket.
+ */
+export const StoreTotals = <M>(h: Html.H<M>, mode: "list" | "trip" | "past", stores: ReadonlyArray<GroceryStoreTotal>) =>
+  hasStores(stores) &&
+  h.section.class("card store-totals").attr("aria-labelledby", "store-totals-title").attr("data-testid", "store-totals").children(
+    h.div.class("split__head").children(
+      h.h2.class("section-title").attr("id", "store-totals-title").children("Por supermercado"),
+      h.span.class("small muted").children(mode === "past" ? "Estimado de lo comprado" : "Estimado")
+    ),
+    h.ul.class("store-totals__list").children(
+      ...stores.map((store) =>
+        h.li.key(store.storeId ?? "none").class("store-totals__row", `store--${store.storeColor ?? "none"}`)
+          .attr("data-testid", "store-total").attr("data-store", store.storeName ?? "Sin supermercado")
+          .children(
+            h.span.class("store-totals__swatch").attr("aria-hidden", "true"),
+            h.span.class("grocery-name").children(
+              h.span.class("store-totals__name").children(store.storeName ?? "Sin supermercado"),
+              h.span.class("small muted").attr("data-testid", "store-total-detail").children(
+                mode === "list"
+                  ? products(store.itemCount)
+                  : mode === "trip"
+                  ? `${store.checkedCount} de ${store.itemCount} en el carrito · falta ${crc(store.leftToBuy)}`
+                  : `${store.checkedCount} de ${store.itemCount} comprados`
+              )
+            ),
+            h.span.class("row__amount").attr("data-testid", "store-total-amount")
+              .children(crc(mode === "past" ? store.inCart : store.totalEstimated))
+          )
+      )
+    )
+  )

@@ -4,6 +4,36 @@
 import { Schema } from "effect"
 import { crc } from "#domain/Format"
 
+/** A supermarket a product is bought at. `color` is a key of the app's palette ("blue", "amber", "rose"). */
+export const GroceryStore = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  color: Schema.String,
+  active: Schema.Boolean
+})
+export type GroceryStore = typeof GroceryStore.Type
+
+/** Where a product is bought: all three null = no supermarket chosen. */
+const storeFields = {
+  storeId: Schema.NullOr(Schema.String),
+  storeName: Schema.NullOr(Schema.String),
+  storeColor: Schema.NullOr(Schema.String)
+}
+
+/**
+ * The estimate of one supermarket (grocery_list_by_store, grocery_trip_by_store); `storeId`
+ * null is the lines without a supermarket. On the usual list nothing is in the cart.
+ */
+export const GroceryStoreTotal = Schema.Struct({
+  ...storeFields,
+  itemCount: Schema.Number,
+  checkedCount: Schema.Number,
+  totalEstimated: Schema.Number,
+  inCart: Schema.Number,
+  leftToBuy: Schema.Number
+})
+export type GroceryStoreTotal = typeof GroceryStoreTotal.Type
+
 /**
  * A product of the usual list ("lista de siempre"). `unitPriceCrc` is what one costs;
  * `priceCrc` is the whole line (units x unit price), worked out by the database.
@@ -16,6 +46,7 @@ export const GroceryItem = Schema.Struct({
   priceCrc: Schema.NullOr(Schema.Number),
   /** A short note on the product ("la de tapa azul"). */
   note: Schema.NullOr(Schema.String),
+  ...storeFields,
   active: Schema.Boolean,
   sortOrder: Schema.Number
 })
@@ -25,7 +56,9 @@ export type GroceryItem = typeof GroceryItem.Type
 export const GroceryList = Schema.Struct({
   items: Schema.Array(GroceryItem),
   itemCount: Schema.Number,
-  totalEstimated: Schema.Number
+  totalEstimated: Schema.Number,
+  /** The estimate per supermarket; adds up to `totalEstimated`. */
+  stores: Schema.Array(GroceryStoreTotal)
 })
 export type GroceryList = typeof GroceryList.Type
 
@@ -39,6 +72,7 @@ export const GroceryTripItem = Schema.Struct({
   unitPriceCrc: Schema.NullOr(Schema.Number),
   priceCrc: Schema.NullOr(Schema.Number),
   note: Schema.NullOr(Schema.String),
+  ...storeFields,
   checkedAt: Schema.NullOr(Schema.String),
   checkedByName: Schema.NullOr(Schema.String),
   sortOrder: Schema.Number
@@ -55,6 +89,8 @@ export const GroceryTrip = Schema.Struct({
   inCart: Schema.Number,
   leftToBuy: Schema.Number,
   items: Schema.Array(GroceryTripItem),
+  /** The estimate per supermarket; adds up to the trip's totals. */
+  stores: Schema.Array(GroceryStoreTotal),
   /** Ticks made without signal that have not reached the database yet. */
   pendingSync: Schema.Number
 })
@@ -79,7 +115,11 @@ export const GroceryPastTrip = Schema.Struct({
 export type GroceryPastTrip = typeof GroceryPastTrip.Type
 
 /** A finished trip opened: its totals and its lines as they were left. */
-export const GroceryPastTripDetail = Schema.Struct({ trip: GroceryPastTrip, items: Schema.Array(GroceryTripItem) })
+export const GroceryPastTripDetail = Schema.Struct({
+  trip: GroceryPastTrip,
+  items: Schema.Array(GroceryTripItem),
+  stores: Schema.Array(GroceryStoreTotal)
+})
 export type GroceryPastTripDetail = typeof GroceryPastTripDetail.Type
 
 /** An unpaid expense a finished trip can be noted on (grocery_expense_targets). */
@@ -98,7 +138,9 @@ export const GroceryProductInput = Schema.Struct({
   name: Schema.String,
   quantity: Schema.NullOr(Schema.String),
   unitPriceCrc: Schema.NullOr(Schema.Number),
-  note: Schema.NullOr(Schema.String)
+  note: Schema.NullOr(Schema.String),
+  /** The supermarket it is bought at (grocery_stores.id), null for none; left out = keep the one it has. */
+  storeId: Schema.optional(Schema.NullOr(Schema.String))
 })
 export type GroceryProductInput = typeof GroceryProductInput.Type
 
@@ -134,6 +176,9 @@ export const quantityText = (p: { readonly quantity: string | null; readonly uni
     ? `${p.quantity} × ${crc(p.unitPriceCrc)}`
     : p.quantity
 
+/** Whether the per-supermarket split says anything: at least one line has a supermarket. */
+export const hasStores = (stores: ReadonlyArray<GroceryStoreTotal>): boolean => stores.some((s) => s.storeId !== null)
+
 /** Ticks waiting to be sent: trip item id -> in the cart or not. */
 export type PendingTicks = Readonly<Record<string, boolean>>
 
@@ -152,9 +197,15 @@ export const applyPendingTicks = (trip: GroceryTrip, pending: PendingTicks, who:
   })
   const price = (list: ReadonlyArray<GroceryTripItem>) => list.reduce((n, i) => n + (i.priceCrc ?? 0), 0)
   const inCart = items.filter((i) => i.checkedAt !== null)
+  const stores = trip.stores.map((store) => {
+    const lines = items.filter((i) => i.storeId === store.storeId)
+    const ticked = lines.filter((i) => i.checkedAt !== null)
+    return { ...store, checkedCount: ticked.length, inCart: price(ticked), leftToBuy: price(lines) - price(ticked) }
+  })
   return {
     ...trip,
     items,
+    stores,
     checkedCount: inCart.length,
     inCart: price(inCart),
     leftToBuy: price(items) - price(inCart),

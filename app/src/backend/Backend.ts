@@ -43,6 +43,7 @@ import type {
   GroceryPastTrip,
   GroceryPastTripDetail,
   GroceryProductInput,
+  GroceryStore,
   GroceryTarget,
   GroceryTrip
 } from "#domain/Groceries"
@@ -204,6 +205,8 @@ export interface BackendShape {
   readonly getGroceryTrip: Effect.Effect<GroceryTrip, BackendError>
   /** The usual list (active products) with its totals. */
   readonly getGroceryList: Effect.Effect<GroceryList, BackendError>
+  /** The supermarkets a product can be bought at (active ones, in their order). */
+  readonly listGroceryStores: Effect.Effect<ReadonlyArray<GroceryStore>, BackendError>
   /**
    * Tick / untick a line of the trip. Supabase mode without signal: the tick is kept on the
    * device, shown at once, and sent when the connection is back (the one write that is queued).

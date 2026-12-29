@@ -32,7 +32,15 @@ import { applyPendingTicks, type PendingTicks } from "#domain/Groceries"
 import { complete } from "#assistant/model"
 import { assistantSettingsColumns, toAssistantConversation, toAssistantMemory, toAssistantStatus } from "./assistantRows.ts"
 import { Backend, type BackendShape, type ChangeNotice } from "./Backend.ts"
-import { groceryColumns, toGroceryList, toGroceryPastTrip, toGroceryTarget, toGroceryTrip, toGroceryTripItem } from "./groceryRows.ts"
+import {
+  groceryColumns,
+  toGroceryList,
+  toGroceryPastTrip,
+  toGroceryPastTripDetail,
+  toGroceryStore,
+  toGroceryTarget,
+  toGroceryTrip
+} from "./groceryRows.ts"
 import { noteColumns, noteEditColumns, toNote, toNoteBoard } from "./noteRows.ts"
 import { indexedDbSnapshotStore, makeOfflineCache, type SnapshotStore } from "./OfflineCache.ts"
 import {
@@ -316,12 +324,13 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
     })
     const readGroceryTrip = Effect.gen(function*() {
       const id = yield* run<string>(() => client.rpc("grocery_current_trip"))
-      const { items, summary } = yield* Effect.all({
+      const { items, stores, summary } = yield* Effect.all({
         summary: run<Row>(() => client.from("grocery_trip_summary").select("*").eq("trip_id", id).single()),
         items: run<ReadonlyArray<Row>>(() =>
-          client.from("grocery_trip_list").select("*").eq("trip_id", id).order("sort_order").order("created_at"))
+          client.from("grocery_trip_list").select("*").eq("trip_id", id).order("sort_order").order("created_at")),
+        stores: run<ReadonlyArray<Row>>(() => client.from("grocery_trip_by_store").select("*").eq("trip_id", id))
       }, { concurrency: "unbounded" })
-      return toGroceryTrip(summary, items)
+      return toGroceryTrip(summary, items, stores)
     })
 
     const service: BackendShape = {
@@ -653,18 +662,24 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       getGroceryTrip: Effect.gen(function*() {
         // Whenever the browser has a connection, the waiting ticks go first (a failed send keeps them).
         if (!cache.browserOffline()) yield* Effect.ignore(flushTicks)
-        const trip = yield* cache.cached("grocery-trip", readGroceryTrip)
+        const trip = yield* cache.cached("grocery-trip:v2", readGroceryTrip)
         const waiting = yield* loadTicks
         const me = yield* Effect.orElseSucceed(Effect.flatMap(currentSession, userOf), () => Option.none<User>())
         return applyPendingTicks(trip, waiting, Option.match(me, { onNone: () => null, onSome: (u) => u.name }), nowIso())
       }),
       getGroceryList: cache.cached(
-        "grocery-list",
+        "grocery-list:v2",
         Effect.all({
           items: run<ReadonlyArray<Row>>(() =>
-            client.from("grocery_items").select("*").eq("active", true).order("sort_order").order("created_at")),
-          summary: run<ReadonlyArray<Row>>(() => client.from("grocery_list_summary").select("*"))
-        }, { concurrency: "unbounded" }).pipe(Effect.map(({ items, summary }) => toGroceryList(items, summary[0])))
+            client.from("grocery_list_items").select("*").eq("active", true).order("sort_order").order("created_at")),
+          summary: run<ReadonlyArray<Row>>(() => client.from("grocery_list_summary").select("*")),
+          stores: run<ReadonlyArray<Row>>(() => client.from("grocery_list_by_store").select("*"))
+        }, { concurrency: "unbounded" }).pipe(Effect.map(({ items, stores, summary }) => toGroceryList(items, summary[0], stores)))
+      ),
+      listGroceryStores: cache.cached(
+        "grocery-stores",
+        run<ReadonlyArray<Row>>(() => client.from("grocery_stores").select("*").eq("active", true).order("sort_order").order("name"))
+          .pipe(Effect.map((rows) => rows.map(toGroceryStore)))
       ),
       // Online: sent at once. No signal (or the request fails for lack of network): kept and shown.
       setGroceryChecked: (tripItemId, checked) =>
@@ -692,7 +707,8 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
               p_quantity: c.quantity,
               p_always: always,
               p_note: c.note,
-              p_unit_price_crc: c.unit_price_crc
+              p_unit_price_crc: c.unit_price_crc,
+              p_store_id: c.store_id ?? null
             })
           ).pipe(Effect.map(String))
         )
@@ -723,14 +739,13 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       ),
       getGroceryPastTrip: (tripId) =>
         cache.cached(
-          `grocery-past-trip:${tripId}`,
+          `grocery-past-trip:v2:${tripId}`,
           Effect.all({
             trip: run<Row>(() => client.from("grocery_trip_history").select("*").eq("trip_id", tripId).single()),
             items: run<ReadonlyArray<Row>>(() =>
-              client.from("grocery_trip_list").select("*").eq("trip_id", tripId).order("sort_order").order("created_at"))
-          }, { concurrency: "unbounded" }).pipe(
-            Effect.map(({ items, trip }) => ({ trip: toGroceryPastTrip(trip), items: items.map(toGroceryTripItem) }))
-          )
+              client.from("grocery_trip_list").select("*").eq("trip_id", tripId).order("sort_order").order("created_at")),
+            stores: run<ReadonlyArray<Row>>(() => client.from("grocery_trip_by_store").select("*").eq("trip_id", tripId))
+          }, { concurrency: "unbounded" }).pipe(Effect.map(({ items, stores, trip }) => toGroceryPastTripDetail(trip, items, stores)))
         ),
       listGroceryTargets: run<ReadonlyArray<Row>>(() =>
         client.from("grocery_expense_targets").select("*")

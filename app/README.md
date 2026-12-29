@@ -364,6 +364,13 @@ money, gives useful help, can make the changes itself, and runs on his Anthropic
   memory, the usage, the settings.
 - **Screens** (`pages/asistente/`): `AssistantPage` (`#/asistente`, tab "Asistente") and `AssistantSettingsPage`
   (`#/asistente/ajustes`: spent this month vs. the limit, the switch, what it remembers with "Olvidar").
+- **Supermarkets** (migration `20261229000100_grocery_stores.sql`): the product form has a "Supermercado"
+  drop-down (`SelectField` in `components/Ui.ts`, choices from `ListGroceryStores`). `components/GroceryStores.ts`
+  draws the rest: `storeRowClass` (the line's tint and stripe, CSS classes `store--blue|amber|rose|…` keyed by
+  `grocery_stores.color`), `StoreTag` (the name next to the product) and `StoreTotals` ("Por supermercado": the
+  estimate per supermarket on the usual list, the open trip and a past trip). `GroceryProductInput.storeId`:
+  an id, null for none, left out to keep the one it has. The assistant reads and sets it by name (`store`,
+  `by_store` in `get_groceries` and `get_shopping_history`).
 - **Navigation**: the bottom bar has four tabs (Mes, Súper, Asistente, Más). "Más" (`#/mas`, drawn in `App.ts`)
   lists Historial, Gastos base, Todos los meses, Ajustes del asistente and Cuenta; their screens mark "Más".
 - **The answer as it is written**: `model.ts` reports the text so far (`onText`), `assistant/live.ts` passes it

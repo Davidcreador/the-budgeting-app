@@ -617,7 +617,11 @@ test("data migration: the old 'Notas del mes' and 'Notas de esta compra' text be
     label: "Diciembre 2026", periodStart: "2026-12-01", salaryUsd: 3975, exchangeRate: 436, rateDate: "2026-11-30",
     payDate30: "2026-11-30", payDate15: "2026-12-15", excludeBaseIds: []
   }) as string
-  const tripId = (await localCall(page, "getGroceryTrip") as { id: string }).id
+  // By SQL, as David: today's getGroceryTrip reads views this older database does not have yet.
+  const DAVID = "00000000-0000-4000-8000-00000000da71"
+  const tripId = (await localSql<{ id: string }>(page,
+    `with me as (select set_config('request.jwt.claim.sub', $1, true)) select public.grocery_current_trip() as id from me`,
+    [DAVID]))[0]!.id
   // Written the old way (one text box each), by Pau, as the old app did (audited for the month).
   const PAU = "00000000-0000-4000-8000-0000000000a0"
   await localSql(page, `with me as (select set_config('request.jwt.claim.sub', $1, true))

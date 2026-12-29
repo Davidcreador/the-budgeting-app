@@ -200,6 +200,17 @@ the app subscribes to inserts there (RLS applies to realtime) and refetches.
 - History (migration `20261214000200_grocery_history.sql`): `grocery_trip_history`, one row per finished trip
   (totals, who finished it, what was paid, the expense it was noted on). The lines of a past trip are read
   from `grocery_trip_list`.
+- Supermarkets (migration `20261229000100_grocery_stores.sql`): `grocery_stores` (name, `color` = a key of the
+  app's palette, `active`, `sort_order`; seeded with PriceSmart, Maxi Palí and Más x Menos; never deleted).
+  `grocery_items.store_id` is where a product is bought until it is changed (null = none);
+  `grocery_trip_items.store_id` is copied when the trip starts and belongs to the trip, so a finished trip
+  remembers where things were bought. Changing a product's supermarket on the usual list also changes its
+  line on the open trip, unless that line was given another supermarket for this trip
+  (`tg_grocery_item_store_follow`). Reads: `grocery_list_items` (the usual list with `store_name`,
+  `store_color`), `grocery_trip_list` (same three columns at the end), and the estimate per supermarket in
+  `grocery_list_by_store` and `grocery_trip_by_store` (one row per supermarket with lines, plus `store_id` null
+  for the lines without one; their sums equal the summaries). `grocery_add_to_trip` takes `p_store_id`.
+  What was paid at the till is still one amount per trip (`grocery_trips.paid_crc`), not per supermarket.
 - Access: household members only (RLS), no deletes. Not written to `changes`, on purpose.
 
 ## Notes (migration `20261208000100_notes.sql`)

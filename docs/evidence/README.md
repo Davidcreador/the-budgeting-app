@@ -284,6 +284,24 @@ Not proven here: the list against the live Supabase project (the migration `2026
 must be applied there first), realtime ticks between two phones, and ticking in a real supermarket with
 no signal (the queue is tested with a fake client and a simulated dropped connection).
 
+## Phase 11: "Súper", the supermarket of each product
+
+From the owner: choose where each product is bought (PriceSmart, Maxi Palí, Más x Menos) on the usual list, with a
+drop-down; every new trip brings it; the lines take that supermarket's colour; and next to the total, the
+estimate of each supermarket, kept so spending per supermarket can be analysed later.
+
+| What is shown | Test | Evidence |
+| --- | --- | --- |
+| The product form has "Supermercado" (Sin supermercado, PriceSmart, Maxi Palí, Más x Menos) | `e2e/phase-11.spec.ts` | `phase-11/01-form-supermarket.png` |
+| The usual list: each line with its supermarket's name and colour, none on a line without one; "Por supermercado" adds up to the list's total; the same in the database | `e2e/phase-11.spec.ts` | `phase-11/02-list-by-supermarket.png` |
+| A trip brings the supermarkets; ticking moves that supermarket's "en el carrito / falta"; a line moved for this trip only; a change on the usual list reaches the open trip except that line | `e2e/phase-11.spec.ts`; `supabase/tests/groceries.test.mjs` › supermarkets … | `phase-11/03-trip-by-supermarket.png` |
+| A finished trip keeps where each thing was bought, with the estimate of what was bought per supermarket; the next trip starts from the list as it is now | `e2e/phase-11.spec.ts`; `supabase/tests/groceries.test.mjs` | `phase-11/04-past-trip-by-supermarket.png` |
+| The split is redone from the lines while ticks wait without signal | `src/backend/SupabaseBackend.test.ts` › applyPendingTicks … | |
+| Contrast and tap targets with the three colours, in the cart and not | `e2e/phase-5-a11y.spec.ts` (Súper, Lista de siempre, Agregar producto) | |
+
+Not shown here: the migration on the live project (not applied yet), and the real money paid per supermarket
+(a trip still has one paid amount; the split is of the estimates).
+
 ## Phase 10: "Asistente", the finance agent
 
 From the owner: an agent in the app with all of the app's context that helps with the money and can make the

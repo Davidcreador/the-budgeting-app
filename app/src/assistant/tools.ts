@@ -125,6 +125,44 @@ export const todayInCostaRica = (now: Date): string =>
 
 const tool = (t: AssistantTool): AssistantTool => t
 
+const STORE_PROPERTY = {
+  type: ["string", "null"],
+  description:
+    "Supermarket it is bought at, by name as listed in get_groceries (\"PriceSmart\", \"Maxi Palí\", \"Más x Menos\"); " +
+    "null for none. Leave it out to keep the one the product has."
+}
+
+/** The supermarket named in `store`: its id, null for none, undefined when the input leaves it out. */
+const storeIdOf = (backend: BackendShape, input: ToolInput): Effect.Effect<string | null | undefined, BackendError> => {
+  if (input.store === undefined) return Effect.succeed(undefined)
+  const name = textOrNull(input, "store")
+  if (name === null) return Effect.succeed(null)
+  const plain = (v: string) => v.normalize("NFD").replace(/[^a-zA-Z0-9]/g, "").toLowerCase()
+  return Effect.flatMap(backend.listGroceryStores, (stores) => {
+    const found = stores.find((st) => plain(st.name) === plain(name))
+    return found === undefined
+      ? Effect.fail(invalid(`no supermarket named "${name}"; the supermarkets are: ${stores.map((st) => st.name).join(", ")}`))
+      : Effect.succeed(found.id)
+  })
+}
+
+const storeTotals = (
+  stores: ReadonlyArray<{
+    readonly storeName: string | null
+    readonly itemCount: number
+    readonly checkedCount: number
+    readonly totalEstimated: number
+    readonly inCart: number
+  }>
+) =>
+  stores.map((st) => ({
+    store: st.storeName,
+    lines: st.itemCount,
+    in_cart: st.checkedCount,
+    estimated_total_crc: st.totalEstimated,
+    estimated_in_cart_crc: st.inCart
+  }))
+
 export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
   // ------------------------------------------------------------------ reads
   tool({
@@ -280,18 +318,21 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
     label: "la lista del súper",
     description:
       "The supermarket (\"Súper\"): the shopping trip in progress with each line (in the cart or not) and the usual list " +
-      "every new trip starts from. A line's price is quantity x unit price when the quantity is a plain number.",
+      "every new trip starts from. A line's price is quantity x unit price when the quantity is a plain number. Each " +
+      "product has the supermarket it is bought at (store, null = none); by_store splits the estimate per supermarket.",
     properties: {},
     required: [],
     run: (backend) =>
-      Effect.all({ trip: backend.getGroceryTrip, list: backend.getGroceryList }).pipe(
-        Effect.map(({ list, trip }) => ({
+      Effect.all({ trip: backend.getGroceryTrip, list: backend.getGroceryList, stores: backend.listGroceryStores }).pipe(
+        Effect.map(({ list, stores, trip }) => ({
+          supermarkets: stores.map((st) => st.name),
           trip_in_progress: {
             trip_id: trip.id,
             started_at: trip.startedAt,
             total_estimated_crc: trip.totalEstimated,
             in_cart_crc: trip.inCart,
             left_to_buy_crc: trip.leftToBuy,
+            by_store: storeTotals(trip.stores),
             lines: trip.items.map((i) => ({
               trip_line_id: i.id,
               name: i.name,
@@ -300,11 +341,13 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
               price_crc: i.priceCrc,
               in_cart: i.checkedAt !== null,
               from_usual_list: i.itemId !== null,
+              store: i.storeName,
               note: i.note
             }))
           },
           usual_list: {
             total_estimated_crc: list.totalEstimated,
+            by_store: storeTotals(list.stores),
             products: list.items.map((i) => ({
               usual_item_id: i.id,
               name: i.name,
@@ -355,8 +398,10 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
         ? Effect.map(backend.listGroceryHistory, (trips) => trips.map(pastTrip))
         : Effect.map(backend.getGroceryPastTrip(tripId), (d) => ({
           ...pastTrip(d.trip),
+          by_store: storeTotals(d.stores),
           items: d.items.map((i) => ({
             name: i.name,
+            store: i.storeName,
             quantity: i.quantity,
             unit_price_crc: i.unitPriceCrc,
             price_crc: i.priceCrc,
@@ -769,7 +814,8 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
       name: S.string("Product name."),
       quantity: S.stringOrNull("Quantity as written on a list: \"4\", \"2 kg\", \"cartón de 30\"."),
       unit_price_crc: { type: ["integer", "null"], minimum: 0, description: "Estimated price of one unit, whole colones." },
-      note: S.stringOrNull("Optional note (brand, size).")
+      note: S.stringOrNull("Optional note (brand, size)."),
+      store: STORE_PROPERTY
     },
     required: ["where", "name"],
     describe: (_backend, input) =>
@@ -778,7 +824,8 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
         const quantity = textOrNull(input, "quantity")
         const price = colonesOrNull(input, "unit_price_crc")
         return `Agregar «${text(input, "name")}»${quantity !== null ? ` (${quantity})` : ""}${price !== null ? ` a ${crc(price)} la unidad` : ""} ` +
-          (where === "this_trip" ? "a la compra de hoy." : where === "usual_list" ? "a la lista de siempre." : "a la compra de hoy y a la lista de siempre.")
+          (where === "this_trip" ? "a la compra de hoy" : where === "usual_list" ? "a la lista de siempre" : "a la compra de hoy y a la lista de siempre") +
+          (has(input, "store") ? `, para ${text(input, "store")}.` : ".")
       }),
     run: (backend, input) => {
       const where = oneOf(input, "where", ["this_trip", "usual_list", "both"])
@@ -788,9 +835,10 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
         unitPriceCrc: colonesOrNull(input, "unit_price_crc"),
         note: textOrNull(input, "note")
       }
-      return where === "usual_list"
-        ? Effect.map(backend.addGroceryItem(product), (id) => ({ usual_item_id: id }))
-        : Effect.map(backend.addGroceryToTrip(product, where === "both"), (id) => ({ trip_line_id: id }))
+      return Effect.flatMap(storeIdOf(backend, input), (storeId): Effect.Effect<unknown, BackendError> =>
+        where === "usual_list"
+          ? Effect.map(backend.addGroceryItem({ ...product, storeId }), (id) => ({ usual_item_id: id }))
+          : Effect.map(backend.addGroceryToTrip({ ...product, storeId }, where === "both"), (id) => ({ trip_line_id: id })))
     }
   }),
   tool({
@@ -799,14 +847,17 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
     label: "Cambiar un producto del súper",
     description:
       "Changes a product. Give trip_line_id (a line of the trip in progress) or usual_item_id (a product of the usual " +
-      "list). All four fields are saved as given: pass the current values for what should stay.",
+      "list). name, quantity, unit_price_crc and note are saved as given: pass the current values for what should stay. " +
+      "store is optional. On the usual list it is where the product is bought from now on (the trip in progress follows); " +
+      "on a trip line it is for this trip only.",
     properties: {
       trip_line_id: S.stringOrNull("A line of the trip in progress."),
       usual_item_id: S.stringOrNull("A product of the usual list."),
       name: S.string("Product name."),
       quantity: S.stringOrNull("Quantity as written on a list."),
       unit_price_crc: { type: ["integer", "null"], minimum: 0, description: "Estimated price of one unit, whole colones." },
-      note: S.stringOrNull("Note.")
+      note: S.stringOrNull("Note."),
+      store: STORE_PROPERTY
     },
     required: ["name", "quantity", "unit_price_crc", "note"],
     describe: (_backend, input) =>
@@ -814,7 +865,8 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
         const quantity = textOrNull(input, "quantity")
         const price = colonesOrNull(input, "unit_price_crc")
         return `Dejar «${text(input, "name")}»${quantity !== null ? ` (${quantity})` : ""}${price !== null ? ` a ${crc(price)} la unidad` : " sin precio"} ` +
-          (has(input, "trip_line_id") ? "en la compra de hoy." : "en la lista de siempre.")
+          (has(input, "trip_line_id") ? "en la compra de hoy" : "en la lista de siempre") +
+          (input.store === undefined ? "." : has(input, "store") ? `, para ${text(input, "store")}.` : ", sin supermercado.")
       }),
     run: (backend, input) => {
       const product = {
@@ -826,8 +878,10 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
       const line = textOrNull(input, "trip_line_id")
       const item = textOrNull(input, "usual_item_id")
       if ((line === null) === (item === null)) throw invalid("give exactly one of trip_line_id or usual_item_id")
-      return (line !== null ? backend.updateGroceryTripItem(line, product) : backend.updateGroceryItem(item as string, product))
-        .pipe(Effect.as({ saved: true }))
+      return Effect.flatMap(storeIdOf(backend, input), (storeId) => {
+        const changed = storeId === undefined ? product : { ...product, storeId }
+        return line !== null ? backend.updateGroceryTripItem(line, changed) : backend.updateGroceryItem(item as string, changed)
+      }).pipe(Effect.as({ saved: true }))
     }
   }),
   tool({

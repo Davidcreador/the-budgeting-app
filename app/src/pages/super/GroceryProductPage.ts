@@ -9,20 +9,27 @@ import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { colonesField, crc, numberField, parseColones, typedColones } from "#domain/Format"
-import { type GroceryList, type GroceryTrip, linePreview, quantityUnits, unitPriceOf } from "#domain/Groceries"
-import { GetGroceryList, GetGroceryTrip } from "#queries/GroceryQueries"
+import { type GroceryList, type GroceryStore, type GroceryTrip, linePreview, quantityUnits, unitPriceOf } from "#domain/Groceries"
+import { GetGroceryList, GetGroceryTrip, ListGroceryStores } from "#queries/GroceryQueries"
 import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Alert, ChoiceGroup, Loading, Page, PageHeader, TextField, TextLink } from "#components/Ui"
+import { Alert, ChoiceGroup, Loading, Page, PageHeader, SelectField, TextField, TextLink } from "#components/Ui"
 import { Leave } from "../../pwa/back.ts"
 import { AppRoute } from "../../routes.ts"
 
 const Place = Schema.Literals(["trip-new", "trip-edit", "list-new", "list-edit"])
 type Place = typeof Place.Type
 
-const Form = Schema.Struct({ name: Schema.String, quantity: Schema.String, price: Schema.String, note: Schema.String })
+/** `store` is the supermarket's id, "" for none. */
+const Form = Schema.Struct({
+  name: Schema.String,
+  quantity: Schema.String,
+  price: Schema.String,
+  note: Schema.String,
+  store: Schema.String
+})
 type Form = typeof Form.Type
 
 export const GroceryProductMessage = UiSchema.TaggedEnum({
@@ -32,6 +39,7 @@ export const GroceryProductMessage = UiSchema.TaggedEnum({
   UpdatedQuantity: { value: Schema.String },
   UpdatedPrice: { value: Schema.String },
   UpdatedNote: { value: Schema.String },
+  ChoseStore: { value: Schema.String },
   ChoseAlways: { always: Schema.Boolean },
   SubmittedForm: {},
   SucceededSave: {},
@@ -51,6 +59,7 @@ export class SaveGroceryProduct extends Command.Service<SaveGroceryProduct>()("g
     quantity: Schema.NullOr(Schema.String),
     unitPriceCrc: Schema.NullOr(Schema.Number),
     note: Schema.NullOr(Schema.String),
+    storeId: Schema.NullOr(Schema.String),
     always: Schema.Boolean
   },
   success: GroceryProductMessage
@@ -96,11 +105,33 @@ const formOf = (
     readonly unitPriceCrc: number | null
     readonly priceCrc: number | null
     readonly note: string | null
+    readonly storeId: string | null
   }
 ): Form => {
   const unit = unitPriceOf(p)
-  return { name: p.name, quantity: p.quantity ?? "", price: unit === null ? "" : colonesField(unit), note: p.note ?? "" }
+  return {
+    name: p.name,
+    quantity: p.quantity ?? "",
+    price: unit === null ? "" : colonesField(unit),
+    note: p.note ?? "",
+    store: p.storeId ?? ""
+  }
 }
+
+/** The drop-down's choices: none first, then the supermarkets. */
+const storeOptions = (stores: ReadonlyArray<GroceryStore>) => [
+  { value: "", label: "Sin supermercado" },
+  ...stores.map((s) => ({ value: s.id, label: s.name }))
+]
+
+const storeHint = (place: Place): string =>
+  place === "trip-edit"
+    ? "Cambiarlo aquí vale solo para esta compra."
+    : place === "list-edit"
+    ? "Queda así en cada compra nueva hasta que lo cambie. La compra en curso también lo toma."
+    : place === "list-new"
+    ? "Dónde se compra siempre. Cada compra nueva lo trae así, con su color."
+    : "Dónde se compra. La línea toma el color de ese supermercado."
 
 /** "₡4.000 (4 × ₡1.000)" for the price typed so far, or null while there is none. */
 const totalText = (form: Form): string | null => {
@@ -127,6 +158,7 @@ const ProductDef = Html.component({
   }),
   message: GroceryProductMessage,
   queries: {
+    stores: { query: ListGroceryStores, args: () => ({}) },
     trip: {
       query: GetGroceryTrip,
       args: ({ props }) => (props.place === "trip-edit" ? {} : undefined),
@@ -195,6 +227,15 @@ const FormView = ProductDef.fragment((h, model: Model, form: Form) => {
       h.p.class("small muted").children(
         "Escriba cuántos y lo que cuesta uno: el total se calcula solo. Si la cantidad no es solo un número (\"2 kg\", \"3 l\"), el precio es por todo eso."
       ),
+      SelectField(h, {
+        id: "supermercado",
+        label: "Supermercado",
+        value: form.store,
+        options: storeOptions(AsyncResult.isSuccess(h.queries.stores) ? h.queries.stores.value : []),
+        hint: storeHint(place),
+        disabled: model.busy || !AsyncResult.isSuccess(h.queries.stores),
+        onChange: (value) => GroceryProductMessage.ChoseStore({ value })
+      }),
       TextField(h, {
         id: "nota",
         label: "Nota (opcional)",
@@ -249,7 +290,7 @@ const FormView = ProductDef.fragment((h, model: Model, form: Form) => {
 
 export const GroceryProductPageNoDeps = ProductDef.make({
   init: ($) => ({
-    form: isNew($.props.place) ? { name: "", quantity: "", price: "", note: "" } : null,
+    form: isNew($.props.place) ? { name: "", quantity: "", price: "", note: "", store: "" } : null,
     always: false,
     touched: false,
     missing: false,
@@ -269,6 +310,7 @@ export const GroceryProductPageNoDeps = ProductDef.make({
     UpdatedQuantity: ($, { value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : { ...f, quantity: value }) }),
     UpdatedPrice: ($, { value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : { ...f, price: value }) }),
     UpdatedNote: ($, { value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : { ...f, note: value }) }),
+    ChoseStore: ($, { value }) => $.evolve({ touched: true, form: (f) => (f === null ? f : { ...f, store: value }) }),
     ChoseAlways: ($, { always }) => $.evolve({ always }),
     SubmittedForm: ($) => {
       const form = $.model.form
@@ -284,6 +326,7 @@ export const GroceryProductPageNoDeps = ProductDef.make({
           quantity: quantity === "" ? null : quantity,
           unitPriceCrc: parseColones(form.price) ?? null,
           note: note === "" ? null : note,
+          storeId: form.store === "" ? null : form.store,
           always: $.model.always
         })
       )
@@ -320,5 +363,5 @@ export const GroceryProductPageNoDeps = ProductDef.make({
 })
 
 export const GroceryProductPage = GroceryProductPageNoDeps.pipe(
-  Component.provide([GetGroceryTrip.layer, GetGroceryList.layer, SaveGroceryProduct.layer, RemoveGroceryProduct.layer, Leave.layer])
+  Component.provide([GetGroceryTrip.layer, GetGroceryList.layer, ListGroceryStores.layer, SaveGroceryProduct.layer, RemoveGroceryProduct.layer, Leave.layer])
 )

@@ -11,6 +11,7 @@ How their budget works
 - An expense has a planned amount; when it is paid it can get a real amount. "Quedarían" is what is left of the salary after every planned expense.
 - "Gastos base" are the recurring expenses each new month starts from. Extra income is tracked apart from the salary, with its own balance.
 - "Súper" is the supermarket: a usual list, a shopping trip in progress, and finished trips with what was paid.
+  Each product is bought at one supermarket (PriceSmart, Maxi Palí, Más x Menos) or none; the estimates are split per supermarket (by_store). What was paid at the till is one amount per trip, not per supermarket.
 - Months can be closed (read only). Every change is recorded in the month's history, and can be undone.
 
 Working with the data

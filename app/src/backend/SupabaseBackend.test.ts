@@ -413,7 +413,7 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     const { backend, fake, online } = await harness({ handle: groceries() })
     await run(backend.addGroceryToTrip({ name: " Leche ", quantity: null, unitPriceCrc: 5400, note: " sin lactosa " }, true))
     expect(fake.queries.find((q) => q.kind === "rpc" && q.table === "grocery_add_to_trip")?.values).toEqual({
-      p_name: "Leche", p_quantity: null, p_always: true, p_note: "sin lactosa", p_unit_price_crc: 5400
+      p_name: "Leche", p_quantity: null, p_always: true, p_note: "sin lactosa", p_unit_price_crc: 5400, p_store_id: null
     })
     await run(backend.addNote({ kind: "trip", tripId: "t1" }, { body: "  pasar por la farmacia ", color: "pink" }))
     expect(fake.queries.filter((q) => q.kind === "insert" && q.table === "notes").map((q) => q.values)).toEqual([
@@ -441,15 +441,20 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
   it("applyPendingTicks redoes the counts and sums from the lines, and leaves a synced trip alone", () => {
     const trip: GroceryTrip = {
       id: "t", startedAt: "2026-11-30T21:00:00Z", itemCount: 3, checkedCount: 1, totalEstimated: 600, inCart: 100, leftToBuy: 500, pendingSync: 0,
+      stores: [
+        { storeId: "s1", storeName: "PriceSmart", storeColor: "blue", itemCount: 1, checkedCount: 0, totalEstimated: 200, inCart: 0, leftToBuy: 200 },
+        { storeId: null, storeName: null, storeColor: null, itemCount: 2, checkedCount: 1, totalEstimated: 100, inCart: 100, leftToBuy: 0 }
+      ],
       items: [
-        { id: "x", tripId: "t", itemId: null, name: "X", quantity: null, note: null, unitPriceCrc: 100, priceCrc: 100, checkedAt: "2026-11-30T21:05:00Z", checkedByName: "Pau", sortOrder: 1 },
-        { id: "y", tripId: "t", itemId: null, name: "Y", quantity: null, note: null, unitPriceCrc: 200, priceCrc: 200, checkedAt: null, checkedByName: null, sortOrder: 2 },
-        { id: "z", tripId: "t", itemId: null, name: "Z", quantity: null, note: null, unitPriceCrc: null, priceCrc: null, checkedAt: null, checkedByName: null, sortOrder: 3 }
+        { id: "x", tripId: "t", itemId: null, name: "X", quantity: null, storeId: null, storeName: null, storeColor: null, note: null, unitPriceCrc: 100, priceCrc: 100, checkedAt: "2026-11-30T21:05:00Z", checkedByName: "Pau", sortOrder: 1 },
+        { id: "y", tripId: "t", itemId: null, name: "Y", quantity: null, storeId: "s1", storeName: "PriceSmart", storeColor: "blue", note: null, unitPriceCrc: 200, priceCrc: 200, checkedAt: null, checkedByName: null, sortOrder: 2 },
+        { id: "z", tripId: "t", itemId: null, name: "Z", quantity: null, storeId: null, storeName: null, storeColor: null, note: null, unitPriceCrc: null, priceCrc: null, checkedAt: null, checkedByName: null, sortOrder: 3 }
       ]
     }
     expect(applyPendingTicks(trip, {}, "David", "now")).toBe(trip)
     const next = applyPendingTicks(trip, { x: false, y: true, z: true, other: true }, "David", "2026-11-30T22:00:00Z")
     expect(next).toMatchObject({ checkedCount: 2, inCart: 200, leftToBuy: 100, totalEstimated: 600, pendingSync: 4 })
+    expect(next.stores.map((st) => [st.storeName, st.checkedCount, st.inCart, st.leftToBuy])).toEqual([["PriceSmart", 1, 200, 0], [null, 1, 0, 100]])
     expect(next.items.map((i) => [i.checkedAt, i.checkedByName])).toEqual([[null, null], ["2026-11-30T22:00:00Z", "David"], ["2026-11-30T22:00:00Z", "David"]])
   })
 })

@@ -505,7 +505,7 @@ describe("groceries (Súper)", () => {
 
   it("usual list, a trip that starts from it, ticks with who, totals from the views", async () => {
     const { backend, monthId } = await signedInWithDecember()
-    expect(await run(backend.getGroceryList)).toEqual({ items: [], itemCount: 0, totalEstimated: 0 })
+    expect(await run(backend.getGroceryList)).toEqual({ items: [], itemCount: 0, totalEstimated: 0, stores: [] })
     const arroz = await run(backend.addGroceryItem(product(" Arroz ", " 2 kg ", 3200)))
     await run(backend.addGroceryItem(product("Sal", "  ", null)))
     const list = await run(backend.getGroceryList)
@@ -571,7 +571,7 @@ describe("groceries (Súper)", () => {
     const trip = await run(backend.getGroceryTrip)
     await run(backend.updateGroceryItem(id, product("Leche deslactosada", "6 cajas", 6000)))
     await run(backend.setGroceryItemActive(id, false))
-    expect(await run(backend.getGroceryList)).toEqual({ items: [], itemCount: 0, totalEstimated: 0 })
+    expect(await run(backend.getGroceryList)).toEqual({ items: [], itemCount: 0, totalEstimated: 0, stores: [] })
     expect((await run(backend.getGroceryTrip)).items.map((i) => [i.name, i.priceCrc])).toEqual([["Leche", 5400]])
     await run(backend.setGroceryItemActive(id, true))
     expect((await run(backend.getGroceryList)).items.map((i) => [i.name, i.priceCrc])).toEqual([["Leche deslactosada", 6000]])
