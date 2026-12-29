@@ -517,6 +517,7 @@ colour on the list, keep it on the usual list so every new list brings it, and s
 | A finished list: what was bought in each supermarket (estimate) | same e2e test | `phase-13/04-finished-list.png` |
 | **Paid per supermarket**: with two or more supermarkets in the cart "Terminar compra" asks one amount per receipt, the total is their sum (and what the expense gets); with one supermarket the amount is its own; the finished list shows "Pagado" per supermarket, "Sin anotar" where none was written | `phase-13.spec.ts` › finishing with two supermarkets in the cart … | `phase-13/05-finish-per-supermarket.png`, `phase-13/06-finished-paid-per-supermarket.png` |
 | Database: amounts must add up, belong to a supermarket of the list, are written once; spending per month and supermarket | `grocery-stores.test.mjs` › paid per supermarket … | – |
+| **Supermarkets in the app**: add one with a name and one of five colours (preview of a line), a repeated name is refused, rename and recolour reach its products, hide (asked first; kept by what has it, offered only there as "oculto") and show again | `phase-13.spec.ts` › supermarkets are theirs to keep … ; `grocery-stores.test.mjs` › household only … | `phase-13/07-new-supermarket.png`, `phase-13/08-supermarkets.png` |
 | Database: household only, no delete, colours from the palette; a copy brings the copied list's supermarkets; the previous app's calls still work | `grocery-stores.test.mjs` (3 tests) | – |
 | Colour contrast and names on the Súper screens with supermarkets | `app/e2e/phase-5-a11y.spec.ts` | – |
 

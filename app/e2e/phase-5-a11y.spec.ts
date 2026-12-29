@@ -111,7 +111,10 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
   // Súper (phase 11): the usual list; an open list attached to a split, half done, with an unpriced
   // product and a long name; a finished one noted on Comida; a deleted one.
   // Supermarkets (phase 13): one line in each of the three colours, so tints and tags are checked.
+  // Two more supermarkets, so the five colours are on the screens; the last one hidden.
+  for (const [name, color] of [["Walmart", "green"], ["Auto Mercado", "violet"]] as const) await localCall(page, "addGroceryStore", { name, color })
   const stores = await localCall(page, "listGroceryStores") as ReadonlyArray<{ id: string }>
+  await localCall(page, "setGroceryStoreActive", stores[4]!.id, false)
   await localCall(page, "addUsualProduct", { name: "Leche", quantity: "6 cajas", unitPriceCrc: 5400, note: "sin lactosa", storeId: stores[0]!.id })
   await localCall(page, "addUsualProduct", { name: "Papel higiénico de doble hoja", quantity: "12", unitPriceCrc: 1650, note: null, storeId: stores[1]!.id })
   await localCall(page, "addUsualProduct", { name: "Sal", quantity: null, unitPriceCrc: null, note: null, storeId: stores[2]!.id })
@@ -186,6 +189,9 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
     { name: "Terminadas", hash: "#/super/terminadas", ready: async (p) => { await expect(p.getByTestId("list-row")).toBeVisible() } },
     { name: "Eliminadas", hash: "#/super/eliminadas", ready: async (p) => { await expect(p.getByTestId("list-row")).toBeVisible() } },
     { name: "La lista de siempre", hash: "#/super/lista", ready: async (p) => { await expect(p.getByTestId("usual-product")).toHaveCount(3) } },
+    { name: "Supermercados", hash: "#/super/supermercados", ready: async (p) => { await expect(p.getByTestId("store")).toHaveCount(5) } },
+    { name: "Agregar supermercado", hash: "#/super/supermercados/nuevo", ready: heading("Agregar supermercado") },
+    { name: "Supermercado", hash: `#/super/supermercados/${stores[4]!.id}`, ready: async (p) => { await expect(p.getByRole("button", { name: "Guardar cambios" })).toBeVisible() } },
     { name: "Agregar a la lista de siempre", hash: "#/super/lista/nuevo", ready: heading("Agregar producto") },
     { name: "Producto de la lista de siempre", hash: `#/super/lista/${usual!.id}`, ready: async (p) => { await expect(p.getByRole("button", { name: "Guardar cambios" })).toBeVisible() } },
     { name: "Nueva nota (mes)", hash: `#/mes/${monthId}/notas/nueva`, ready: heading("Nueva nota") },

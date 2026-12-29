@@ -43,6 +43,7 @@ import type {
   FinishInput,
   FinishTarget,
   GroceryStore,
+  StoreInput,
   StoreSpending,
   ListState,
   NewShoppingList,
@@ -257,8 +258,13 @@ export interface BackendShape {
   readonly finishShoppingList: (listId: string, input: FinishInput) => Effect.Effect<void, BackendError>
   /** The usual list ("la lista de siempre"): the active products with their totals. */
   readonly getUsualList: Effect.Effect<UsualList, BackendError>
-  /** The supermarkets a product can be bought at (active ones, in their order). */
+  /** The supermarkets, in their order; hidden ones (`active` false) included, which are not offered on a product. */
   readonly listGroceryStores: Effect.Effect<ReadonlyArray<GroceryStore>, BackendError>
+  /** Adds a supermarket at the end; a name already used is refused. Returns its id. */
+  readonly addGroceryStore: (input: StoreInput) => Effect.Effect<string, BackendError>
+  readonly updateGroceryStore: (storeId: string, input: StoreInput) => Effect.Effect<void, BackendError>
+  /** Hides a supermarket (products and lists keep it) or shows it again. Never deleted. */
+  readonly setGroceryStoreActive: (storeId: string, active: boolean) => Effect.Effect<void, BackendError>
   /** What was paid per supermarket and calendar month on finished lists, newest month first. */
   readonly listStoreSpending: Effect.Effect<ReadonlyArray<StoreSpending>, BackendError>
   /** Adds a product to the usual list (existing lists are not touched). */

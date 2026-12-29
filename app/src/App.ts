@@ -26,6 +26,8 @@ import { ListsPage } from "./pages/super/ListsPage.ts"
 import { NewListPage } from "./pages/super/NewListPage.ts"
 import { ProductPage } from "./pages/super/ProductPage.ts"
 import { ShoppingListPage } from "./pages/super/ShoppingListPage.ts"
+import { StorePage } from "./pages/super/StorePage.ts"
+import { StoresPage } from "./pages/super/StoresPage.ts"
 import { UsualListPage } from "./pages/super/UsualListPage.ts"
 import { AddExpensePage } from "./pages/mes/agregar/AddExpensePage.ts"
 import { EditMonthPage } from "./pages/mes/editar/EditMonthPage.ts"
@@ -61,6 +63,9 @@ export const routeMonthId = (route: AppRoute): string | null =>
     NewUsualProduct: () => null,
     UsualProduct: () => null,
     UsualList: () => null,
+    NewGroceryStore: () => null,
+    GroceryStore: () => null,
+    GroceryStores: () => null,
     FinishedLists: () => null,
     DeletedLists: () => null,
     GroceryNote: () => null,
@@ -122,6 +127,9 @@ export const routeTab = (route: AppRoute): AppTab | null =>
     NewUsualProduct: () => "super" as const,
     UsualProduct: () => "super" as const,
     UsualList: () => "super" as const,
+    NewGroceryStore: () => "super" as const,
+    GroceryStore: () => "super" as const,
+    GroceryStores: () => "super" as const,
     FinishedLists: () => "super" as const,
     DeletedLists: () => "super" as const,
     GroceryNote: () => "super" as const,
@@ -408,6 +416,9 @@ const Screen = AppDef.fragment((h, route: AppRoute, user: User, monthId: string 
     UsualProduct: ({ params }) =>
       ProductPage(h, { key: `usual-${params.itemId}`, props: { place: "usual-edit", id: params.itemId, listId: null } }),
     UsualList: () => UsualListPage(h, { key: "usual-list" }),
+    NewGroceryStore: () => StorePage(h, { key: "store-new", props: { id: null } }),
+    GroceryStore: ({ params }) => StorePage(h, { key: `store-${params.storeId}`, props: { id: params.storeId } }),
+    GroceryStores: () => StoresPage(h, { key: "stores" }),
     FinishedLists: () => ListsPage(h, { key: "finished-lists", props: { state: "finished" } }),
     DeletedLists: () => ListsPage(h, { key: "deleted-lists", props: { state: "deleted" } }),
     ShoppingList: ({ params }) => ShoppingListPage(h, { key: `list-${params.listId}`, props: params }),

@@ -18,6 +18,8 @@ export const errorText = (error: BackendError): string => {
         ? "Este gasto ya se repite cada mes."
         : /is deleted/.test(error.message)
         ? "Este gasto está eliminado."
+        : /grocery_stores_name_key/.test(error.message)
+        ? "Ya hay un supermercado con ese nombre."
         : /duplicate key/.test(error.message)
         ? "Ese mes ya existe."
         : /trip is finished/.test(error.message)

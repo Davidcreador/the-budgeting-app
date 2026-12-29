@@ -16,6 +16,21 @@ export const GroceryStore = Schema.Struct({
 })
 export type GroceryStore = typeof GroceryStore.Type
 
+/** The colours a supermarket can have (grocery_stores.color), with their names on screen. */
+export const STORE_COLORS = [
+  { key: "blue", label: "Azul" },
+  { key: "amber", label: "Ámbar" },
+  { key: "rose", label: "Rosa" },
+  { key: "green", label: "Verde" },
+  { key: "violet", label: "Violeta" }
+] as const
+export const storeColorLabel = (color: string): string => STORE_COLORS.find((c) => c.key === color)?.label ?? color
+export const STORE_NAME_MAX = 30
+
+/** What the person chooses for a supermarket. */
+export const StoreInput = Schema.Struct({ name: Schema.String, color: Schema.String })
+export type StoreInput = typeof StoreInput.Type
+
 /** Where a product is bought: all three null = no supermarket chosen. */
 const storeFields = { storeId: Text, storeName: Text, storeColor: Text }
 

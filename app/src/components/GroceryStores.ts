@@ -7,7 +7,7 @@ import type { Html } from "@effect/ui/html"
 
 type Stored = { readonly storeId: string | null; readonly storeName: string | null; readonly storeColor: string | null }
 
-/** Classes for a row bought at a supermarket: a soft tint and a stripe of its colour. */
+/** Classes for a row bought at a supermarket: a soft tint of its colour. */
 export const storeRowClass = (line: Stored): string | false =>
   line.storeId !== null && `store-row store--${line.storeColor ?? "none"}`
 

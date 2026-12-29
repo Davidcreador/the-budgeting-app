@@ -25,6 +25,11 @@ export const AppRoute = Route.union({
   UsualProduct: Route.make("/super/lista/:itemId", { params: { itemId: Schema.String } }),
   /** The usual list ("la lista de siempre"). */
   UsualList: Route.make("/super/lista"),
+  NewGroceryStore: Route.make("/super/supermercados/nuevo"),
+  /** One supermarket: its name, its colour, hiding it. */
+  GroceryStore: Route.make("/super/supermercados/:storeId", { params: { storeId: Schema.String } }),
+  /** Where products can be bought. */
+  GroceryStores: Route.make("/super/supermercados"),
   FinishedLists: Route.make("/super/terminadas"),
   DeletedLists: Route.make("/super/eliminadas"),
   /** One note of a list, by its own id (open it, change it, mark it done, delete it, its history). */

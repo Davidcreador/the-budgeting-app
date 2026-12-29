@@ -260,7 +260,8 @@ Where each product is bought, so a list can be read (and added up) one supermark
 
 - `grocery_stores`: `name` (unique, case and spaces ignored), `color` (a key of the app's palette: blue, amber, rose,
   green, violet), `active`, `sort_order`. Seeded with PriceSmart (blue), Maxi Palí (amber) and Más x Menos (rose). The
-  household can read, add and change them; nobody deletes one (`active = false` hides it from the drop-down).
+  household can read, add and change them in the app (Súper › La lista de siempre › Supermercados); nobody deletes one
+  (`active = false` hides it from the drop-down; products and lists that have it keep it).
 - `grocery_items.store_id` (the usual list: where it is bought "from now on") and `grocery_trip_items.store_id` (a line
   of a list). Both optional; no supermarket is a valid answer.
 - A list takes the supermarkets when it is made: `grocery_create_list` copies them from the usual list or from the list

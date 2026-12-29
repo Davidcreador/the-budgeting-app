@@ -140,7 +140,7 @@ const lineOut = (i: ShoppingLine) => ({
 const STORE_PROPERTY = {
   type: ["string", "null"],
   description:
-    "Supermarket it is bought at, by name as listed in get_shopping_lists (\"PriceSmart\", \"Maxi Palí\", \"Más x Menos\"); " +
+    "Supermarket it is bought at, by name as listed in get_shopping_lists (supermarkets); " +
     "null for none. Leave it out to keep the one the product has (or is known by)."
 }
 
@@ -150,7 +150,8 @@ const storeIdOf = (backend: BackendShape, input: ToolInput): Effect.Effect<strin
   const name = textOrNull(input, "store")
   if (name === null) return Effect.succeed(null)
   const plain = (v: string) => v.normalize("NFD").replace(/[^a-zA-Z0-9]/g, "").toLowerCase()
-  return Effect.flatMap(backend.listGroceryStores, (stores) => {
+  return Effect.flatMap(backend.listGroceryStores, (all) => {
+    const stores = all.filter((st) => st.active)
     const found = stores.find((st) => plain(st.name) === plain(name))
     return found === undefined
       ? Effect.fail(invalid(`no supermarket named "${name}"; the supermarkets are: ${stores.map((st) => st.name).join(", ")}`))
@@ -396,7 +397,7 @@ export const ASSISTANT_TOOLS: ReadonlyArray<AssistantTool> = [
     run: (backend) =>
       Effect.all({ overview: backend.getShoppingOverview, usual: backend.getUsualList, stores: backend.listGroceryStores }).pipe(
         Effect.map(({ overview, stores, usual }) => ({
-          supermarkets: stores.map((st) => st.name),
+          supermarkets: stores.filter((st) => st.active).map((st) => st.name),
           open_lists: overview.open.map(listOut),
           last_finished: overview.lastFinished === null ? null : listOut(overview.lastFinished),
           finished_lists: overview.finishedCount,

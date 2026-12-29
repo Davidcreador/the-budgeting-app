@@ -112,6 +112,13 @@ test('supermarkets: household only, never deleted, colours from the palette; the
   await rejects(asAnon(db, (tx) => tx.query('select 1 from public.grocery_trip_by_store')), /permission denied/);
   await rejects(as(db, DAVID, (tx) => tx.query('delete from public.grocery_stores')), /permission denied/);
   await rejects(as(db, DAVID, (tx) => tx.query(`insert into public.grocery_stores (name, color) values ('Otro', 'orange')`)), /check constraint/);
+  // Theirs to keep: either of them adds, renames, recolours and hides; a name is used once; a stranger cannot.
+  await as(db, PAU, (tx) => tx.query(`insert into public.grocery_stores (name, color, sort_order) values ('Walmart', 'green', 4)`));
+  await rejects(as(db, DAVID, (tx) => tx.query(`insert into public.grocery_stores (name, color) values (' walmart ', 'violet')`)), /grocery_stores_name_key/);
+  await as(db, DAVID, (tx) => tx.query(`update public.grocery_stores set name = 'Pricemart', color = 'violet', active = false where name = 'PriceSmart'`));
+  assert.deepEqual(await where(db, trip), { Papel: 'Pricemart', Pollo: 'Pricemart', Arroz: 'Maxi Palí', Sal: null });
+  await rejects(as(db, STRANGER, (tx) => tx.query(`insert into public.grocery_stores (name, color) values ('Ajeno', 'blue')`)), /row-level security/);
+  assert.equal((await as(db, STRANGER, (tx) => tx.query(`update public.grocery_stores set name = 'Ajeno'`))).rowCount ?? 0, 0);
 });
 
 test('paid per supermarket: finishing records each amount, the list is paid their sum, and spending reads per month and supermarket', async () => {

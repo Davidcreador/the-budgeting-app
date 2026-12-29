@@ -116,9 +116,10 @@ const formOf = (
 }
 
 /** The drop-down's choices: none first, then the supermarkets. */
-const storeOptions = (stores: ReadonlyArray<GroceryStore>) => [
+const storeOptions = (stores: ReadonlyArray<GroceryStore>, current: string) => [
   { value: "", label: "Sin supermercado" },
-  ...stores.map((s) => ({ value: s.id, label: s.name }))
+  // A hidden supermarket is offered only on the product that already has it.
+  ...stores.filter((s) => s.active || s.id === current).map((s) => ({ value: s.id, label: s.active ? s.name : `${s.name} (oculto)` }))
 ]
 
 const storeHint = (place: Place): string =>
@@ -232,7 +233,7 @@ const FormView = ProductDef.fragment((h, model: Model, form: Form) => {
         id: "supermercado",
         label: "Supermercado",
         value: form.store,
-        options: storeOptions(AsyncResult.isSuccess(h.queries.stores) ? h.queries.stores.value : []),
+        options: storeOptions(AsyncResult.isSuccess(h.queries.stores) ? h.queries.stores.value : [], form.store),
         hint: storeHint(place),
         disabled: model.busy || !AsyncResult.isSuccess(h.queries.stores),
         onChange: (value) => ProductMessage.ChoseStore({ value })

@@ -213,3 +213,80 @@ test("finishing with two supermarkets in the cart: one amount per receipt, the t
     .toEqual([["PriceSmart", 24300], ["Maxi Palí", 4300]])
   expect(errors).toEqual([])
 })
+
+test("supermarkets are theirs to keep: add one, rename and recolour, hide and show again", async ({ page }) => {
+  const errors = collectErrors(page)
+  await signInAs(page, "David")
+  const before = await localCall(page, "listGroceryStores") as ReadonlyArray<{ id: string; name: string }>
+  const id = (name: string) => before.find((s) => s.name === name)!.id
+  await localCall(page, "addUsualProduct", { name: "Papel higiénico", quantity: "2", unitPriceCrc: 6000, note: null, storeId: id("PriceSmart") })
+  await localCall(page, "addUsualProduct", { name: "Arroz", quantity: "3", unitPriceCrc: 1500, note: null, storeId: id("Maxi Palí") })
+  const stores = page.getByTestId("stores").getByTestId("store")
+  const name = page.getByRole("textbox", { name: "Nombre" })
+  const colour = (label: string) => page.getByTestId("store-color").filter({ hasText: label })
+
+  // From the usual list: the three there are, and a way to add one.
+  await page.goto("./?local=1#/super/lista")
+  await page.getByTestId("manage-stores").click()
+  await expect(h1(page)).toHaveText("Supermercados")
+  await expect(stores).toHaveText([/PriceSmart.*Azul/, /Maxi Palí.*Ámbar/, /Más x Menos.*Rosa/])
+  await page.getByTestId("new-store").click()
+  await page.getByRole("button", { name: "Agregar", exact: true }).click()
+  await expect(page.getByText("Escriba el nombre.")).toBeVisible()
+  await name.fill("Walmart")
+  await colour("Violeta").click()
+  await expect(colour("Violeta")).toHaveAttribute("aria-pressed", "true")
+  await expect(page.getByTestId("store-preview")).toHaveClass(/store--violet/)
+  await shot(page, "07-new-supermarket")
+  await page.getByRole("button", { name: "Agregar", exact: true }).click()
+  await expect(stores).toHaveCount(4)
+  await expect(stores.last()).toHaveText(/Walmart.*Violeta/)
+
+  // The same name again is refused, whatever its capitals.
+  await page.getByTestId("new-store").click()
+  await name.fill(" walmart ")
+  await page.getByRole("button", { name: "Agregar", exact: true }).click()
+  await expect(page.getByRole("alert")).toHaveText("Ya hay un supermercado con ese nombre.")
+  await page.getByRole("link", { name: "Cancelar" }).click()
+
+  // Renamed and recoloured: its products follow, on the usual list and on the product's drop-down.
+  await stores.filter({ hasText: "PriceSmart" }).click()
+  await expect(name).toHaveValue("PriceSmart")
+  await name.fill("Pricemart")
+  await colour("Verde").click()
+  await page.getByRole("button", { name: "Guardar cambios" }).click()
+  await expect(stores.first()).toHaveText(/Pricemart.*Verde/)
+  await shot(page, "08-supermarkets")
+  await page.goto("./?local=1#/super/lista")
+  await expect(usual(page, "Papel higiénico").getByTestId("grocery-store")).toHaveText("Pricemart")
+  await expect(usual(page, "Papel higiénico")).toHaveClass(/store--green/)
+  await expect(total(page, "Pricemart")).toBeVisible()
+
+  // Hidden: asked first; not offered any more, except on the product that has it, which keeps it.
+  await page.goto("./?local=1#/super/supermercados")
+  await stores.filter({ hasText: "Maxi Palí" }).click()
+  await page.getByRole("button", { name: "Ocultar supermercado" }).click()
+  await page.getByRole("button", { name: "Sí, ocultar" }).click()
+  await expect(stores).toHaveCount(3)
+  await expect(page.getByTestId("hidden-stores").getByTestId("store")).toHaveText([/Maxi Palí.*oculto/])
+  await page.goto("./?local=1#/super/lista")
+  await expect(usual(page, "Arroz").getByTestId("grocery-store")).toHaveText("Maxi Palí")
+  await usual(page, "Papel higiénico").click()
+  await expect(store(page).locator("option")).toHaveText(["Sin supermercado", "Pricemart", "Más x Menos", "Walmart"])
+  await page.goto("./?local=1#/super/lista")
+  await usual(page, "Arroz").click()
+  await expect(store(page).locator("option")).toHaveText(["Sin supermercado", "Pricemart", "Maxi Palí (oculto)", "Más x Menos", "Walmart"])
+  await expect(store(page).locator("option:checked")).toHaveText("Maxi Palí (oculto)")
+
+  // And shown again.
+  await page.goto("./?local=1#/super/supermercados")
+  await page.getByTestId("hidden-stores").getByTestId("store").click()
+  await page.getByRole("button", { name: "Volver a mostrar" }).click()
+  await expect(stores).toHaveCount(4)
+  await expect(page.getByTestId("hidden-stores")).toHaveCount(0)
+  expect(await localSql(page, "select name, color, active from public.grocery_stores order by sort_order")).toEqual([
+    { name: "Pricemart", color: "green", active: true }, { name: "Maxi Palí", color: "amber", active: true },
+    { name: "Más x Menos", color: "rose", active: true }, { name: "Walmart", color: "violet", active: true }
+  ])
+  expect(errors).toEqual([])
+})

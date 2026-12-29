@@ -68,6 +68,8 @@ export const UsualListPageNoDeps = Html.component({
               ),
               h.a.class("add-link").attr("href", AppRoute.NewUsualProduct.href()).children(PlusIcon(h), "Agregar producto")
             ),
+            h.a.class("btn btn--outline btn--block").attr("href", AppRoute.GroceryStores.href()).attr("data-testid", "manage-stores")
+              .children("Supermercados"),
             h.span.class("small muted center").children(
               "Toque un producto para cambiar la cantidad, el precio o el supermercado, o para quitarlo de la lista."
             )

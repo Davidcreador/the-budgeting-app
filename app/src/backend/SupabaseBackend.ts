@@ -792,10 +792,26 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
         client.from("grocery_store_spending").select("*").order("month", { ascending: false }).order("sort_order"))
         .pipe(Effect.map((rows) => rows.map(toStoreSpending))),
       listGroceryStores: cache.cached(
-        "grocery-stores",
-        run<ReadonlyArray<Row>>(() => client.from("grocery_stores").select("*").eq("active", true).order("sort_order").order("name"))
+        "grocery-stores:all",
+        run<ReadonlyArray<Row>>(() => client.from("grocery_stores").select("*").order("sort_order").order("name"))
           .pipe(Effect.map((rows) => rows.map(toGroceryStore)))
       ),
+      addGroceryStore: (input) =>
+        write(
+          "grocery_stores",
+          Effect.gen(function*() {
+            const last = yield* run<ReadonlyArray<{ sort_order: number }>>(() =>
+              client.from("grocery_stores").select("sort_order").order("sort_order", { ascending: false }).limit(1)
+            )
+            const created = yield* run<{ id: string }>(() =>
+              client.from("grocery_stores").insert({ name: input.name.trim(), color: input.color, sort_order: (last[0]?.sort_order ?? 0) + 1 })
+                .select("id").single()
+            )
+            return created.id
+          })
+        ),
+      updateGroceryStore: (storeId, input) => update("grocery_stores", storeId, { name: input.name.trim(), color: input.color }),
+      setGroceryStoreActive: (storeId, active) => update("grocery_stores", storeId, { active }),
       addUsualProduct: (input) =>
         write(
           "grocery_items",

@@ -318,7 +318,8 @@ visiting a screen**; keep it that way. Rules and reads: `docs/data-model.md` ›
 - **Supermarkets** (evidence `docs/evidence/phase-13/`): each product has a supermarket or none (`ProductInput.storeId`:
   left out = keep, null = none). `components/GroceryStores.ts` draws the row colour (`store--<color>` classes in
   `components.css`, keyed by `grocery_stores.color`), the tag with the name and the "Por supermercado" card; the
-  drop-down is `SelectField` on `ProductPage`. `UsualList.stores` and `ShoppingListDetail.stores` come from the
+  drop-down is `SelectField` on `ProductPage`. `StoresPage` / `StorePage` (`#/super/supermercados`) add, rename, recolour
+  and hide them; `listGroceryStores` returns hidden ones too, so callers filter `active`. `UsualList.stores` and `ShoppingListDetail.stores` come from the
   database's per-supermarket views; `applyPendingTicks` redoes them for ticks kept without signal. Finishing
   (`FinishListPage`: `receipts`, `paidByStore`) sends `FinishInput.paidByStore`; `Backend.listStoreSpending` reads
   what was paid per month and supermarket (today only the assistant's `get_supermarket_spending` uses it).

@@ -708,10 +708,22 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
         )
       ),
       listGroceryStores: asUser((tx) =>
-        json(tx, "select to_jsonb(s) as j from public.grocery_stores s where s.active order by s.sort_order, s.name").then((rows) =>
+        json(tx, "select to_jsonb(s) as j from public.grocery_stores s order by s.sort_order, s.name").then((rows) =>
           rows.map(toGroceryStore)
         )
       ),
+      addGroceryStore: (input) =>
+        write("grocery_stores", (tx) =>
+          scalar<string>(
+            tx,
+            `insert into public.grocery_stores (name, color, sort_order)
+             values ($1, $2, coalesce((select max(sort_order) + 1 from public.grocery_stores), 1)) returning id as v`,
+            [input.name.trim(), input.color]
+          )),
+      updateGroceryStore: (storeId, input) =>
+        write("grocery_stores", (tx) => updateById(tx, "grocery_stores", storeId, { name: input.name.trim(), color: input.color })),
+      setGroceryStoreActive: (storeId, active) =>
+        write("grocery_stores", (tx) => updateById(tx, "grocery_stores", storeId, { active })),
       addUsualProduct: (input) => {
         const c = groceryColumns(input)
         return write("grocery_items", (tx) =>
