@@ -26,16 +26,16 @@ import {
   unpricedText
 } from "#domain/Groceries"
 import { tripScope } from "#domain/Notes"
-import { GetShoppingList, SuggestProducts } from "#queries/GroceryQueries"
+import { GetShoppingList, ListGroceryStores, SuggestProducts } from "#queries/GroceryQueries"
 import { Command, Component, Head, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { SymbolIcon } from "#components/Icon"
 import { NotesBoard } from "#components/NotesBoard"
-import { Alert, CheckIcon, Loading, Page, PageHeader, PlusIcon, TextField, TextLink } from "#components/Ui"
+import { Alert, CheckIcon, Loading, Page, PageHeader, PlusIcon, SelectField, TextField, TextLink } from "#components/Ui"
 import { AppRoute } from "../../routes.ts"
-import { storeRowClass, StoreTag, StoreTotals } from "#components/GroceryStores"
+import { storeOptions, storeRowClass, StoreTag, StoreTotals } from "#components/GroceryStores"
 import { failureOf, Progress, StaticLine } from "./pieces.ts"
 
 export const ShoppingListMessage = UiSchema.TaggedEnum({
@@ -45,6 +45,8 @@ export const ShoppingListMessage = UiSchema.TaggedEnum({
   UpdatedName: { value: Schema.String },
   UpdatedQuantity: { value: Schema.String },
   UpdatedPrice: { value: Schema.String },
+  /** The supermarket's id, "" for none. */
+  ChoseStore: { value: Schema.String },
   ToggledAlways: {},
   SubmittedProduct: {},
   ClickedSuggestion: { product: ProductInput },
@@ -138,6 +140,8 @@ const ListDef = Html.component({
     name: Schema.String,
     quantity: Schema.String,
     price: Schema.String,
+    /** The supermarket chosen: its id, "" for none; null = not chosen, the one the product is known by. */
+    store: Schema.NullOr(Schema.String),
     always: Schema.Boolean,
     addError: Schema.NullOr(Schema.String),
     error: Schema.NullOr(BackendError),
@@ -147,6 +151,7 @@ const ListDef = Html.component({
   message: ShoppingListMessage,
   queries: {
     detail: { query: GetShoppingList, args: ({ props }) => ({ listId: props.listId }) },
+    stores: { query: ListGroceryStores, args: () => ({}) },
     // While something is being written, and on a list that is still empty.
     suggestions: {
       query: SuggestProducts,
@@ -190,6 +195,7 @@ const Bar = ListDef.fragment((h, detail: ShoppingListDetail) => {
 
 // ---- writing products ----
 
+/** Without a supermarket: the database gives it the one it is known by. */
 const suggestionInput = (s: ProductSuggestion): ProductInput => ({
   name: s.name, quantity: s.quantity, unitPriceCrc: s.unitPriceCrc, note: s.note
 })
@@ -197,6 +203,10 @@ const suggestionInput = (s: ProductSuggestion): ProductInput => ({
 const AddForm = ListDef.fragment((h, model: Model, empty: boolean) => {
   const writing = model.name.trim() !== ""
   const suggestions = AsyncResult.isSuccess(h.queries.suggestions) && (writing || empty) ? h.queries.suggestions.value : []
+  const stores = h.queries.stores
+  // Shown before it is added: the supermarket a known product already has, until another is chosen.
+  const known = suggestions.find((s) => s.isExact)?.storeId ?? ""
+  const store = model.store ?? known
   return h.form.class("add-product").attr("aria-label", "Agregar producto").attr("novalidate", "").attr("data-testid", "add-product")
     .on("submit", ShoppingListMessage.SubmittedProduct()).children(
       h.div.class("add-product__line").children(
@@ -227,6 +237,14 @@ const AddForm = ListDef.fragment((h, model: Model, empty: boolean) => {
           onInput: (value) => ShoppingListMessage.UpdatedPrice({ value: typedColones(value) })
         })
       ),
+      writing && AsyncResult.isSuccess(stores) && SelectField(h, {
+        id: "supermercado",
+        label: "Supermercado",
+        value: store,
+        options: storeOptions(stores.value, store),
+        hint: model.store === null && known !== "" ? "El que ya tiene este producto." : undefined,
+        onChange: (value) => ShoppingListMessage.ChoseStore({ value })
+      }),
       writing && h.label.class("check").children(
         h.input.attr("type", "checkbox").attr("name", "siempre").checked(model.always).on("change", ShoppingListMessage.ToggledAlways()),
         h.span.class("check__text").children("Guardar también en la lista de siempre")
@@ -380,7 +398,7 @@ const PayLine = ListDef.fragment((h, model: Model, list: ShoppingList) => {
   )
 })
 
-const clearForm = { name: "", quantity: "", price: "", always: false, addError: null, error: null }
+const clearForm = { name: "", quantity: "", price: "", store: null, always: false, addError: null, error: null }
 
 export const ShoppingListPageNoDeps = ListDef.make({
   init: () => ({ ...clearForm, busy: false, offline: false }),
@@ -391,6 +409,7 @@ export const ShoppingListPageNoDeps = ListDef.make({
     UpdatedName: ($, { value }) => $.evolve({ name: value, addError: null }),
     UpdatedQuantity: ($, { value }) => $.evolve({ quantity: value }),
     UpdatedPrice: ($, { value }) => $.evolve({ price: value }),
+    ChoseStore: ($, { value }) => $.evolve({ store: value }),
     ToggledAlways: ($) => $.evolve({ always: !$.model.always }),
     // The form empties at once and keeps the keyboard: the next product can be written already.
     SubmittedProduct: ($) => {
@@ -400,7 +419,13 @@ export const ShoppingListPageNoDeps = ListDef.make({
       return $.evolve(clearForm).run(
         AddProduct.make({
           listId: $.props.listId,
-          input: { name: m.name.trim(), quantity: quantity === "" ? null : quantity, unitPriceCrc: parseColones(m.price) ?? null, note: null },
+          input: {
+            name: m.name.trim(),
+            quantity: quantity === "" ? null : quantity,
+            unitPriceCrc: parseColones(m.price) ?? null,
+            note: null,
+            ...(m.store === null ? {} : { storeId: m.store === "" ? null : m.store })
+          },
           always: m.always
         }),
         focusProduct
@@ -419,6 +444,7 @@ export const ShoppingListPageNoDeps = ListDef.make({
           name: input.name,
           quantity: input.quantity ?? "",
           price: input.unitPriceCrc === null ? "" : typedColones(String(input.unitPriceCrc)),
+          store: input.storeId === undefined ? null : input.storeId ?? "",
           always
         })
     },
@@ -470,5 +496,5 @@ export const ShoppingListPageNoDeps = ListDef.make({
 })
 
 export const ShoppingListPage = ShoppingListPageNoDeps.pipe(
-  Component.provide([GetShoppingList.layer, SuggestProducts.layer, ToggleLine.layer, AddProduct.layer, CopyShoppingList.layer, RestoreShoppingList.layer])
+  Component.provide([GetShoppingList.layer, ListGroceryStores.layer, SuggestProducts.layer, ToggleLine.layer, AddProduct.layer, CopyShoppingList.layer, RestoreShoppingList.layer])
 )

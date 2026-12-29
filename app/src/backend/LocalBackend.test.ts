@@ -578,7 +578,7 @@ describe("groceries (Súper): shopping lists", () => {
     await run(backend.addUsualProduct(product("Café", "500 g", 5200)))
     const list = await run(backend.createShoppingList(blank))
     await run(backend.addToShoppingList(list, product("Candelas", null, 700), true))
-    expect(await run(backend.suggestProducts(list, "CA"))).toEqual([{ name: "Café", quantity: "500 g", unitPriceCrc: 5200, note: null, isUsual: true }])
+    expect(await run(backend.suggestProducts(list, "CA"))).toEqual([{ name: "Café", quantity: "500 g", unitPriceCrc: 5200, note: null, isUsual: true, storeId: null, isExact: false }])
     await run(backend.addToShoppingList(list, product("cafe"), false))
     expect((await run(backend.getShoppingList(list))).items.map((i) => [i.name, i.quantity, i.priceCrc])).toEqual([["Candelas", null, 700], ["cafe", "500 g", 5200]])
     expect(names((await run(backend.getUsualList)).items)).toEqual(["Café", "Candelas"])

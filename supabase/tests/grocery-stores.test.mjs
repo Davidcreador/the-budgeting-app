@@ -174,3 +174,30 @@ test('paid per supermarket: finishing records each amount, the list is paid thei
   assert.equal((await as(db, STRANGER, (tx) => rows(tx, 'select 1 from public.grocery_store_spending'))).length, 0);
   await rejects(asAnon(db, (tx) => tx.query('select 1 from public.grocery_store_spending')), /permission denied/);
 });
+
+test('adding with a quantity or from a suggestion keeps the supermarket a product is known by; "none" can be chosen; suggestions say which one', async () => {
+  const db = await freshDb();
+  const [price, maxi] = (await stores(db)).map((s) => s.id);
+  await as(db, DAVID, (tx) => usual(tx, price, maxi));
+  const id = await as(db, DAVID, (tx) => create(tx, { from: 'empty' }));
+
+  // The product written comes first and marked, with its supermarket.
+  await as(db, DAVID, (tx) => tx.query(`insert into public.grocery_items (name, sort_order) values ('Arroz con leche', 5)`));
+  assert.deepEqual(
+    await as(db, PAU, (tx) => rows(tx, `select name, store_id, is_exact from public.grocery_suggestions($1, ' ARROZ')`, [id])),
+    [{ name: 'Arroz', store_id: maxi, is_exact: true }, { name: 'Arroz con leche', store_id: null, is_exact: false }]);
+
+  // As the app before this one calls it (no p_use_known_store): with a quantity and a price.
+  await as(db, PAU, (tx) => tx.query(`select public.grocery_add_to_list(p_list_id => $1, p_name => 'arroz', p_quantity => '2',
+    p_unit_price_crc => 1400, p_note => null, p_always => false, p_store_id => null)`, [id]));
+  const add = (tx, name, qty, store, known) =>
+    tx.query('select public.grocery_add_to_list($1, $2, $3, null, null, false, $4, $5)', [id, name, qty, store, known]);
+  await as(db, PAU, (tx) => add(tx, 'Papel', null, null, false));   // "Sin supermercado", chosen
+  await as(db, PAU, (tx) => add(tx, 'Pollo', '2', maxi, false));    // another one, chosen
+  assert.deepEqual(await where(db, id), { arroz: 'Maxi Palí', Papel: null, Pollo: 'Maxi Palí' });
+  // Its quantity still comes with the name; the usual list is as it was.
+  assert.equal((await as(db, PAU, (tx) => one(tx, `select quantity from public.grocery_trip_list where trip_id = $1 and name = 'Papel'`, [id]))).quantity, '2');
+  assert.deepEqual((await as(db, PAU, (tx) => rows(tx, `select name, store_name from public.grocery_list_items where name in ('Papel', 'Pollo') order by sort_order`))).map((r) => r.store_name),
+    ['PriceSmart', 'PriceSmart']);
+  await rejects(asAnon(db, (tx) => tx.query('select * from public.grocery_suggestions($1)', [id])), /permission denied/);
+});

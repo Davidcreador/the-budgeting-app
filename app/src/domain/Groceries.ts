@@ -228,7 +228,11 @@ export const ProductSuggestion = Schema.Struct({
   quantity: Text,
   unitPriceCrc: Amount,
   note: Text,
-  isUsual: Schema.Boolean
+  isUsual: Schema.Boolean,
+  /** The supermarket it is known by. */
+  storeId: Text,
+  /** What is being written is this product (accents and capitals aside); it comes first. */
+  isExact: Schema.Boolean
 })
 export type ProductSuggestion = typeof ProductSuggestion.Type
 
@@ -267,7 +271,7 @@ export const ProductInput = Schema.Struct({
   quantity: Schema.NullOr(Schema.String),
   unitPriceCrc: Schema.NullOr(Schema.Number),
   note: Schema.NullOr(Schema.String),
-  /** The supermarket it is bought at (grocery_stores.id), null for none; left out = keep the one it has. */
+  /** The supermarket it is bought at (grocery_stores.id), null for none; left out = the one it has, or is known by. */
   storeId: Schema.optional(Schema.NullOr(Schema.String))
 })
 export type ProductInput = typeof ProductInput.Type

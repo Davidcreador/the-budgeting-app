@@ -172,6 +172,7 @@ test("every screen: axe-core finds no WCAG 2.1 A/AA violations; no overflow or s
       await expect(p.getByTestId("shop-line")).toHaveCount(3)
       await p.getByRole("textbox", { name: "Producto", exact: true }).fill("caf")
       await expect(p.getByRole("checkbox")).toBeVisible()
+      await expect(p.getByRole("combobox", { name: "Supermercado" })).toBeVisible()
     } },
     { name: "Lista terminada", hash: `#/super/${finished}`, ready: async (p) => { await expect(p.getByTestId("finished-summary")).toBeVisible() } },
     { name: "Lista eliminada", hash: `#/super/${deleted}`, ready: async (p) => { await expect(p.getByTestId("list-deleted")).toBeVisible() } },

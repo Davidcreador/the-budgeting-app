@@ -182,7 +182,9 @@ export const toProductSuggestion = (r: Row): ProductSuggestion => ({
   quantity: strOrNull(r.quantity),
   unitPriceCrc: numOrNull(r.unit_price_crc),
   note: strOrNull(r.note),
-  isUsual: r.is_usual === true
+  isUsual: r.is_usual === true,
+  storeId: strOrNull(r.store_id),
+  isExact: r.is_exact === true
 })
 
 /**
@@ -217,7 +219,9 @@ export const addToListParams = (listId: string, input: ProductInput, always: boo
     p_unit_price_crc: c.unit_price_crc,
     p_note: c.note,
     p_always: always,
-    p_store_id: c.store_id ?? null
+    p_store_id: c.store_id ?? null,
+    // Left out: the database uses the supermarket the product is known by. null is "none", chosen.
+    p_use_known_store: input.storeId === undefined
   }
 }
 export const finishListParams = (listId: string, input: FinishInput) => ({

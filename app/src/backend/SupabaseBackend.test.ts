@@ -442,7 +442,7 @@ describe("SupabaseBackend groceries (fake supabase-js client)", () => {
     expect(sent("grocery_create_list")).toEqual([{ p_name: "Fiesta", p_pay_period_id: "p15", p_from: "copy", p_copy_of: "t1" }])
     await run(backend.addToShoppingList("t1", { name: " Leche ", quantity: " ", unitPriceCrc: 5400, note: " sin lactosa " }, true))
     expect(sent("grocery_add_to_list")).toEqual([
-      { p_list_id: "t1", p_name: "Leche", p_quantity: null, p_unit_price_crc: 5400, p_note: "sin lactosa", p_always: true, p_store_id: null }
+      { p_list_id: "t1", p_name: "Leche", p_quantity: null, p_unit_price_crc: 5400, p_note: "sin lactosa", p_always: true, p_store_id: null, p_use_known_store: true }
     ])
     await run(backend.finishShoppingList("t1", { paidCrc: 100, expenseId: null, newExpense: { name: "Súper", payPeriodId: "p15" } }))
     expect(sent("grocery_finish_list")).toEqual([

@@ -9,12 +9,13 @@ import { Backend } from "#backend/Backend"
 import { BackendError } from "#domain/Budget"
 import { errorText } from "#domain/Errors"
 import { colonesField, crc, numberField, parseColones, typedColones } from "#domain/Format"
-import { type GroceryStore, linePreview, quantityUnits, type ShoppingListDetail, unitPriceOf, type UsualList } from "#domain/Groceries"
+import { linePreview, quantityUnits, type ShoppingListDetail, unitPriceOf, type UsualList } from "#domain/Groceries"
 import { GetShoppingList, GetUsualList, ListGroceryStores } from "#queries/GroceryQueries"
 import { Command, Component, Head, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { storeOptions } from "#components/GroceryStores"
 import { Alert, Loading, Page, PageHeader, SelectField, TextField, TextLink } from "#components/Ui"
 import { Leave } from "../../pwa/back.ts"
 import { AppRoute } from "../../routes.ts"
@@ -114,13 +115,6 @@ const formOf = (
     store: p.storeId ?? ""
   }
 }
-
-/** The drop-down's choices: none first, then the supermarkets. */
-const storeOptions = (stores: ReadonlyArray<GroceryStore>, current: string) => [
-  { value: "", label: "Sin supermercado" },
-  // A hidden supermarket is offered only on the product that already has it.
-  ...stores.filter((s) => s.active || s.id === current).map((s) => ({ value: s.id, label: s.active ? s.name : `${s.name} (oculto)` }))
-]
 
 const storeHint = (place: Place): string =>
   place === "line"

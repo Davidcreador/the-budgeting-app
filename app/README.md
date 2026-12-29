@@ -316,9 +316,10 @@ visiting a screen**; keep it that way. Rules and reads: `docs/data-model.md` ›
   is `UsualList` / `UsualProduct`. The database keeps `grocery_trips` / `grocery_trip_items`; notes keep the scope
   `{ kind: "trip", tripId }`. On screen: "lista", "compra", "la lista de siempre", "Pago 30"; never "viaje".
 - **Supermarkets** (evidence `docs/evidence/phase-13/`): each product has a supermarket or none (`ProductInput.storeId`:
-  left out = keep, null = none). `components/GroceryStores.ts` draws the row colour (`store--<color>` classes in
+  left out = keep, or on a list the one it is known by; null = none). `components/GroceryStores.ts` draws the row colour (`store--<color>` classes in
   `components.css`, keyed by `grocery_stores.color`), the tag with the name and the "Por supermercado" card; the
-  drop-down is `SelectField` on `ProductPage`. `StoresPage` / `StorePage` (`#/super/supermercados`) add, rename, recolour
+  drop-down is `SelectField` on `ProductPage` and on the form that writes products on a list (`ShoppingListPage`,
+  `model.store`: null until one is chosen; meanwhile it shows the supermarket of the known product being written). `StoresPage` / `StorePage` (`#/super/supermercados`) add, rename, recolour
   and hide them; `listGroceryStores` returns hidden ones too, so callers filter `active`. `UsualList.stores` and `ShoppingListDetail.stores` come from the
   database's per-supermarket views; `applyPendingTicks` redoes them for ticks kept without signal. Finishing
   (`FinishListPage`: `receipts`, `paidByStore`) sends `FinishInput.paidByStore`; `Backend.listStoreSpending` reads

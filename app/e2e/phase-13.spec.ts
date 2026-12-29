@@ -4,7 +4,7 @@
 // Production build, LocalBackend; screen AND database checked. Screenshots: docs/evidence/phase-13/.
 import type { Page } from "@playwright/test"
 import { collectErrors, createDecember, expect, localCall, localSql, shotIn, signInAs, test } from "./fixtures.ts"
-import { h1, newList, seedUsual } from "./lists.ts"
+import { h1, newList, product, seedUsual } from "./lists.ts"
 
 const shot = shotIn("phase-13")
 
@@ -287,6 +287,72 @@ test("supermarkets are theirs to keep: add one, rename and recolour, hide and sh
   expect(await localSql(page, "select name, color, active from public.grocery_stores order by sort_order")).toEqual([
     { name: "Pricemart", color: "green", active: true }, { name: "Maxi Palí", color: "amber", active: true },
     { name: "Más x Menos", color: "rose", active: true }, { name: "Walmart", color: "violet", active: true }
+  ])
+  expect(errors).toEqual([])
+})
+
+test("writing a product on a list: its supermarket is chosen right there, and a known product brings its own", async ({ page }) => {
+  const errors = collectErrors(page)
+  await signInAs(page, "David")
+  const stores = await localCall(page, "listGroceryStores") as ReadonlyArray<{ id: string; name: string }>
+  const id = (name: string) => stores.find((s) => s.name === name)!.id
+  for (const [name, quantity, unitPriceCrc, storeId] of [
+    ["Papel higiénico", "2", 6000, id("PriceSmart")], ["Arroz", "3", 1500, id("Maxi Palí")], ["Café", "1", 3000, id("Más x Menos")]
+  ] as const) await localCall(page, "addUsualProduct", { name, quantity, unitPriceCrc, note: null, storeId })
+  const list = await newList(page, { from: "empty", name: "Compra" })
+  const add = page.getByRole("button", { name: "Agregar", exact: true })
+
+  // The drop-down shows with quantity and price, once something is written; empty again after adding.
+  await expect(store(page)).toHaveCount(0)
+  await product(page).fill("Prueba")
+  await expect(store(page).locator("option")).toHaveText(["Sin supermercado", "PriceSmart", "Maxi Palí", "Más x Menos"])
+  await expect(store(page)).toHaveValue("")
+  await page.getByRole("textbox", { name: "Cantidad (opcional)" }).fill("1")
+  await page.getByRole("textbox", { name: "Precio por unidad (₡)" }).fill("1000")
+  await store(page).selectOption({ label: "PriceSmart" })
+  await page.getByRole("checkbox", { name: "Guardar también en la lista de siempre" }).check()
+  await shot(page, "09-add-with-supermarket")
+  await add.click()
+  await expect(line(page, "Prueba").getByTestId("grocery-store")).toHaveText("PriceSmart")
+  await expect(line(page, "Prueba")).toHaveClass(/store--blue/)
+  await expect(amount(page, "PriceSmart")).toHaveText("₡1.000")
+  await product(page).fill("Hielo")
+  await expect(store(page)).toHaveValue("")
+  await add.click()
+  await expect(line(page, "Hielo")).not.toHaveClass(/store-row/)
+
+  // A known product: its supermarket is already there, and stays with another quantity.
+  await product(page).fill("arroz")
+  await expect(store(page).locator("option:checked")).toHaveText("Maxi Palí")
+  await expect(page.getByText("El que ya tiene este producto.")).toBeVisible()
+  await page.getByRole("textbox", { name: "Cantidad (opcional)" }).fill("5")
+  await add.click()
+  await expect(line(page, "arroz").getByTestId("grocery-store")).toHaveText("Maxi Palí")
+
+  // As a suggestion too; and "Sin supermercado" is an answer.
+  await product(page).fill("pap")
+  await page.getByTestId("suggestion").filter({ hasText: "Papel higiénico" }).click()
+  await expect(line(page, "Papel higiénico").getByTestId("grocery-store")).toHaveText("PriceSmart")
+  await product(page).fill("Café")
+  await expect(store(page).locator("option:checked")).toHaveText("Más x Menos")
+  await store(page).selectOption({ label: "Sin supermercado" })
+  await add.click()
+  await expect(line(page, "Café")).toBeVisible()
+
+  // Refused (already there): what was chosen comes back with the rest.
+  await product(page).fill("Hielo")
+  await store(page).selectOption({ label: "Maxi Palí" })
+  await add.click()
+  await expect(page.getByRole("alert")).toHaveText("«Hielo»: Ese producto ya está en la lista.")
+  await expect(store(page).locator("option:checked")).toHaveText("Maxi Palí")
+
+  expect(await linesInDb(page, list)).toEqual([
+    { name: "Prueba", store: "PriceSmart" }, { name: "Hielo", store: null }, { name: "arroz", store: "Maxi Palí" },
+    { name: "Papel higiénico", store: "PriceSmart" }, { name: "Café", store: null }
+  ])
+  expect(await usualInDb(page)).toEqual([
+    { name: "Papel higiénico", store: "PriceSmart" }, { name: "Arroz", store: "Maxi Palí" }, { name: "Café", store: "Más x Menos" },
+    { name: "Prueba", store: "PriceSmart" }
   ])
   expect(errors).toEqual([])
 })

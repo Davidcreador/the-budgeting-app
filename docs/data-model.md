@@ -265,8 +265,11 @@ Where each product is bought, so a list can be read (and added up) one supermark
 - `grocery_items.store_id` (the usual list: where it is bought "from now on") and `grocery_trip_items.store_id` (a line
   of a list). Both optional; no supermarket is a valid answer.
 - A list takes the supermarkets when it is made: `grocery_create_list` copies them from the usual list or from the list
-  it copies. `grocery_add_to_list(…, p_store_id)` takes one; by name only, the supermarket the product is known by
-  (`grocery_known_products.store_id`) comes with its quantity and price.
+  it copies. `grocery_add_to_list(…, p_store_id, p_use_known_store)` takes one; without it the product comes with the
+  supermarket it is known by (`grocery_known_products.store_id`), whatever quantity or price was given;
+  `p_use_known_store = false` makes `p_store_id` the answer, null included (migration
+  `20261229000300_grocery_known_store.sql`). `grocery_suggestions` says each product's `store_id`, and `is_exact` for the
+  one written, first.
 - Changing a usual product's supermarket reaches the lines of **open** lists that still had the old one (trigger
   `grocery_items_store_follow`). A line moved by hand on one list stays; finished and deleted lists never change.
 - Read: `grocery_list_items` (usual products with `store_name`, `store_color`), `grocery_trip_list` (the same three

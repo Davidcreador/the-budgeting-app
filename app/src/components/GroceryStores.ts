@@ -2,10 +2,17 @@
 // estimate split per supermarket. Colours are classes (`store--blue`, see components.css),
 // keyed by grocery_stores.color; the name is always written too, never colour alone.
 import { crc } from "#domain/Format"
-import { type StoreTotal, hasStores } from "#domain/Groceries"
+import { type GroceryStore, hasStores, type StoreTotal } from "#domain/Groceries"
 import type { Html } from "@effect/ui/html"
 
 type Stored = { readonly storeId: string | null; readonly storeName: string | null; readonly storeColor: string | null }
+
+/** The choices of a "Supermercado" drop-down: none first (value ""), then the supermarkets. */
+export const storeOptions = (stores: ReadonlyArray<GroceryStore>, current: string) => [
+  { value: "", label: "Sin supermercado" },
+  // A hidden supermarket is offered only on the product that already has it.
+  ...stores.filter((s) => s.active || s.id === current).map((s) => ({ value: s.id, label: s.active ? s.name : `${s.name} (oculto)` }))
+]
 
 /** Classes for a row bought at a supermarket: a soft tint of its colour. */
 export const storeRowClass = (line: Stored): string | false =>
