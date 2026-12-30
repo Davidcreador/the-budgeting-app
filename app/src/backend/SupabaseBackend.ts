@@ -745,6 +745,8 @@ export const makeSupabaseBackend = (client: SupabaseClient, options: SupabaseBac
       updateShoppingLine: (lineId, input) => update("grocery_trip_items", lineId, groceryColumns(input)),
       removeShoppingLine: (lineId) =>
         update("grocery_trip_items", lineId, { removed_at: nowIso() }, (q) => q.is("removed_at", null)),
+      restoreShoppingLine: (lineId) =>
+        update("grocery_trip_items", lineId, { removed_at: null }, (q) => q.not("removed_at", "is", null)),
       // Online: sent at once. No signal (or the request fails for lack of network): kept and shown.
       setLineChecked: (lineId, checked) =>
         Effect.gen(function*() {

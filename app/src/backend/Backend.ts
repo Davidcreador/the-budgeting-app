@@ -239,6 +239,8 @@ export interface BackendShape {
   readonly updateShoppingLine: (lineId: string, input: ProductInput) => Effect.Effect<void, BackendError>
   /** Takes a line off its list (the usual list is not touched). */
   readonly removeShoppingLine: (lineId: string) => Effect.Effect<void, BackendError>
+  /** Puts a line that was taken off back as it was. */
+  readonly restoreShoppingLine: (lineId: string) => Effect.Effect<void, BackendError>
   /**
    * Tick / untick a line. Supabase mode without signal: the tick is kept on the device, shown at
    * once, and sent when the connection is back (the one write that is queued), whatever its list.

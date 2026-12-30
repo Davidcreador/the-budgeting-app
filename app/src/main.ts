@@ -14,11 +14,13 @@ import { backendLayer, chooseBackend } from "./backend/select.ts"
 import { captureInstallPrompt, InstallPrompt } from "./pwa/InstallPrompt.ts"
 import { authRedirectNotice, authRedirectSession, cleanAuthRedirect } from "./pwa/authRedirect.ts"
 import { installBackLinks } from "./pwa/back.ts"
+import { installSwipeRows } from "./pwa/swipe.ts"
 import { registerServiceWorker } from "./pwa/register.ts"
 import { AppRoute } from "./routes.ts"
 
 captureInstallPrompt()
 installBackLinks()
+installSwipeRows()
 registerServiceWorker()
 
 const choice = chooseBackend(import.meta.env, window.location.search)

@@ -678,6 +678,9 @@ export const makeLocalBackend = (db: PGlite, options: LocalBackendOptions) =>
       removeShoppingLine: (lineId) =>
         write("grocery_trip_items", (tx) =>
           updateById(tx, "grocery_trip_items", lineId, { removed_at: nowIso() }, "and removed_at is null")),
+      restoreShoppingLine: (lineId) =>
+        write("grocery_trip_items", (tx) =>
+          updateById(tx, "grocery_trip_items", lineId, { removed_at: null }, "and removed_at is not null")),
       setLineChecked: (lineId, checked) =>
         write("grocery_trip_items", (tx) =>
           updateById(tx, "grocery_trip_items", lineId, { checked_at: checked ? nowIso() : null })),

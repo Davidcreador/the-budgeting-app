@@ -466,13 +466,61 @@ a.btn--outline, a.btn--outline:hover { color: var(--color-ink); }
 .store--violet { --store: #5B3A8C; --store-soft: #EFE9F7; }
 .store--none   { --store: #7B847D; --store-soft: transparent; }
 /* A line of that supermarket: the tint runs edge to edge of the card. */
-.rows > .store-row {
+.rows > .store-row, .swipe__front > .store-row {
   margin-inline: calc(-1 * var(--space-6)); padding-inline: var(--space-6);
   background: var(--store-soft);
 }
 .rows > .store-row:first-child { border-radius: var(--radius-card) var(--radius-card) 0 0; }
 .rows > .store-row:last-child { border-radius: 0 0 var(--radius-card) var(--radius-card); }
 .rows > .store-row:only-child { border-radius: var(--radius-card); }
+/* A row that a swipe to the left takes off its list (components/SwipeRow.ts, pwa/swipe.ts): the row
+   slides over its "Quitar" button. The wrapper goes edge to edge of the card, so the slide does too. */
+.rows > .swipe {
+  position: relative; isolation: isolate; overflow: hidden; margin-inline: calc(-1 * var(--space-6));
+  touch-action: pan-y pinch-zoom;
+}
+.rows > .swipe:first-child { border-radius: 17px 17px 0 0; }
+.rows > .swipe:last-child { border-radius: 0 0 17px 17px; }
+.rows > .swipe:only-child { border-radius: 17px; }
+.swipe__front {
+  position: relative; z-index: 1; padding-inline: var(--space-6); background: var(--color-surface);
+  transform: translateX(var(--swipe, 0px)); transition: transform 0.18s ease-out;
+}
+.swipe:last-child .shop-line { border: 0; }
+.swipe:not(:last-child) .shop-line, .swipe:not(:last-child) .row { border-bottom: 1px solid var(--color-divider); }
+.swipe a:focus-visible { outline-offset: -3px; }
+.swipe__action {
+  position: absolute; inset: 0 0 0 auto; width: max(96px, calc(-1 * var(--swipe, 0px))); padding: 0; border: 0; opacity: 0;
+  display: flex; align-items: center; background: var(--color-danger); color: var(--color-on-accent);
+  font-size: var(--text-base); font-weight: var(--weight-semibold); transition: width 0.18s ease-out;
+}
+.swipe__label { width: 96px; text-align: center; }
+.swipe[data-swiping] .swipe__action, .swipe[data-open] .swipe__action, .swipe__action:focus-visible { opacity: 1; }
+.swipe[data-swiping] .swipe__front, .swipe[data-swiping] .swipe__action { transition: none; }
+.swipe[data-full] .swipe__action { background: #7E1D10; }   /* letting go now removes it */
+/* With the keyboard: reaching "Quitar" uncovers it. */
+.swipe:has(> .swipe__action:focus-visible) > .swipe__front { transform: translateX(-96px); }
+.swipe__action:focus-visible { outline-offset: -5px; outline-color: var(--color-on-accent); }
+
+.undo-toast {
+  position: fixed; z-index: 15; inset-inline: 0; bottom: calc(var(--tabs) + var(--space-4)); margin: auto;
+  max-width: var(--page-max); padding-inline: var(--gutter); pointer-events: none;
+}
+.undo-toast__card {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 52px;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-6); border-radius: 14px;
+  background: var(--color-ink); color: var(--color-on-accent); font-size: var(--text-base); pointer-events: auto;
+}
+.undo-toast__text { min-width: 0; overflow-wrap: anywhere; }
+.undo-toast__button {
+  flex: none; min-height: var(--touch); padding: 0 var(--space-4); border: 0; background: none; color: inherit;
+  font-weight: var(--weight-semibold); text-decoration: underline; text-underline-offset: 3px;
+}
+.undo-toast__button:focus-visible { outline-offset: -3px; outline-color: var(--color-on-accent); }
+/* A hint about a gesture: only where there are fingers. */
+.touch-hint { margin: 0; }
+@media (hover: hover) and (pointer: fine) { .touch-hint { display: none; } }
+
 .store-tag {
   display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 7px;
   font-size: var(--text-xs); font-weight: var(--weight-semibold); white-space: nowrap;

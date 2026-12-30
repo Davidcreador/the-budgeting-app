@@ -503,6 +503,22 @@ refused as a duplicate. The data was corrected by hand on 25 Dec 2026; this make
 The other e2e tests set the first date to the 30th of the month before (`e2e/fixtures.ts` › `createMonth`), as when they
 were written. Not proven here: "Editar mes" on the live project, and the month picker on a real phone.
 
+## Phase 14: swipe to take a product off a list
+
+Asked by the owner on 30 Dec 2026: taking a product off a list needed the edit screen and a confirmation; use the phone's
+usual swipe to the left.
+
+| Feature | Test | Screenshot |
+| --- | --- | --- |
+| Open list: a short swipe uncovers "Quitar", a tap on the open row only closes it, one row open at a time | `app/e2e/phase-14.spec.ts` › an open list … (real touch events) | `phase-14/01-swipe-uncovers-quitar.png` |
+| "Quitar" takes it off at once, totals follow; "Deshacer" brings it back as it was, in the cart if it was there; the notice leaves after 7 seconds or when a product is added | same test; `src/backend/LocalBackend.test.ts` (`restoreShoppingLine`) | `phase-14/02-removed-undo.png` |
+| A long swipe removes when the finger lifts (the red darkens when that is what will happen) | same test | `phase-14/03-long-swipe.png` |
+| Scrolling and ticking as before; a small sideways move does nothing | same test | – |
+| The usual list: the same; the end of a swipe does not open the product; lists already made are not touched | `phase-14.spec.ts` › the usual list … | `phase-14/04-usual-list.png` |
+| Keyboard: Tab reaches "Quitar", which uncovers it | same test | – |
+
+Not proven here: how it feels on a real iPhone (Safari); the tests use Chrome with touch.
+
 ## Phase 13: the supermarket of each product
 
 Asked by the owner on 29 Dec 2026: choose where each product is bought (PriceSmart, Maxi Palí, Más x Menos), see it by

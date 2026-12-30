@@ -330,6 +330,11 @@ visiting a screen**; keep it that way. Rules and reads: `docs/data-model.md` ›
   or a usual product), `ListsPage` (`/terminadas`, `/eliminadas`), `UsualListPage` (`/lista`). Shared views: `pieces.ts`.
 - **The bar** (`list-bar`): sticky at the top; the figures come from `grocery_lists`. Products without a price are not in the
   total and the bar says how many. `html:has(.list-bar)` sets the scroll padding so focus is not hidden under it.
+- **Swipe to remove** (evidence `docs/evidence/phase-14/`): the rows of an open list and of the usual list are a `SwipeRow`
+  (`components/SwipeRow.ts`) over a "Quitar" button. `pwa/swipe.ts` is the gesture, one set of listeners for all rows: a short
+  swipe uncovers the button, one across most of the row presses it. It only moves the row (`--swipe`) and clicks the button, so the
+  keyboard and screen readers use the same one. Nothing is asked: the page hides the row at once (`model.hidden`) and
+  `UndoToast` offers "Deshacer" for 7 seconds (`UndoTime`) or until a product is added. Not offered without signal.
 - **Adding**: the form empties on submit and keeps the focus (`HtmlCommand.focus`); `AddProduct` is a queued command; a
   refused product comes back with its reason. Suggestions are a query with `debounce`.
 - **Mes** (`SplitLists` in `MonthPage`): the split's lists under its totals, from their own query: if it fails, the month

@@ -3,7 +3,8 @@
 //   open      the bar with the total stays in view while scrolling (total, in the cart, still to
 //             buy, how many products have no price); a line to write products in, with
 //             suggestions; the products: touching one puts it in the cart (it moves below, dimmed,
-//             with who took it), the pencil changes it; "Terminar compra"; the list's notes.
+//             with who took it), the pencil changes it, a swipe to the left takes it off (with
+//             "Deshacer"); "Terminar compra"; the list's notes.
 //   finished  read only: what was bought, what was not, what was paid and where it was noted;
 //             "Copiar en una lista nueva".
 //   deleted   read only, with "Restaurar lista".
@@ -36,6 +37,7 @@ import { NotesBoard } from "#components/NotesBoard"
 import { Alert, CheckIcon, Loading, Page, PageHeader, PlusIcon, SelectField, TextField, TextLink } from "#components/Ui"
 import { AppRoute } from "../../routes.ts"
 import { storeOptions, storeRowClass, StoreTag, StoreTotals } from "#components/GroceryStores"
+import { Removed, SwipeRow, UndoTime, UndoToast } from "#components/SwipeRow"
 import { failureOf, Progress, StaticLine } from "./pieces.ts"
 
 export const ShoppingListMessage = UiSchema.TaggedEnum({
@@ -52,6 +54,11 @@ export const ShoppingListMessage = UiSchema.TaggedEnum({
   ClickedSuggestion: { product: ProductInput },
   SucceededAdd: {},
   FailedAdd: { input: ProductInput, always: Schema.Boolean, error: BackendError },
+  ClickedRemove: { id: Schema.String, name: Schema.String },
+  ClickedUndo: {},
+  SucceededRemoval: {},
+  FailedRemoval: { lineId: Schema.String, removed: Schema.Boolean, error: BackendError },
+  UndoTimeEnded: { id: Schema.String },
   ClickedCopy: {},
   SucceededCopy: { listId: Schema.String },
   ClickedRestore: {},
@@ -91,6 +98,25 @@ export class AddProduct extends Command.Service<AddProduct>()("groceries/AddProd
         Effect.match({
           onSuccess: () => ShoppingListMessage.SucceededAdd(),
           onFailure: (error) => ShoppingListMessage.FailedAdd({ input, always, error })
+        })
+      )
+    )
+  )
+}
+
+/** Takes a line off the list, or puts it back. Queued per line: "Deshacer" waits for the removal. */
+export class SetLineRemoved extends Command.Service<SetLineRemoved>()("groceries/SetLineRemoved", {
+  args: { lineId: Schema.String, removed: Schema.Boolean },
+  success: ShoppingListMessage,
+  mode: "queue",
+  group: ["lineId"]
+}) {
+  static readonly layer = this.toLayer(
+    Backend.useSync((backend) => ({ lineId, removed }) =>
+      (removed ? backend.removeShoppingLine(lineId) : backend.restoreShoppingLine(lineId)).pipe(
+        Effect.match({
+          onSuccess: () => ShoppingListMessage.SucceededRemoval(),
+          onFailure: (error) => ShoppingListMessage.FailedRemoval({ lineId, removed, error })
         })
       )
     )
@@ -144,6 +170,9 @@ const ListDef = Html.component({
     store: Schema.NullOr(Schema.String),
     always: Schema.Boolean,
     addError: Schema.NullOr(Schema.String),
+    /** Lines taken off here: not shown from the first moment, without waiting for the list to be read again. */
+    hidden: Schema.Array(Schema.String),
+    undo: Schema.NullOr(Removed),
     error: Schema.NullOr(BackendError),
     busy: Schema.Boolean,
     offline: Schema.Boolean
@@ -257,7 +286,7 @@ const AddForm = ListDef.fragment((h, model: Model, empty: boolean) => {
 const Line = ListDef.fragment((h, item: ShoppingLine, offline: boolean) => {
   const inCart = item.checkedAt !== null
   const detail = [quantityText(item), inCart ? item.checkedByName : null].filter((x) => x !== null).join(" · ")
-  return h.div.key(item.id).class("shop-line", inCart && "row--paid", storeRowClass(item)).attr("data-testid", "shop-line").attr("data-line-id", item.id).children(
+  return h.div.class("shop-line", inCart && "row--paid", storeRowClass(item)).attr("data-testid", "shop-line").attr("data-line-id", item.id).children(
     // The whole line ticks: in the store the name is the easy thing to touch.
     h.button.class("shop-line__tick").attr("type", "button").attr("aria-pressed", inCart ? "true" : "false")
       .attr("data-testid", "line-toggle").disabled(h.isRunning(ToggleLine, { lineId: item.id }))
@@ -285,9 +314,16 @@ const Line = ListDef.fragment((h, item: ShoppingLine, offline: boolean) => {
 
 const Open = ListDef.fragment((h, model: Model, detail: ShoppingListDetail) => {
   const list = detail.list
-  const pending = detail.items.filter((i) => i.checkedAt === null)
-  const inCart = detail.items.filter((i) => i.checkedAt !== null)
-  const empty = detail.items.length === 0
+  const items = detail.items.filter((i) => !model.hidden.includes(i.id))
+  const pending = items.filter((i) => i.checkedAt === null)
+  const inCart = items.filter((i) => i.checkedAt !== null)
+  const empty = items.length === 0
+  const line = (item: ShoppingLine) =>
+    SwipeRow(h, {
+      key: item.id,
+      name: item.name,
+      onRemove: model.offline ? null : ShoppingListMessage.ClickedRemove({ id: item.id, name: item.name })
+    }, Line(h, item, model.offline))
   return h.div.class("stack").children(
     Bar(h, detail),
     detail.pendingSync > 0 &&
@@ -305,19 +341,21 @@ const Open = ListDef.fragment((h, model: Model, detail: ShoppingListDetail) => {
         pending.length === 0 &&
           h.p.class("muted small row").attr("data-testid", empty ? "list-empty" : "all-in-cart")
             .children(empty ? "Todavía no hay productos. Escriba el primero arriba." : "Todo está en el carrito."),
-        ...pending.map((i) => Line(h, i, model.offline))
+        ...pending.map(line)
       )
     ),
     inCart.length > 0 &&
       h.section.class("split").attr("aria-labelledby", "cart-title").attr("data-testid", "in-cart").children(
         h.h2.class("section-title").attr("id", "cart-title").children("En el carrito"),
-        h.div.class("rows").children(...inCart.map((i) => Line(h, i, model.offline)))
+        h.div.class("rows").children(...inCart.map(line))
       ),
+    !empty && !model.offline && h.p.class("small muted center touch-hint").children("Deslice un producto a la izquierda para quitarlo."),
     model.offline
       ? h.p.class("small muted center").children("Sin conexión: puede marcar productos. Para agregar, cambiar o terminar hace falta conexión.")
       : !empty && h.a.class("btn btn--primary btn--block").attr("href", AppRoute.FinishList.href({ params: { listId: list.id } }))
         .attr("data-testid", "finish-list").children("Terminar compra"),
-    NotesBoard(h, { key: `notes-${list.id}`, props: { scope: tripScope(list.id), title: "Notas de esta lista" } })
+    NotesBoard(h, { key: `notes-${list.id}`, props: { scope: tripScope(list.id), title: "Notas de esta lista" } }),
+    UndoToast(h, model.undo, ShoppingListMessage.ClickedUndo())
   )
 })
 
@@ -398,10 +436,11 @@ const PayLine = ListDef.fragment((h, model: Model, list: ShoppingList) => {
   )
 })
 
-const clearForm = { name: "", quantity: "", price: "", store: null, always: false, addError: null, error: null }
+// `undo`: once a product is added, "Deshacer" could put the same one twice.
+const clearForm = { name: "", quantity: "", price: "", store: null, always: false, addError: null, error: null, undo: null }
 
 export const ShoppingListPageNoDeps = ListDef.make({
-  init: () => ({ ...clearForm, busy: false, offline: false }),
+  init: () => ({ ...clearForm, hidden: [], busy: false, offline: false }),
   update: {
     ClickedToggle: ($, { checked, lineId }) => $.evolve({ error: null }).run(ToggleLine.make({ lineId, checked })),
     SucceededToggle: ($) => $.model,
@@ -448,6 +487,25 @@ export const ShoppingListPageNoDeps = ListDef.make({
           always
         })
     },
+    ClickedRemove: ($, { id, name }) =>
+      $.evolve({ hidden: [...$.model.hidden, id], undo: { id, name }, error: null }).run(
+        SetLineRemoved.make({ lineId: id, removed: true }),
+        UndoTime.make({ id }).pipe(Command.map((ended) => ShoppingListMessage.UndoTimeEnded({ id: ended })))
+      ),
+    ClickedUndo: ($) => {
+      const undo = $.model.undo
+      if (undo === null) return $.model
+      return $.evolve({ hidden: $.model.hidden.filter((id) => id !== undo.id), undo: null, error: null })
+        .run(SetLineRemoved.make({ lineId: undo.id, removed: false }))
+    },
+    SucceededRemoval: ($) => $.model,
+    // Not taken off: it shows again, with the reason.
+    FailedRemoval: ($, { error, lineId, removed }) =>
+      $.evolve({
+        error,
+        ...(removed ? { hidden: $.model.hidden.filter((id) => id !== lineId), undo: $.model.undo?.id === lineId ? null : $.model.undo } : {})
+      }),
+    UndoTimeEnded: ($, { id }) => ($.model.undo?.id === id ? $.evolve({ undo: null }) : $.model),
     ClickedCopy: ($) => ($.model.busy ? $.model : $.evolve({ busy: true, error: null }).run(CopyShoppingList.make({ listId: $.props.listId }))),
     SucceededCopy: ($, { listId }) =>
       $.evolve({ busy: false }).run(AppNavigation.ShoppingList.push({ params: { listId } }).pipe(Command.asNoop)),
@@ -496,5 +554,5 @@ export const ShoppingListPageNoDeps = ListDef.make({
 })
 
 export const ShoppingListPage = ShoppingListPageNoDeps.pipe(
-  Component.provide([GetShoppingList.layer, ListGroceryStores.layer, SuggestProducts.layer, ToggleLine.layer, AddProduct.layer, CopyShoppingList.layer, RestoreShoppingList.layer])
+  Component.provide([GetShoppingList.layer, ListGroceryStores.layer, SuggestProducts.layer, ToggleLine.layer, AddProduct.layer, SetLineRemoved.layer, CopyShoppingList.layer, RestoreShoppingList.layer])
 )
